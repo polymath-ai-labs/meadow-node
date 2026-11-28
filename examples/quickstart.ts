@@ -1,0 +1,23 @@
+import Meadow from "meadow-node";
+
+const client = new Meadow(); // reads MEADOW_API_KEY, and MEADOW_BASE_URL when set
+
+await using sandbox = await client.sandboxes.create({
+  name: "my-first-sandbox",
+  image: "python:3.12-slim",
+  timeout_seconds: 600,
+  wait: true,
+});
+if (sandbox.status !== "running") {
+  throw new Error(`sandbox ${sandbox.id} is ${sandbox.status}: ${sandbox.failure_reason}`);
+}
+console.log("sandbox", sandbox.id, "running on", sandbox.provider);
+
+const result = await sandbox.exec("python --version && echo hello from the sandbox");
+console.log("exit code", result.exit_code);
+console.log(result.stdout);
+
+await sandbox.uploadFile("/tmp/hello.txt", "hello from my machine\n");
+const file = await sandbox.downloadFile("/tmp/hello.txt");
+console.log(new TextDecoder().decode(file));
+// The sandbox is deleted when this module ends, because of `await using`.

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Regenerates src/generated/schema.ts from ./openapi.yaml with the
+# openapi-typescript version pinned in package-lock.json.
+source "$(dirname "${BASH_SOURCE[0]}")/_node.sh"
+run_node "npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run --silent generate"

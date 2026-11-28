@@ -1,0 +1,12 @@
+event: stdout
+data: "line 1\n"
+
+event: stdout
+data: "line 2\n"
+
+event: stderr
+data: "warn\n"
+
+event: exit
+data: {"exit_code":2}
+

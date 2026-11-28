@@ -1,0 +1,60 @@
+{
+  "name": "meadow-node",
+  "version": "0.1.0",
+  "description": "Node.js SDK for the Meadow API: sandboxes, images, projects, keys, provider keys, usage, budgets and the audit log.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/polymath-ai-labs/meadow-node.git"
+  },
+  "homepage": "https://docs.usemeadow.ai",
+  "keywords": [
+    "meadow",
+    "sandbox",
+    "api",
+    "sdk"
+  ],
+  "scripts": {
+    "generate": "openapi-typescript openapi.yaml --output src/generated/schema.ts --default-non-nullable false",
+    "clean": "node -e \"for (const d of ['dist', 'dist-test', 'dist-examples']) require('node:fs').rmSync(d, { recursive: true, force: true })\"",
+    "build": "npm run --silent clean && tsc -p tsconfig.build.json",
+    "build:examples": "tsc -p tsconfig.examples.json",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run --silent clean && tsc -p tsconfig.test.json && node --test --test-reporter=spec dist-test/test/*.test.js",
+    "contract": "npm run --silent clean && tsc -p tsconfig.test.json && node --test dist-test/test/live/contract.js",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.7",
+    "eslint": "10.16.0",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "yaml": "2.9.1"
+  }
+}

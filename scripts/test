@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Lint, type check, unit tests and build. Only npm ci uses the network. The
+# tests call no server, even with MEADOW_API_KEY set: the live contract test
+# is scripts/contract. In a container the second step runs with no network.
+source "$(dirname "${BASH_SOURCE[0]}")/_node.sh"
+run_node "npm ci --no-audit --no-fund --loglevel=error"
+RUN_NODE_NETWORK=none run_node "npm run --silent lint && npm run --silent typecheck && npm test && npm run --silent build && npm run --silent build:examples"

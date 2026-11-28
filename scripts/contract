@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Runs the README quickstart against a live Meadow (npm run contract). It
+# needs MEADOW_CONTRACT_TEST=1 and MEADOW_API_KEY, and MEADOW_BASE_URL for a
+# host other than the hosted API. It makes one sandbox named
+# meadow-test-sdk-node and deletes it. This is the only script that passes
+# the key into a container.
+source "$(dirname "${BASH_SOURCE[0]}")/_node.sh"
+if [ "${MEADOW_CONTRACT_TEST:-}" != "1" ] || [ -z "${MEADOW_API_KEY:-}" ]; then
+  echo "set MEADOW_CONTRACT_TEST=1 and MEADOW_API_KEY to run the contract test" >&2
+  exit 2
+fi
+run_node "npm ci --no-audit --no-fund --loglevel=error && npm run --silent contract" MEADOW_CONTRACT_TEST MEADOW_API_KEY MEADOW_BASE_URL

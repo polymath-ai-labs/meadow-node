@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { MeadowError, type Meadow } from "../src/index.js";
+import { client, reply, type Seen } from "./helpers.js";
+
+const GOOD = "sbx_0000a1";
+
+const VALID = ["sbx_0000a1", "a:b", "a.b", "a-b", "a_b", "...", "x".repeat(256)];
+
+const INVALID: [string, string][] = [
+  [".", "a single dot"],
+  ["..", "two dots"],
+  ["%2e%2e", "percent-encoded dots"],
+  ["%2f", "a percent-encoded slash"],
+  ["a/b", "a slash"],
+  ["a\\b", "a backslash"],
+  ["a b", "a space"],
+  [" a", "a leading space"],
+  ["a?b", "a question mark"],
+  ["a#b", "a hash"],
+  ["", "empty"],
+  ["a\u0001b", "a control character"],
+  ["a\n", "a trailing newline"],
+  ["․․", "one-dot leaders"],
+  ["．．", "fullwidth full stops"],
+  ["x".repeat(257), "257 characters"],
+];
+
+type Call = (c: Meadow, ids: string[]) => Promise<unknown>;
+
+interface Method {
+  name: string;
+  params: string[];
+  call: Call;
+}
+
+const body = { id: "x", status: "running", object: "list", data: [] };
+
+const METHODS: Method[] = [
+  { name: "sandboxes.get", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.get(a!) },
+  { name: "sandboxes.retrieve", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.retrieve(a!) },
+  { name: "sandboxes.update", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.update(a!, {} as never) },
+  { name: "sandboxes.delete", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.delete(a!) },
+  { name: "sandboxes.exec", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.exec(a!, "true") },
+  { name: "sandboxes.execBackground", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.execBackground(a!, "true") },
+  { name: "sandboxes.execStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.execStream(a!, "true") },
+  { name: "sandboxes.getExec", params: ["sandboxId", "execId"], call: (c, [a, b]) => c.sandboxes.getExec(a!, b!) },
+  { name: "sandboxes.killExec", params: ["sandboxId", "execId"], call: (c, [a, b]) => c.sandboxes.killExec(a!, b!) },
+  { name: "sandboxes.writeStdin", params: ["sandboxId", "execId"], call: (c, [a, b]) => c.sandboxes.writeStdin(a!, b!, { data: "x" }) },
+  { name: "sandboxes.uploadFile", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.uploadFile(a!, "/tmp/x", "x") },
+  { name: "sandboxes.downloadFile", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFile(a!, "/tmp/x") },
+  { name: "sandboxes.downloadFileStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFileStream(a!, "/tmp/x") },
+  { name: "sandboxes.getPort", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getPort(a!, 8080) },
+  { name: "sandboxes.createSsh", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.createSsh(a!) },
+  { name: "sandboxes.waitRunning", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.waitRunning(a!) },
+  { name: "images.get", params: ["imageId"], call: (c, [a]) => c.images.get(a!) },
+  { name: "images.delete", params: ["imageId"], call: (c, [a]) => c.images.delete(a!) },
+  { name: "projects.get", params: ["projectId"], call: (c, [a]) => c.projects.get(a!) },
+  { name: "projects.update", params: ["projectId"], call: (c, [a]) => c.projects.update(a!, { name: "p" }) },
+  { name: "projects.delete", params: ["projectId"], call: (c, [a]) => c.projects.delete(a!) },
+  { name: "keys.get", params: ["keyId"], call: (c, [a]) => c.keys.get(a!) },
+  { name: "keys.update", params: ["keyId"], call: (c, [a]) => c.keys.update(a!, {} as never) },
+  { name: "keys.rotate", params: ["keyId"], call: (c, [a]) => c.keys.rotate(a!) },
+  { name: "keys.revoke", params: ["keyId"], call: (c, [a]) => c.keys.revoke(a!) },
+  { name: "providerKeys.put", params: ["provider"], call: (c, [a]) => c.providerKeys.put(a as never, { credentials: {} } as never) },
+  { name: "providerKeys.delete", params: ["provider"], call: (c, [a]) => c.providerKeys.delete(a as never) },
+  { name: "budgets.get", params: ["projectId"], call: (c, [a]) => c.budgets.get({ projectId: a! }) },
+  { name: "budgets.put", params: ["projectId"], call: (c, [a]) => c.budgets.put({} as never, { projectId: a! }) },
+  { name: "budgets.delete", params: ["projectId"], call: (c, [a]) => c.budgets.delete({ projectId: a! }) },
+];
+
+function recording() {
+  const seen: Seen[] = [];
+  const fetch = async (req: Request): Promise<Response> => {
+    seen.push({ method: req.method, url: new URL(req.url), headers: req.headers, body: "" });
+    return reply(200, body);
+  };
+  return { c: client(fetch, { maxRetries: 0 }), seen };
+}
+
+function argsWith(method: Method, position: number, value: string): string[] {
+  return method.params.map((_, i) => (i === position ? value : GOOD));
+}
+
+describe("path ids", () => {
+  for (const method of METHODS) {
+    for (let position = 0; position < method.params.length; position++) {
+      const param = method.params[position]!;
+      it(`${method.name} refuses every invalid ${param} before any request`, async () => {
+        const { c, seen } = recording();
+        for (const [bad, label] of INVALID) {
+          await assert.rejects(
+            method.call(c, argsWith(method, position, bad)),
+            (e: unknown) => e instanceof MeadowError && e.message.startsWith(`${param} must be`) && (bad.length < 3 || !e.message.includes(bad)),
+            `${label} was accepted or echoed`,
+          );
+        }
+        assert.equal(seen.length, 0);
+      });
+
+      it(`${method.name} sends every valid ${param}, percent-encoded once`, async () => {
+        const { c, seen } = recording();
+        for (const good of VALID) {
+          const before = seen.length;
+          await method.call(c, argsWith(method, position, good));
+          assert.equal(seen.length, before + 1, `${good} sent no request`);
+          const segments = seen.at(-1)!.url.pathname.split("/");
+          assert.ok(segments.includes(encodeURIComponent(good)), `${good} is not a path segment of ${seen.at(-1)!.url.pathname}`);
+        }
+      });
+    }
+  }
+
+  it("refuses a port outside 1 to 65535 before any request", async () => {
+    const { c, seen } = recording();
+    for (const port of [0, -1, 65536, 1.5, Number.NaN]) {
+      await assert.rejects(c.sandboxes.getPort(GOOD, port), MeadowError);
+    }
+    assert.equal(seen.length, 0);
+  });
+});
