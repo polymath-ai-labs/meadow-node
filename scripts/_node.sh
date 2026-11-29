@@ -1,5 +1,5 @@
 # Sourced by scripts/generate, scripts/test and scripts/contract. Runs a
-# command with Node 20.4.0 or newer: the local one when it is new enough, else
+# command with Node 22 or newer: the local one when it is new enough, else
 # the node:22-slim image, pinned by digest, with only this directory mounted.
 set -euo pipefail
 SDK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +12,7 @@ run_node() {
   shift
   local ok=0
   if command -v node >/dev/null 2>&1; then
-    ok="$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 20 || (a === 20 && b >= 4) ? 1 : 0' 2>/dev/null || echo 0)"
+    ok="$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a >= 22 ? 1 : 0' 2>/dev/null || echo 0)"
   fi
   if [ "$ok" = 1 ] && command -v npm >/dev/null 2>&1; then
     (cd "$SDK_DIR" && bash -c "$cmd")
@@ -27,7 +27,7 @@ run_node() {
       ${env_args[@]+"${env_args[@]}"} \
       -v "$SDK_DIR:/sdk" -w /sdk "$NODE_IMAGE" bash -c "$cmd"
   else
-    echo "need Node 20.4.0 or newer, or docker" >&2
+    echo "need Node 22 or newer, or docker" >&2
     return 2
   fi
 }

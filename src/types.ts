@@ -63,6 +63,6 @@ export type ExecOptions = Omit<ExecRequest, "command" | "stream" | "background">
 
 /** What a streamed command yields. */
 export type ExecEvent =
-  | { type: "stdout"; data: string }
-  | { type: "stderr"; data: string }
-  | { type: "exit"; exit_code: number; timed_out: boolean };
+  | { event: "stdout"; data: string }
+  | { event: "stderr"; data: string }
+  | { event: "exit"; exit_code: number; timed_out: boolean };

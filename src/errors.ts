@@ -62,6 +62,20 @@ function defineHidden(target: object, name: string, value: unknown): void {
   Object.defineProperty(target, name, { value, enumerable: false, writable: false, configurable: true });
 }
 
+/**
+ * The text of a status error, the same in every Meadow SDK:
+ * `404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code and
+ * the request id are left out when the answer had none, and an empty message
+ * reads `(no message)`. Each part is sanitized and cut before it goes in, so
+ * the request id is never cut off.
+ */
+function statusErrorText(status: number, code: string | undefined, message: string, requestID: string | undefined): string {
+  let text = code ? `${status} ${code}: ` : `${status}: `;
+  text += message || "(no message)";
+  if (requestID) text += ` (request_id: ${requestID})`;
+  return text;
+}
+
 /** The base class of every error this SDK throws. */
 export class MeadowError extends Error {
   override name = "MeadowError";
@@ -76,6 +90,10 @@ export class APIError extends MeadowError {
  * Meadow answered with a status outside 2xx. The body is Meadow's error
  * envelope: `{"error": {"type", "code", "message", "param", "attempts"}, "request_id"}`.
  * Branch on `status` and `code`.
+ *
+ * `message` reads `404 sandbox_not_found: no such sandbox (request_id: req_123)`:
+ * the status, the code, the server's message and the request id, in the
+ * same form as the other Meadow SDKs.
  *
  * `message`, `type`, `code`, `param` and `requestID` are sanitized: key-shaped
  * text redacted, control characters escaped, and cut to 500 or 128
@@ -107,12 +125,14 @@ export class APIStatusError extends APIError {
     const err = envelope?.error as Record<string, unknown> | undefined;
     const secrets = options.secrets ?? [];
     const fromServer = err !== undefined ? sanitize(err["message"], secrets) : typeof body === "string" ? sanitize(body, secrets) : "";
-    super(options.message ?? `${status} ${fromServer || "(no message)"}`);
+    const code = sanitizeField(err?.["code"], MAX_FIELD_CHARS, secrets);
+    const requestID = sanitizeField(envelope?.request_id ?? headers.get("x-request-id") ?? undefined, MAX_FIELD_CHARS, secrets);
+    super(statusErrorText(status, code, options.message ?? fromServer, requestID));
     this.status = status;
     this.type = sanitizeField(err?.["type"], MAX_FIELD_CHARS, secrets);
-    this.code = sanitizeField(err?.["code"], MAX_FIELD_CHARS, secrets);
+    this.code = code;
     this.param = sanitizeField(err?.["param"], MAX_FIELD_CHARS, secrets);
-    this.requestID = sanitizeField(envelope?.request_id ?? headers.get("x-request-id") ?? undefined, MAX_FIELD_CHARS, secrets);
+    this.requestID = requestID;
     defineHidden(this, "attempts", err?.["attempts"]);
     defineHidden(this, "headers", headers);
     defineHidden(this, "body", body);
@@ -198,9 +218,9 @@ export class APIConnectionError extends APIError {
   }
 }
 
-/** The call took longer than its timeout. Also exported as `APITimeoutError`. */
-export class APIConnectionTimeoutError extends APIConnectionError {
-  override name = "APIConnectionTimeoutError";
+/** The call took longer than its timeout. */
+export class APITimeoutError extends APIConnectionError {
+  override name = "APITimeoutError";
   constructor(raw?: unknown) {
     super(raw);
     this.message = "Request timed out.";
@@ -251,8 +271,6 @@ export class InvalidResponseError extends APIError {
     return this.#raw;
   }
 }
-
-export { APIConnectionTimeoutError as APITimeoutError };
 
 /** The caller aborted the request with its own `signal`. */
 export class APIUserAbortError extends APIError {

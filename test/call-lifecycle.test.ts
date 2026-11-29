@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { inspect } from "node:util";
 import {
   APIConnectionError,
-  APIConnectionTimeoutError,
+  APITimeoutError,
   InternalServerError,
   Meadow,
   MeadowError,
@@ -70,7 +70,7 @@ describe("one deadline for the whole call", () => {
     const started = Date.now();
     const err = await client(fetch, { timeout: 300, maxRetries: 3 }).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
     const elapsed = Date.now() - started;
-    assert.ok(err instanceof APIConnectionTimeoutError, String(err));
+    assert.ok(err instanceof APITimeoutError, String(err));
     assert.ok(elapsed >= 250 && elapsed < 600, `ended after ${elapsed} ms`);
     assert.ok(seen.length <= 3, `sent ${seen.length} times`);
   });
@@ -90,7 +90,7 @@ describe("one deadline for the whole call", () => {
     };
     const started = Date.now();
     const err = await client(fetch, { timeout: 200, maxRetries: 0 }).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
-    assert.ok(err instanceof APIConnectionTimeoutError, String(err));
+    assert.ok(err instanceof APITimeoutError, String(err));
     assert.ok(Date.now() - started < 600);
   });
 
@@ -172,7 +172,7 @@ describe("abort listeners on a long-lived signal", () => {
         case 4: {
           const events: ExecEvent[] = [];
           for await (const event of await c.sandboxes.execStream(id, "true", {}, { signal })) events.push(event);
-          assert.equal(events.at(-1)?.type, "exit");
+          assert.equal(events.at(-1)?.event, "exit");
           break;
         }
         default:

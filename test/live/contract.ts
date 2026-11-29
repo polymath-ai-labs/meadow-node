@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
+import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import { Meadow } from "../../src/index.js";
+import { APIStatusError, Meadow, NotFoundError, type ExecEvent, type Sandbox } from "../../src/index.js";
 
 /**
  * Runs the README quickstart against a live Meadow. Run it with
@@ -16,6 +17,13 @@ import { Meadow } from "../../src/index.js";
  * account. It makes one sandbox named meadow-test-sdk-node. The quickstart
  * deletes it with `await using`; this test then deletes every sandbox of that
  * name that is still alive, so a failure between create and exec leaves none.
+ *
+ * The second group calls every renamed operation once against the live API,
+ * with one sandbox of the smallest size, one project and one key, all named
+ * meadow-test-sdk-node and deleted at the end. It uploads one build context
+ * to the key's default project: there is no call to delete it, and it expires
+ * 24 hours after its last use. Set MEADOW_CONTRACT_LEDGER to a file path to
+ * append each id it creates to that file.
  */
 const NAME = "meadow-test-sdk-node";
 
@@ -68,5 +76,186 @@ const enabled = process.env["MEADOW_CONTRACT_TEST"] === "1" && Boolean(process.e
       const left = await deleteLeftovers();
       if (left.length > 0) console.error(`deleted leftover sandboxes: ${left.join(", ")}`);
     }
+  });
+});
+
+/** Appends `kind id state` to MEADOW_CONTRACT_LEDGER, when it is set. */
+function ledger(kind: string, id: string, state: string): void {
+  const file = process.env["MEADOW_CONTRACT_LEDGER"];
+  if (file) appendFileSync(file, `${new Date().toISOString()} ${kind} ${id} ${state}\n`);
+  console.log(`ledger: ${kind} ${id} ${state}`);
+}
+
+/** A gzipped tar holding one file, `Dockerfile`, built by hand so the test needs no tar program. */
+export function tinyBuildContext(): Uint8Array {
+  const content = new TextEncoder().encode("FROM python:3.12-slim\n");
+  const header = new Uint8Array(512);
+  const put = (text: string, at: number) => header.set(new TextEncoder().encode(text), at);
+  put("Dockerfile", 0);
+  put("0000644\0", 100);
+  put("0000000\0", 108);
+  put("0000000\0", 116);
+  put(content.length.toString(8).padStart(11, "0") + "\0", 124);
+  put("00000000000\0", 136);
+  put("        ", 148);
+  put("0", 156);
+  put("ustar\0", 257);
+  put("00", 263);
+  let sum = 0;
+  for (const b of header) sum += b;
+  put(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+  const body = new Uint8Array(Math.ceil(content.length / 512) * 512);
+  body.set(content);
+  const tar = new Uint8Array(512 + body.length + 1024);
+  tar.set(header, 0);
+  tar.set(body, 512);
+  return new Uint8Array(gzipSync(tar));
+}
+
+(enabled ? describe : describe.skip)("contract: every operation the SDK renamed, against a live Meadow", () => {
+  const client = new Meadow();
+  const state: { sandbox?: Sandbox; projectId?: string; keyId?: string } = {};
+
+  after(async () => {
+    if (state.sandbox) {
+      await state.sandbox.delete().catch(() => undefined);
+      ledger("sandbox", state.sandbox.id, "deleted");
+    }
+    const left = await deleteLeftovers();
+    for (const id of left) ledger("sandbox", id, "deleted (leftover)");
+    if (state.keyId) {
+      await client.keys.revoke(state.keyId).catch(() => undefined);
+      ledger("key", state.keyId, "revoked");
+    }
+    if (state.projectId) {
+      await client.budgets.deleteProject(state.projectId).catch(() => undefined);
+      await client.projects.delete(state.projectId).catch((err: unknown) => console.error("project delete:", String(err)));
+      ledger("project", state.projectId, "delete sent");
+    }
+  });
+
+  it("keys.getCurrent reads the key, with a request id", async () => {
+    const key = await client.keys.getCurrent();
+    assert.match(key.id, /^key_/);
+    assert.ok(key._request_id);
+  });
+
+  it("a real 404 has the shared error text and a request id", async () => {
+    const err = await client.sandboxes.get(`sbx_${"0".repeat(24)}`).catch((e: unknown) => e);
+    assert.ok(err instanceof NotFoundError, String(err));
+    assert.ok(err.requestID, "the 404 has no request id");
+    const head = err.code ? `404 ${err.code}: ` : "404: ";
+    assert.ok(err.message.startsWith(head), err.message);
+    assert.ok(err.message.endsWith(` (request_id: ${err.requestID})`), err.message);
+    console.log(`404 text: ${err.message}`);
+  });
+
+  it("projects create and update, and a project budget put, getProject, deleteProject", async () => {
+    const project = await client.projects.create({ name: NAME });
+    state.projectId = project.id;
+    ledger("project", project.id, "created");
+    const renamed = await client.projects.update(project.id, { name: `${NAME}-renamed` });
+    assert.equal(renamed.name, `${NAME}-renamed`);
+    const put = await client.budgets.putProject(project.id, { limit_usd: 1000, reset_interval: "monthly", alert_thresholds: [] });
+    assert.equal(put.limit_usd, 1000);
+    const got = await client.budgets.getProject(project.id);
+    assert.equal(got.id, put.id);
+    await client.budgets.deleteProject(project.id);
+    await assert.rejects(client.budgets.getProject(project.id), NotFoundError);
+  });
+
+  it("keys create, get, update, rotate and revoke a key of the test project", async () => {
+    assert.ok(state.projectId, "no project");
+    const created = await client.keys.create({ name: NAME, scopes: ["sandboxes"], project_id: state.projectId });
+    state.keyId = created.id;
+    ledger("key", created.id, "created");
+    assert.ok(typeof created.secret === "string" && created.secret.length > 0);
+    assert.equal((await client.keys.get(created.id)).id, created.id);
+    assert.equal((await client.keys.update(created.id, { name: `${NAME}-renamed` })).name, `${NAME}-renamed`);
+    const rotated = await client.keys.rotate(created.id, {});
+    assert.ok(typeof rotated.secret === "string" && rotated.secret !== created.secret);
+    await client.keys.revoke(created.id);
+    ledger("key", created.id, "revoked");
+  });
+
+  it("reads usage, requests, the audit log, provider keys and images", async () => {
+    const usage = await client.usage.get();
+    assert.ok(usage._request_id);
+    const requests = await client.usage.listRequests({ limit: 1 });
+    assert.ok(Array.isArray(requests.data));
+    const audit = await client.auditLogs.list({ limit: 1 });
+    assert.ok(Array.isArray(audit.data));
+    const providers = await client.providerKeys.list();
+    assert.ok(Array.isArray(providers.data));
+    const images = await client.images.list({ limit: 1 });
+    assert.ok(Array.isArray(images.data));
+  });
+
+  it("images.createBuildContext uploads a tar.gz to the default project", async () => {
+    const ctx = await client.images.createBuildContext(tinyBuildContext());
+    assert.ok(typeof ctx.id === "string" && ctx.id.length > 0);
+    ledger("build_context", ctx.id, `created, expires ${ctx.expires_at} (no delete call)`);
+  });
+
+  it("a sandbox: create, waitRunning, update, createSshAccess, getPort, exec, execStream, execBackground, getExec, delete", { timeout: 600_000 }, async () => {
+    const sandbox = await client.sandboxes.create({
+      name: NAME,
+      image: "python:3.12-slim",
+      resources: { cpu: 1, memory_mb: 1024 },
+      timeout_seconds: 600,
+      ssh: true,
+      ports: [8080],
+      network: { allow_domains: ["example.com"] },
+    });
+    state.sandbox = sandbox;
+    ledger("sandbox", sandbox.id, `created on ${sandbox.provider ?? "?"}`);
+    const running = await client.sandboxes.waitRunning(sandbox.id, { timeout: 300_000 });
+    assert.equal(running.status, "running");
+    assert.ok(running._request_id);
+
+    const updated = await client.sandboxes.update(sandbox.id, { network: { allow_domains: ["example.org"] } });
+    assert.deepEqual(updated.network?.allow_domains, ["example.org"]);
+    assert.deepEqual((await client.sandboxes.get(sandbox.id)).network?.allow_domains, ["example.org"]);
+
+    const ssh = await client.sandboxes.createSshAccess(sandbox.id);
+    assert.ok(typeof ssh.username === "string" && ssh.username.length > 0);
+    assert.ok(ssh.host);
+
+    const port = await client.sandboxes.getPort(sandbox.id, 8080);
+    assert.ok(port.url);
+
+    const result = await running.exec("echo hello");
+    assert.equal(result.exit_code, 0);
+    assert.equal(result.stdout, "hello\n");
+
+    const events: ExecEvent[] = [];
+    for await (const event of await running.execStream("echo one; echo two >&2")) events.push(event);
+    for (const e of events.slice(0, -1)) assert.ok(e.event === "stdout" || e.event === "stderr", e.event);
+    const out = events.filter((e) => e.event === "stdout").map((e) => (e.event === "stdout" ? e.data : "")).join("");
+    const err = events.filter((e) => e.event === "stderr").map((e) => (e.event === "stderr" ? e.data : "")).join("");
+    assert.equal(out, "one\n");
+    assert.equal(err, "two\n");
+    const last = events.at(-1)!;
+    assert.ok(last.event === "exit" && last.exit_code === 0 && last.timed_out === false);
+    assert.equal("type" in last, false);
+
+    const started = await running.execBackground("sleep 1; echo done");
+    let exec = await client.sandboxes.getExec(sandbox.id, started.id, { wait_seconds: 30 });
+    for (let i = 0; i < 5 && exec.status === "running"; i += 1) {
+      exec = await client.sandboxes.getExec(sandbox.id, started.id, { wait_seconds: 30 });
+    }
+    assert.equal(exec.status, "exited");
+    assert.equal(exec.exit_code, 0);
+    assert.equal(exec.stdout, "done\n");
+
+    await running.delete();
+    ledger("sandbox", sandbox.id, "deleted");
+    state.sandbox = undefined;
+  });
+
+  it("errors from the live API are APIStatusError with the shared text", async () => {
+    const err = await client.sandboxes.update(`sbx_${"0".repeat(24)}`, { network: {} }).catch((e: unknown) => e);
+    assert.ok(err instanceof APIStatusError, String(err));
+    assert.match(err.message, /^\d{3}( [a-z_]+)?: .+ \(request_id: .+\)$/);
   });
 });

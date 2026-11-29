@@ -10,10 +10,10 @@ export const MAX_EXIT_CODE = 255;
  * A `stdout` or `stderr` event. `data` is readable, and printing or
  * serializing the event shows only its length.
  */
-function outputEvent(type: "stdout" | "stderr", data: string): ExecEvent {
-  const event = { type } as { type: "stdout" | "stderr"; data: string };
+function outputEvent(name: "stdout" | "stderr", data: string): ExecEvent {
+  const event = { event: name } as { event: "stdout" | "stderr"; data: string };
   Object.defineProperty(event, "data", { value: data, enumerable: false, writable: false, configurable: true });
-  installView(event, () => ({ type, data: `[${data.length} characters]` }), { json: true });
+  installView(event, () => ({ event: name, data: `[${data.length} characters]` }), { json: true });
   return event;
 }
 
@@ -42,14 +42,9 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
     return this.#response;
   }
 
-  /** Meadow's id for the request. */
-  get requestID(): string | undefined {
-    return this.#response.headers.get("x-request-id") ?? undefined;
-  }
-
-  /** The same as `requestID`, under the name every other returned object uses. */
+  /** Meadow's id for the request, from the `x-request-id` header, or `null`. */
   get _request_id(): string | null {
-    return this.requestID ?? null;
+    return this.#response.headers.get("x-request-id") ?? null;
   }
 
   /** Stops reading and closes the connection. The command keeps running until its timeout. */
@@ -59,7 +54,7 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
 
   async *[Symbol.asyncIterator](): AsyncGenerator<ExecEvent> {
     const secrets = this.#secrets;
-    const requestID = this.requestID;
+    const requestID = this._request_id ?? undefined;
     let ended = false;
     try {
       if (this.#response.body === null) throw new ExecStreamError("The stream has no body.", { requestID, secrets });
@@ -73,7 +68,7 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
             throw new ExecStreamError("The stream sent an exit event without an integer exit_code from 0 to 255.", { requestID, secrets });
           }
           ended = true;
-          yield { type: "exit", exit_code: code, timed_out: (exit as { timed_out?: unknown }).timed_out === true };
+          yield { event: "exit", exit_code: code, timed_out: (exit as { timed_out?: unknown }).timed_out === true };
           return;
         } else if (sse.event === "error") {
           const detail = parseJSON(sse.data) as { error?: Record<string, unknown>; request_id?: unknown } | undefined;

@@ -16,7 +16,7 @@ npm install github:polymath-ai-labs/meadow-node
 
 npm clones the repository, installs its build tools and builds `dist/` with the `prepare` script, so the first install takes a minute. To pin a release or a commit, add it after `#`, for example `npm install github:polymath-ai-labs/meadow-node#v0.1.0` once that tag exists. The package name in your `package.json` is `meadow-node`.
 
-Node.js 20.4.0 or newer. See [Supported versions](#supported-versions).
+Node.js 22 or newer. See [Supported versions](#supported-versions).
 
 ## Quickstart
 
@@ -36,6 +36,7 @@ const client = new Meadow(); // reads MEADOW_API_KEY, and MEADOW_BASE_URL when s
 await using sandbox = await client.sandboxes.create({
   name: "my-first-sandbox",
   image: "python:3.12-slim",
+  resources: { cpu: 1, memory_mb: 1024 }, // the smallest size; the default is 2 CPU and 4096 MB
   timeout_seconds: 600,
   wait: true,
 });
@@ -58,12 +59,12 @@ Run it:
 
 ```bash
 node quickstart.mts                                # Node.js 24 or newer
-npx --yes tsx@4.23.15 quickstart.mts               # Node.js 20 and 22
+npx --yes tsx@4.23.15 quickstart.mts               # Node.js 22
 ```
 
-Node.js 24 runs TypeScript files and `await using` itself. Early Node.js 24 releases print an "experimental" warning for type stripping, which you can ignore. Node.js 20 and 22 need a TypeScript runner such as `tsx`. It prints the sandbox id, `exit code 0`, the Python version, `hello from the sandbox` and `hello from my machine`, then deletes the sandbox.
+Node.js 24 runs TypeScript files and `await using` itself. Early Node.js 24 releases print an "experimental" warning for type stripping, which you can ignore. Node.js 22 needs a TypeScript runner such as `tsx`. It prints the sandbox id, `exit code 0`, the Python version, `hello from the sandbox` and `hello from my machine`, then deletes the sandbox.
 
-Without `await using` (plain JavaScript on Node.js 20 and 22), call `await sandbox.delete()` in a `finally` block.
+Without `await using` (plain JavaScript on Node.js 22), call `await sandbox.delete()` in a `finally` block.
 
 ### CommonJS
 
@@ -97,14 +98,14 @@ The base URL, from the option or `MEADOW_BASE_URL`, must use `https`. Plain `htt
 - Every response passes one boundary that protects it at any depth, sandbox labels and pages included. Fields that carry a credential are readable (`key.secret`) and left out of `JSON.stringify`, `console.log` and `util.inspect`, which show `[redacted]`:
   - `secret` on `keys.create` and `keys.rotate`, typed `CreatedKey` and `RotatedKey`
   - `webhook_secret` on projects
-  - `username` and `private_key` on `sandboxes.createSsh`
+  - `username` and `private_key` on `sandboxes.createSshAccess`
   - `url` and `headers` on `sandboxes.getPort`
   - `secret`, `webhook_secret`, `private_key`, `password` and `credentials` at any depth of any response
   - `stdout` and `stderr` of a command, and the `data` of a streamed `stdout` or `stderr` event, which print as their length.
 
   Copy a field out explicitly to store it. The response holds the secret: do not log what you copy.
-- An error's `message`, `type`, `code`, `param` and `requestID` are sanitized. Anything that is not a string is dropped. Your key, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The message is cut at 500 characters and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out.
-- A connection error or a timeout (`APIConnectionError`, `APIConnectionTimeoutError`) has a fixed message by kind: "Connection failed.", "Connection reset." or "Request timed out." ("The stream connection failed." and "The download failed." for a body read). It never holds text from the failure. The error from `fetch`, which can carry request details, is not the standard `cause`: read it with `error.rawCause()`. A request body the SDK cannot read, such as a `Blob` whose file went away, throws `RequestBodyError` before anything is sent, with the raw failure behind `rawCause()`. Aborting your `signal`, also during `waitRunning`'s wait between polls, throws `APIUserAbortError`, never your signal's own reason. A body that is not valid JSON throws `InvalidResponseError`, which does not quote the body.
+- An error's `message`, `type`, `code`, `param` and `requestID` are sanitized. Anything that is not a string is dropped. Your key, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The server's message is cut at 500 characters before it goes into `message`, and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out.
+- A connection error or a timeout (`APIConnectionError`, `APITimeoutError`) has a fixed message by kind: "Connection failed.", "Connection reset." or "Request timed out." ("The stream connection failed." and "The download failed." for a body read). It never holds text from the failure. The error from `fetch`, which can carry request details, is not the standard `cause`: read it with `error.rawCause()`. A request body the SDK cannot read, such as a `Blob` whose file went away, throws `RequestBodyError` before anything is sent, with the raw failure behind `rawCause()`. Aborting your `signal`, also during `waitRunning`'s wait between polls, throws `APIUserAbortError`, never your signal's own reason. A body that is not valid JSON throws `InvalidResponseError`, which does not quote the body.
 - A JSON response larger than `maxResponseBytes` (32 MiB), counted after decompression while reading, and a file larger than `maxDownloadBytes` (2 GiB), throw `ResponseTooLargeError` and close the connection. `timeout` is one deadline for the whole call: the copy of the request body, every attempt, every wait between attempts and every body read, error bodies included. A download or stream read that fails is an `APIConnectionError`, with the raw failure behind `rawCause()`.
 - Ids that go into a URL path must be 1 to 256 characters of letters, digits, `.`, `_`, `:` and `-`, and not `.` or `..`, and a port must be an integer from 1 to 65535. Anything else throws `MeadowError` before a request is sent. The error names the parameter and never repeats the value, and a failed sandbox wait says "the sandbox" without its id. Each id is checked as given, then percent-encoded once.
 - A streamed command ends with `ExecStreamError` when the server sends a line over 1 MiB, an event over 4 MiB, or an `exit` event without an integer `exit_code` from 0 to 255. Leaving a `for await` loop early, `stream.abort()` and your own `signal` close the connection at any time. An error answer is read up to 1 MiB.
@@ -112,13 +113,13 @@ The base URL, from the option or `MEADOW_BASE_URL`, must use `https`. Plain `htt
 
 | Group | Methods |
 | --- | --- |
-| `client.sandboxes` | `create`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPort`, `createSsh`, `waitRunning` |
-| `client.images` | `create`, `list`, `get`, `delete`, `uploadBuildContext` |
+| `client.sandboxes` | `create`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPort`, `createSshAccess`, `waitRunning` |
+| `client.images` | `create`, `list`, `get`, `delete`, `createBuildContext` |
 | `client.projects` | `create`, `list`, `get`, `update`, `delete` |
-| `client.keys` | `create`, `list`, `get`, `current`, `update`, `rotate`, `revoke` |
+| `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
 | `client.providerKeys` | `list`, `put`, `delete` |
 | `client.usage` | `get`, `listRequests` |
-| `client.budgets` | `get`, `put`, `delete`: the account budget, or a project's with `{ projectId }` |
+| `client.budgets` | `get`, `put`, `delete` for the account budget; `getProject`, `putProject`, `deleteProject` for a project's |
 | `client.auditLogs` | `list` |
 
 Request and response objects use the API's field names, such as `timeout_seconds` and `exit_code`. Their types come from the OpenAPI spec and are exported: `SandboxData`, `SandboxCreate`, `ExecResult`, `Image`, `Key` and the rest. The full set is the `components` type.
@@ -138,8 +139,8 @@ Request and response objects use the API's field names, such as `timeout_seconds
 ```ts
 const stream = await sandbox.execStream("make test");
 for await (const event of stream) {
-  if (event.type === "stdout") process.stdout.write(event.data);
-  else if (event.type === "stderr") process.stderr.write(event.data);
+  if (event.event === "stdout") process.stdout.write(event.data);
+  else if (event.event === "stderr") process.stderr.write(event.data);
   else console.log("exit code", event.exit_code);
 }
 ```
@@ -172,7 +173,7 @@ A status outside 2xx throws a subclass of `APIStatusError`, named as in the Open
 | 5xx | `InternalServerError` |
 | Any other, such as 402 | `APIStatusError` |
 
-Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `attempts`, `headers` and `body`. Branch on `status` and `code`. When no response came back the error is `APIConnectionError`, or `APIConnectionTimeoutError` (also exported as `APITimeoutError`) for a timeout. Every error extends `MeadowError`.
+Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `attempts`, `headers` and `body`. Branch on `status` and `code`. `message` holds the status, the code, the server's message and the request id, in the same form as the Python and Go SDKs: `404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code or the request id is left out when the answer had none. When no response came back the error is `APIConnectionError`, or `APITimeoutError` for a timeout. Every error extends `MeadowError`.
 
 ```ts
 import { ConflictError } from "meadow-node";
@@ -190,10 +191,10 @@ try {
 
 ## Request ids
 
-Every object a call returns carries `_request_id`: Meadow's id for that request, from the `x-request-id` header, or `null` when the answer had none. A list page has it (`page._request_id`), and so does a `Sandbox`, updated by `refresh` and `waitRunning`. An error carries the same id as `requestID`, and a streamed command as `stream.requestID`. Quote the id to support. It is not enumerable, so `JSON.stringify` and `console.log` leave it out.
+Every object a call returns carries `_request_id`: Meadow's id for that request, from the `x-request-id` header, or `null` when the answer had none. A list page has it (`page._request_id`), and so does a `Sandbox`, updated by `refresh` and `waitRunning`. A streamed command has it too (`stream._request_id`). An error carries the same id as `requestID`. Quote the id to support. It is not enumerable, so `JSON.stringify` and `console.log` leave it out.
 
 ```ts
-const key = await client.keys.current();
+const key = await client.keys.getCurrent();
 console.log(key._request_id); // "req_..."
 ```
 
@@ -214,6 +215,32 @@ A call may take 60 seconds unless you set `timeout`, on the client or on the cal
 
 `waitRunning({ timeout, interval, signal })` polls every `interval` (1 second) for at most `timeout` (5 minutes). Each poll may take only the time left, and the pause before the next poll is cut to the time left. When the time runs out it throws `MeadowError` "The sandbox was still creating when the wait ended.", and never reports a sandbox as running after that.
 
+## Not covered yet
+
+These API operations have no method in this SDK yet. Call them with `fetch` and your key, or see the [API reference](https://docs.usemeadow.ai).
+
+| Area | Operation | Request |
+| --- | --- | --- |
+| People and invites | `getMe` | `GET /v1/me` |
+| People and invites | `getMyPreferences` | `GET /v1/me/preferences` |
+| People and invites | `putMyPreferences` | `PUT /v1/me/preferences` |
+| People and invites | `listMembers` | `GET /v1/members` |
+| People and invites | `updateMember` | `PATCH /v1/members/{user_id}` |
+| People and invites | `removeMember` | `DELETE /v1/members/{user_id}` |
+| People and invites | `listInvites` | `GET /v1/invites` |
+| People and invites | `createInvite` | `POST /v1/invites` |
+| People and invites | `revokeInvite` | `DELETE /v1/invites/{invite_id}` |
+| People and invites | `acceptInvite` | `POST /v1/invites/{invite_id}/accept` |
+| People and invites | `getInviteLink` | `GET /v1/invite-links/{token}` |
+| People and invites | `createAccessRequest` | `POST /v1/access-requests` |
+| Project members | `listProjectMembers` | `GET /v1/projects/{project_id}/members` |
+| Project members | `addProjectMember` | `PUT /v1/projects/{project_id}/members/{user_id}` |
+| Project members | `removeProjectMember` | `DELETE /v1/projects/{project_id}/members/{user_id}` |
+| Usage | `getPricing` | `GET /v1/pricing` |
+| Usage | `getRetention` | `GET /v1/retention` |
+| Sandboxes | `routeSandbox` (route preview) | `POST /v1/sandboxes/route` |
+| Provider keys | `verifyProviderKey` | `POST /v1/provider-keys/{provider}/verify` |
+
 ## Examples
 
 `examples/` holds the quickstart, a streamed command and pagination. From a clone of this repository, build them, then run one with your key set:
@@ -226,7 +253,7 @@ node dist-examples/examples/quickstart.js
 
 ## Supported versions
 
-- Node.js 20.4.0 or newer. CI tests 20.4.0 (the lowest), and the latest 20, 22, 24 and 26. The SDK needs `fetch`, `AbortSignal.any` and `Symbol.asyncDispose`. Node.js 20.3 lacks `Symbol.asyncDispose`.
+- Node.js 22 or newer. CI tests 22.0.0 (the lowest), and the latest 22, 24 and 26. Node.js 20 reached its end of life in April 2026 and is not supported.
 - ES modules (`import`) and CommonJS (`require`). The package ships both builds, with type declarations for each.
 - TypeScript 5.7 or newer to type check against the declarations with `skipLibCheck` off.
 - Deno, Bun and browsers are not tested.

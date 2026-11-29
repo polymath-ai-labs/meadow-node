@@ -36,8 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 20.4.0 is the lowest version package.json declares.
-        node: ["20.4.0", "20", "22", "24", "26"]
+        # 22.0.0 is the lowest version package.json declares.
+        node: ["22.0.0", "22", "24", "26"]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -51,7 +51,7 @@ jobs:
       - name: Packed package loads from ESM and CommonJS and type checks
         run: scripts/smoke-package.sh
       - name: The same with the lowest supported TypeScript
-        if: matrix.node == '20.4.0'
+        if: matrix.node == '22.0.0'
         run: scripts/smoke-package.sh 5.7.3
       - name: Install from a git URL builds the package
         run: scripts/smoke-git-install.sh

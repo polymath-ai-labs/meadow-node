@@ -11,7 +11,7 @@ function sse(text: string): Response {
 
 async function collect(stream: AsyncIterable<ExecEvent>): Promise<ExecEvent[]> {
   const out: ExecEvent[] = [];
-  for await (const ev of stream) out.push(ev.type === "exit" ? ev : { type: ev.type, data: ev.data });
+  for await (const ev of stream) out.push(ev.event === "exit" ? ev : { event: ev.event, data: ev.data });
   return out;
 }
 
@@ -104,10 +104,10 @@ describe("streamed exec", () => {
     const { fetch, seen } = scripted(sse(fixture("exec-stream.txt")));
     const stream = await client(fetch).sandboxes.execStream("sbx_0000000000000000000000a1", "make test");
     assert.deepEqual(await collect(stream), [
-      { type: "stdout", data: "line 1\n" },
-      { type: "stdout", data: "line 2\n" },
-      { type: "stderr", data: "warn\n" },
-      { type: "exit", exit_code: 2, timed_out: false },
+      { event: "stdout", data: "line 1\n" },
+      { event: "stdout", data: "line 2\n" },
+      { event: "stderr", data: "warn\n" },
+      { event: "exit", exit_code: 2, timed_out: false },
     ]);
     assert.deepEqual(JSON.parse(seen[0]!.body), { command: "make test", stream: true });
     assert.equal(seen[0]!.headers.get("accept"), "text/event-stream");
@@ -124,8 +124,8 @@ describe("streamed exec", () => {
     const { fetch } = scripted(new Response(body, { status: 200 }));
     const events = await collect(await client(fetch).sandboxes.execStream("sbx_0000000000000000000000a1", "x"));
     assert.deepEqual(events, [
-      { type: "stdout", data: "ab\n" },
-      { type: "exit", exit_code: 0, timed_out: true },
+      { event: "stdout", data: "ab\n" },
+      { event: "exit", exit_code: 0, timed_out: true },
     ]);
   });
 

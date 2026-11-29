@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { inspect } from "node:util";
-import { APIConnectionError, APIConnectionTimeoutError, APIStatusError, Meadow, MeadowError } from "../src/index.js";
+import { APIConnectionError, APITimeoutError, APIStatusError, Meadow, MeadowError } from "../src/index.js";
 import { client, scripted } from "./helpers.js";
 
 const KEY = "mdw_test_0000000000000000";
@@ -120,7 +120,7 @@ describe("transport errors", () => {
     const fetch = (req: Request) =>
       new Promise<Response>((_, reject) => req.signal.addEventListener("abort", () => reject(leakyError())));
     const err = await client(fetch, { timeout: 20, maxRetries: 0 }).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
-    assert.ok(err instanceof APIConnectionTimeoutError);
+    assert.ok(err instanceof APITimeoutError);
     for (const text of renderedWithHidden(err)) assert.ok(!text.includes(KEY), text);
     assert.ok(err.rawCause() instanceof Error);
   });

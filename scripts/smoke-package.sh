@@ -47,7 +47,7 @@ const fetch = async (req: Request): Promise<Response> =>
   });
 export async function main(): Promise<string> {
   const client = new Meadow({ apiKey: "mdw_test_0000000000000000", fetch });
-  const key: WithRequestID<Key> = await client.keys.current();
+  const key: WithRequestID<Key> = await client.keys.getCurrent();
   const id: string | null = key._request_id;
   void APIStatusError;
   return `${id}`;
@@ -68,13 +68,13 @@ make_project() {
 make_project "$WORK/esm" module NodeNext
 cat > "$WORK/esm/run.mjs" <<'JS'
 import Meadow, { Meadow as Named } from "meadow-node";
-// import.meta.resolve needs Node 20.6, so compare with the ESM build itself.
+// Compare with the ESM build itself.
 const esm = await import("./node_modules/meadow-node/dist/esm/index.js");
 if (Meadow !== esm.Meadow) throw new Error("import did not load dist/esm");
 const where = "node_modules/meadow-node/dist/esm/index.js";
 if (Meadow !== Named) throw new Error("the default export is not Meadow");
 const fetch = async (req) => new Response(JSON.stringify({ ua: req.headers.get("user-agent") }), { status: 200, headers: { "content-type": "application/json", "x-request-id": "req_0000000000000000000000r1" } });
-const key = await new Meadow({ apiKey: "mdw_test_0000000000000000", fetch }).keys.current();
+const key = await new Meadow({ apiKey: "mdw_test_0000000000000000", fetch }).keys.getCurrent();
 if (key._request_id !== "req_0000000000000000000000r1") throw new Error("no request id");
 console.log(`esm: import ok from ${where}; user agent ${key.ua}`);
 JS
@@ -87,7 +87,7 @@ const where = require.resolve("meadow-node");
 if (!where.includes("/dist/cjs/")) throw new Error(`require resolved to ${where}`);
 const { Meadow } = require("meadow-node");
 const fetch = async (req) => new Response(JSON.stringify({ ua: req.headers.get("user-agent") }), { status: 200, headers: { "content-type": "application/json", "x-request-id": "req_0000000000000000000000r1" } });
-new Meadow({ apiKey: "mdw_test_0000000000000000", fetch }).keys.current().then((key) => {
+new Meadow({ apiKey: "mdw_test_0000000000000000", fetch }).keys.getCurrent().then((key) => {
   if (key._request_id !== "req_0000000000000000000000r1") throw new Error("no request id");
   console.log(`cjs: require ok from ${where.slice(where.indexOf("node_modules"))}; user agent ${key.ua}`);
 });

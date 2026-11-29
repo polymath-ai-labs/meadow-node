@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
-import { APIConnectionTimeoutError, Meadow, ResponseTooLargeError } from "../src/index.js";
+import { APITimeoutError, Meadow, ResponseTooLargeError } from "../src/index.js";
 import { client, eventually, rawServer, scripted } from "./helpers.js";
 
 const KEY = "mdw_test_0000000000000000";
@@ -83,7 +83,7 @@ describe("response size limits", () => {
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, timeout: 300, maxRetries: 0 });
       const started = Date.now();
-      await assert.rejects(c.sandboxes.get("sbx_0000000000000000000000a1"), APIConnectionTimeoutError);
+      await assert.rejects(c.sandboxes.get("sbx_0000000000000000000000a1"), APITimeoutError);
       assert.ok(Date.now() - started < 2000);
     } finally {
       await server.stop();
