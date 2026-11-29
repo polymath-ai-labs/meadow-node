@@ -35,4 +35,5 @@ The Python, Node and Go SDKs now use the same name for each operation. These cha
 - The message of a status error holds the status, the code, the server's message and the request id, as in the Python and Go SDKs: `404 sandbox_not_found: no such sandbox (request_id: req_123)`.
 - The package exports only its error classes and types from the errors module. Internal helpers such as `sanitize` are no longer exported.
 - Node.js 20 is no longer supported: it reached its end of life in April 2026. `engines.node` is `>=22`.
+- A JSON answer over `maxResponseBytes` aborts the request, so the connection closes on Node.js 22.0 too, where cancelling the body alone left it open.
 - The README quickstart creates the smallest sandbox (1 CPU, 1024 MB) and lists the API operations the SDK does not cover yet.

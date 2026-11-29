@@ -318,7 +318,13 @@ export class Core {
             headers: response.headers,
           });
         } catch (err) {
-          if (err instanceof ResponseTooLargeError) throw err;
+          if (err instanceof ResponseTooLargeError) {
+            // Cancelling the reader is not enough on every Node.js version:
+            // the undici in Node.js 22.0 keeps reading a chunked body after
+            // it. Aborting the request closes the connection.
+            controller.abort(STREAM_CANCELLED);
+            throw err;
+          }
           if (options.signal?.aborted) throw new APIUserAbortError();
           if (timedOut) throw new APITimeoutError(err);
           if (canRetry && options.safe) {
