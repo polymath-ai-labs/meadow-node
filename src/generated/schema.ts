@@ -998,7 +998,11 @@ export interface paths {
          *     - `restricted: true` hides the project from every `member` and `viewer` who
          *       was not added to it with `addProjectMember`, from the next request on.
          *       `false` shows it to everyone in the account again. Owners and admins always
-         *       see it. Keys are not affected.
+         *       see it, and so does every API key. When the project becomes restricted, the same
+         *       transaction revokes every live key in it that a `member` or `viewer` outside
+         *       it minted, with the keys minted from them. Each gets an `api_key.deleted`
+         *       audit entry with `reason` `project.updated`. Setting `false` again does not
+         *       bring them back.
          *
          *     Scope: `admin`. People: `owner` or `admin`.
          */
@@ -1111,7 +1115,10 @@ export interface paths {
         /**
          * Remove a person from a project
          * @description Removes the person from the project. While it is restricted they stop seeing
-         *     it from their next request. A person who was not added returns 404
+         *     it from their next request, and the same transaction revokes every live key
+         *     they minted in it while they are a `member` or `viewer`, with the keys minted
+         *     from them. Each gets an `api_key.deleted` audit entry with `reason`
+         *     `project_member.removed`. A person who was not added returns 404
          *     `member_not_found`.
          *
          *     Scope: `admin`. People: `owner` or `admin`.
@@ -1415,7 +1422,7 @@ export interface paths {
          *     | Provider | Fields |
          *     | --- | --- |
          *     | `anthropic`, `openai`, `google`, `xai`, `openrouter`, `fireworks`, `deepseek` | `api_key` |
-         *     | `azure` | `api_key`, `endpoint`, `deployments`, and optionally `api_version` |
+         *     | `azure` | `api_key`, `endpoint`, `deployments`, and optionally `api_version` and `deployment_types` |
          *     | `bedrock` | `access_key_id`, `secret_access_key`, `region`, and optionally `session_token` and `inference_profile`; or `api_key`, `region`, and optionally `inference_profile` |
          *     | `vertex` | `service_account_json`, `project`, `region` |
          *     | `daytona` | `api_key`, and optionally `organization_id` |
@@ -1430,7 +1437,11 @@ export interface paths {
          *       `azure/<deployment>` is sent to that deployment as written. Leave
          *       `api_version` out to use Azure's v1 API, which takes no `api-version`. Send
          *       it to use the dated API. One credential holds one resource and one deployment
-         *       per model.
+         *       per model. `deployment_types` maps a deployment name to Azure's deployment
+         *       type code (`GlobalStandard`, `DataZoneStandard`, `Standard`,
+         *       `GlobalProvisionedManaged`, `DataZoneProvisionedManaged`, `ProvisionedManaged`,
+         *       `GlobalBatch`, `DataZoneBatch`, `DeveloperTier`). Calls are priced only on a
+         *       `GlobalStandard` deployment; another type, or none, leaves the call with no cost.
          *     - `bedrock`: an IAM user access key, or a Bedrock API key in `api_key` (not
          *       both). `region` is a standard AWS region name such as `us-east-1`. Send
          *       `session_token` with temporary credentials from STS. With `api_key`, Meadow
@@ -1785,8 +1796,9 @@ export interface paths {
          * Remove a person from the account
          * @description Removes the person. An owner can remove anyone; any person can remove
          *     themselves, which is how they leave. The last owner cannot be removed and
-         *     cannot leave (409 `last_owner`). The keys the person minted stay: revoke them
-         *     from the key list, which shows `created_by_user_id`.
+         *     cannot leave (409 `last_owner`). In the same transaction every key the person
+         *     minted is revoked, with the keys minted from it, and each gets an
+         *     `api_key.deleted` audit entry with `reason` `member.removed`.
          *
          *     People: `owner`, or the person themselves.
          *
@@ -1801,6 +1813,13 @@ export interface paths {
          * Change a person's role
          * @description Sets the person's role. The last owner cannot be given a lower role
          *     (409 `last_owner`): give another person `owner` first.
+         *
+         *     A lower role revokes, in the same transaction, the keys the person minted that
+         *     the new role could not mint: every key with the `admin` scope when they drop
+         *     below `admin`, and every key when they become a `viewer`. Keys minted from a
+         *     revoked key are revoked with it. A drop to `member` or `viewer` also revokes
+         *     the keys they minted in restricted projects they were not added to. Each
+         *     revoked key gets an `api_key.deleted` audit entry with `reason` `member.updated`.
          *
          *     People: `owner`.
          *
@@ -1977,10 +1996,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read the prices Meadow charges usage at
-         * @description Returns the price table Meadow uses to put a cost on a model call and a sandbox:
-         *     the same table, at the same `version`, that `price_version` on `GET /v1/usage`
-         *     names. It needs no key. OpenRouter's model list is public in the same way and
+         * Read the list prices Meadow holds
+         * @description Returns the list prices Meadow holds. They are list prices, not a bill. Meadow
+         *     uses the model prices to put a cost at list price on a model call: the same
+         *     table, at the same `version`, that `price_version` on `GET /v1/usage` names.
+         *     The sandbox prices are shown here and nowhere else: a sandbox's cost in
+         *     `GET /v1/usage` and on the sandbox is only what the vendor reports billing. It needs no key. OpenRouter's model list is public in the same way and
          *     carries each model's prices as decimal strings
          *     (https://openrouter.ai/docs/api-reference/models/get-models).
          *
@@ -2307,7 +2328,7 @@ export interface components {
              */
             reasoning_tokens: number;
             /**
-             * @description Served calls whose vendor reported no token counts, or whose stream was cut before the counts arrived. Their cost is an estimate from the estimated tokens when the model has a list price (it is inside `estimated_price_cost`), and unknown otherwise.
+             * @description Served calls whose vendor reported no token counts, or whose stream was cut before the counts arrived. Their cost is an estimate from the estimated tokens when the model has a list price, and unknown otherwise.
              * @example 1
              */
             estimated_requests: number;
@@ -2327,7 +2348,7 @@ export interface components {
              */
             unmeasured_attempts: number;
             /**
-             * @description Cost of the model calls with a known cost.
+             * @description Cost of the model calls with a known cost, at list price: tokens times the price table, or the cost the vendor reported (OpenRouter).
              * @example 0.1
              */
             model_cost: number;
@@ -2347,7 +2368,7 @@ export interface components {
              */
             gpu_seconds: number;
             /**
-             * @description Cost of the sandboxes with a known price: the size the vendor granted times its list price. For a sandbox that has ended and whose vendor reports its own start and end times, the time is the window the vendor billed, which starts when the vendor started the sandbox and not when Meadow asked for it. A create attempt that never served the sandbox and that the vendor reports no usage for costs 0. For any other sandbox the time is the seconds in `sandbox_seconds`.
+             * @description What the vendors reported billing for the sandboxes that ended inside the range, each counted whole in the range that holds its end. Daytona reports dollars per sandbox. A Modal sandbox and a sandbox still running add nothing here. A create attempt the vendor reports no usage for costs 0.
              * @example 0.2
              */
             sandbox_cost: number;
@@ -2357,21 +2378,10 @@ export interface components {
              */
             cost: number;
             /**
-             * @description Records with no cost: served model calls with no price or no measured tokens, unmeasured attempts, and sandboxes of a size or GPU class Meadow holds no price for. When this is above 0, `cost` is lower than what you were billed.
+             * @description Records with no cost: served model calls with no price or no measured tokens, unmeasured attempts, and sandboxes that ended inside the range with no cost from the vendor (every Modal sandbox, and a Daytona sandbox whose figure Meadow has not read yet). When this is above 0, `cost` is lower than what you were billed.
              * @example 2
              */
             unknown_cost_records: number;
-            /**
-             * Format: double
-             * @description The part of `cost` that is an estimate: a model id that is on no price page, a call whose tokens Meadow estimated, a Daytona spot GPU, a Modal sandbox with `burst` or a region, a sandbox whose granted size is not confirmed, a sandbox that has ended and is still timed by Meadow's clock (`meadow_clock`), and a record priced after the fact. Each such record has `cost_status` `price_estimated` and says why in `cost_reason`.
-             * @example 0
-             */
-            estimated_price_cost: number;
-            /**
-             * @description Records whose cost uses such a price.
-             * @example 0
-             */
-            estimated_price_records: number;
         };
         /** @description One bucket of the time series, for one value of the `group_by` field. */
         UsagePoint: {
@@ -2474,26 +2484,15 @@ export interface components {
              */
             gpu_seconds: number;
             /**
-             * @description Cost of the sandboxes with a known price.
+             * @description What this provider reported billing for the sandboxes that ended inside the range.
              * @example 0.2
              */
             cost: number;
             /**
-             * @description Sandboxes at this provider with no price.
+             * @description Sandboxes at this provider that ended inside the range with no cost from the vendor.
              * @example 0
              */
             unknown_cost_records: number;
-            /**
-             * Format: double
-             * @description The part of `cost` that is an estimate: at a price the vendor has not confirmed, or for a sandbox that has ended and is still timed by Meadow's clock.
-             * @example 0
-             */
-            estimated_price_cost: number;
-            /**
-             * @description Sandboxes whose cost is such an estimate.
-             * @example 0
-             */
-            estimated_price_records: number;
             create_ms: components["schemas"]["UsagePercentiles"];
         };
         /** @description GPU time for one GPU class at one provider over the range. */
@@ -2511,27 +2510,16 @@ export interface components {
              */
             gpu_seconds: number;
             /**
-             * @description Cost of those sandboxes, CPU, memory and disk included.
+             * @description What the provider reported billing for the sandboxes of this class that ended inside the range, CPU, memory and disk included.
              * @example 8
              */
             cost: number;
             /**
              * Format: int64
-             * @description Sandboxes of this class that have no cost. They are not in `cost`.
+             * @description Sandboxes of this class that ended inside the range with no cost from the vendor. They are not in `cost`.
              * @example 0
              */
             unknown_cost_records: number;
-            /**
-             * @description The part of `cost` that is an estimate: sandboxes with `cost_status` `price_estimated`.
-             * @example 0
-             */
-            estimated_price_cost: number;
-            /**
-             * Format: int64
-             * @description How many sandboxes of this class have an estimated cost.
-             * @example 0
-             */
-            estimated_price_records: number;
         };
         /** @description Sandbox figures for the range. */
         UsageSandboxes: {
@@ -2641,7 +2629,7 @@ export interface components {
              */
             served_model?: string | null;
             /**
-             * @description The format of the call: `chat_completions`, `messages` or `responses`.
+             * @description The format of the call: `chat_completions`, `messages`, `responses` or `generate_content`.
              * @example messages
              */
             format: string;
@@ -2719,12 +2707,12 @@ export interface components {
              */
             cost?: number | null;
             /**
-             * @description `price_table`: tokens times list price. `price_estimated`: the cost is an estimate, and `cost_reason` says why. `provider_reported`: the cost the vendor returned, with the call or when Meadow read the call back from the vendor. `price_unknown`: no price for this model, tier or tool, or for any model of this provider (`vertex`, `azure` and `deepseek` have none). `tokens_estimated`: the tokens are an estimate and the model has no list price, so there is no cost. `unmeasured`: an abandoned attempt. `not_served`: the call was not answered.
+             * @description `price_table`: tokens times list price. `price_estimated`: the cost is an estimate, and `cost_reason` says why. `provider_reported`: the cost the vendor returned, with the call or when Meadow read the call back from the vendor. `price_unknown`: no price for this model, tier or tool, or for any model of this provider (`vertex` and `deepseek` have none, and `azure` has prices only for a deployment stored as `GlobalStandard`). `tokens_estimated`: the tokens are an estimate and the model has no list price, so there is no cost. `unmeasured`: an abandoned attempt. `not_served`: the call was not answered.
              * @example price_table
              */
             cost_status?: string | null;
             /**
-             * @description Why the cost is unknown or an estimate. With `price_unknown`: `unknown_model`, `service_tier_unconfirmed` (the request asked for a `service_tier` other than the list price and the vendor did not say which tier served it), `served_model_unknown` (the answer names a model other than the one sent, and Meadow holds no price for it), `provider_not_priced`, `time_of_day_price` (the vendor's price depends on the hour of the call, which Meadow does not price: every `deepseek` call), `pricing_modifier` (a service tier, speed or inference region Meadow holds no price for, or audio), `server_tool`, `no_cache_rate`, `out_of_range`, or `cache_split_unknown` (a record written before token classes were stored, on a model with a cache price). With `price_estimated` or `tokens_estimated`: `stream_cut` (the stream ended before the vendor sent its counts, so the tokens are estimated from the text sent) or `usage_not_reported` (the answer carried no counts). With `price_estimated` only: `repriced_no_token_classes` (priced after the fact from list prices, for a record written before token classes were stored). With `provider_reported`: `vendor_lookup` (a cut stream read back from the vendor's own record). `repriced`: priced after the fact with nothing assumed. `interrupted`: on an `abandoned_attempt`, the Meadow server stopped while the call was at the vendor, so nothing is known of its tokens or cost. `null` otherwise.
+             * @description Why the cost is unknown or an estimate. With `price_unknown`: `unknown_model`, `service_tier_unconfirmed` (the request asked for a `service_tier` other than the list price and the vendor did not say which tier served it), `served_model_unknown` (the answer names a model other than the one sent, and Meadow holds no price for it), `provider_not_priced`, `time_of_day_price` (the vendor's price depends on the hour of the call, which Meadow does not price: every `deepseek` call), `deployment_type_unknown` (an Azure deployment with no type stored in `deployment_types`), `deployment_type_unpriced` (an Azure deployment type Meadow does not price: Data Zone, Standard, Batch or Developer), `provisioned_throughput` (an Azure provisioned deployment, billed per hour, not per call), `pricing_modifier` (a service tier, speed or inference region Meadow holds no price for, or audio), `server_tool`, `no_cache_rate`, `out_of_range`, or `cache_split_unknown` (a record written before token classes were stored, on a model with a cache price). With `price_estimated` or `tokens_estimated`: `stream_cut` (the stream ended before the vendor sent its counts, so the tokens are estimated from the text sent) or `usage_not_reported` (the answer carried no counts). With `price_estimated` only: `repriced_no_token_classes` (priced after the fact from list prices, for a record written before token classes were stored). With `provider_reported`: `vendor_lookup` (a cut stream read back from the vendor's own record). `repriced`: priced after the fact with nothing assumed. `interrupted`: on an `abandoned_attempt`, the Meadow server stopped while the call was at the vendor, so nothing is known of its tokens or cost. `null` otherwise.
              * @example null
              */
             cost_reason?: string | null;
@@ -2954,6 +2942,16 @@ export interface components {
          *       },
          *       "request_id": "req_000000000000000000005fda"
          *     }
+         * @example {
+         *       "error": {
+         *         "type": "not_found",
+         *         "code": "sandbox_not_found",
+         *         "message": "sandbox not found",
+         *         "retry": "after_fix",
+         *         "outcome": "not_started"
+         *       },
+         *       "request_id": "req_000000000000000000005fda"
+         *     }
          */
         Error: {
             /**
@@ -3010,6 +3008,44 @@ export interface components {
                 param?: string;
                 /** @description The vendors Meadow tried for this request, in order. Present only when it tried at least one. */
                 attempts?: components["schemas"]["Attempt"][];
+                /**
+                 * @description Whether to send the same request again. Set on routes under
+                 *     `/v1/sandboxes` only. The values are BoxRouter's
+                 *     (https://boxrouter.ai/docs/error-codes).
+                 *
+                 *     - `safe`: send the same request again, after `retry-after` seconds when the
+                 *       response has that header. A 429, a 409 `exec_start_in_progress` or
+                 *       `idempotency_request_in_progress`, a 502 `sandbox_unreachable`, and a 5xx
+                 *       on a `GET`, `PUT` or `DELETE`, on `POST /v1/sandboxes/route`, or on a
+                 *       sandbox create or background command start sent with `Idempotency-Key`.
+                 *     - `after_fix`: change the request, the key or the account first. Any other
+                 *       4xx.
+                 *     - `check_outcome`: read the sandbox or the command before you send it again,
+                 *       because the work may have happened. A 5xx on any other `POST`, which
+                 *       includes a blocking command.
+                 *     - `never`: do not send it again. A 501.
+                 *
+                 *     When the response has `x-should-retry`, `retry` is `safe` exactly when the
+                 *     header is `true`.
+                 * @enum {string}
+                 */
+                retry?: "safe" | "after_fix" | "check_outcome" | "never";
+                /**
+                 * @description What happened to the work. Set on routes under `/v1/sandboxes` only. The
+                 *     values are BoxRouter's (https://boxrouter.ai/docs/error-codes).
+                 *
+                 *     - `not_started`: nothing was changed. Every 4xx, a 501, and a 502
+                 *       `sandbox_unreachable`.
+                 *     - `unknown`: the work may have happened. Any other 5xx.
+                 *     - `completed` and `partial`: the work happened, in whole or in part. Meadow
+                 *       does not send them today. Handle them as `unknown`.
+                 *
+                 *     A sandbox create that fails after Meadow accepted it is not an error
+                 *     response: the create returns 202, and the sandbox later has `status`
+                 *     `failed` and a `failure_reason`.
+                 * @enum {string}
+                 */
+                outcome?: "not_started" | "completed" | "partial" | "unknown";
             };
         };
         /**
@@ -3156,6 +3192,25 @@ export interface components {
              * @default true
              */
             allow_fallbacks?: boolean;
+            /**
+             * @description Order the providers by a measure instead of by `order`. The values are
+             *     OpenRouter's (https://openrouter.ai/docs/guides/routing/provider-selection.md).
+             *
+             *     - `price`: lowest hourly list price of the size asked for first, from the
+             *       price table `GET /v1/pricing` returns. A provider whose price is unknown
+             *       goes last.
+             *     - `latency`: shortest median create time first, over this account's last 20
+             *       creates each provider served in the past 24 hours, as October does. A
+             *       provider with none goes last. A tie is broken by price.
+             *     - `throughput`, OpenRouter's third value, has no meaning for a sandbox and returns 400.
+             *
+             *     An `order` wins over `sort`: on the request, and on the project when the
+             *     request sends neither. A request `sort` wins over the project's `order`.
+             *     A sorted route is not a configured order: an open circuit breaker moves a
+             *     provider to the end as it does on the automatic route.
+             * @enum {string}
+             */
+            sort?: "price" | "latency";
             /**
              * @description How long to wait on one provider before trying the next, in seconds. The
              *     vendor sandbox is created with a lifetime that covers this wait, so a value
@@ -3559,74 +3614,65 @@ export interface components {
             webhook_url?: string;
         };
         /**
-         * @description What this sandbox costs at the vendor, so far. Returned by
+         * @description What the vendor billed for this sandbox, as the vendor reports it. Returned by
          *     `GET /v1/sandboxes/{sandbox_id}` and `GET /v1/sandboxes`, and left out of the
-         *     other sandbox responses. It is read from the usage records with the same
-         *     arithmetic as `GET /v1/usage`, so the two agree: this object covers every
-         *     vendor sandbox the create started, a provider that Meadow moved on from
-         *     included, and its `cost` is what `sandbox_cost` in `/v1/usage` adds up for
-         *     this sandbox over its whole life.
+         *     other sandbox responses. It covers every vendor sandbox the create started, a
+         *     provider that Meadow moved on from included. Meadow states no cost of its own
+         *     for a sandbox: no list price times time, and nothing while the sandbox runs.
          *
-         *     It is a list price times time, not the vendor's invoice. `cost_status` says
-         *     how far to trust it:
-         *
-         *     - `price_table`: the size the vendor granted times its list price.
-         *     - `price_estimated`: an estimate. `cost_reason` says why: `grant_unconfirmed`
-         *       (the vendor has not yet confirmed the size, so the size asked for is priced),
-         *       `spot_unconfirmed`, or `meadow_clock` (the sandbox has ended and its time is
-         *       still Meadow's own count, which runs longer than the vendor's: Meadow has not
-         *       yet read the time the vendor billed). A reason about the price is shown before
-         *       `meadow_clock` when both apply.
-         *     - `price_unknown`: no cost can be stated, and `cost` is null. Unknown never
-         *       means free. `cost_reason` is `not_recorded` when no usage record exists yet
-         *       (records are written about once a minute, and a create that never reached a
-         *       vendor has none), or the reason the price table gives, such as a GPU type or
-         *       a shape it has no price for.
+         *     - `provider_reported`: `cost` is the sum of what the vendor billed, read from
+         *       the vendor after the sandbox ended. Daytona reports dollars per sandbox.
+         *       `cost_reason` is `vendor_never_started` when the vendor billed nothing
+         *       because no sandbox started there.
+         *     - `price_unknown`: `cost` is null. Unknown never means free. `cost_reason`
+         *       says why: `running` (the sandbox has not ended), `awaiting_vendor` (it has
+         *       ended and Meadow has not yet read the vendor's figure: Daytona's is usually
+         *       readable within minutes), `vendor_window_unavailable` (it has ended and
+         *       Meadow can no longer read the vendor's figure: the account stores no key for
+         *       the vendor, or the sandbox ended more than 4 days ago),
+         *       `vendor_reports_no_sandbox_cost` (the vendor bills per app and hour, not per
+         *       sandbox: Modal), or `not_recorded` (no usage
+         *       record exists yet, or the create never reached a vendor). When one vendor
+         *       sandbox of the create has no cost, `cost` is null for the whole sandbox.
          */
         SandboxCost: {
             /**
              * Format: double
-             * @description The hourly list price of the vendor sandbox that serves this sandbox, or last served it. Null when no vendor sandbox served it or its price is unknown.
-             * @example 0.08
-             */
-            cost_per_hour?: number | null;
-            /**
-             * Format: double
-             * @description The cost so far across every vendor sandbox this create started. Null when `cost_status` is `price_unknown`.
+             * @description What the vendor billed, summed over every vendor sandbox this create started. Null when `cost_status` is `price_unknown`.
              * @example 0.04
              */
             cost?: number | null;
             /**
-             * @description The currency of `cost_per_hour` and `cost`.
+             * @description The currency of `cost`.
              * @example USD
              */
             currency: string;
             /**
-             * @description How the cost was reached. See above.
+             * @description Where the cost came from. See above.
              * @enum {string}
              */
-            cost_status: "price_table" | "price_estimated" | "price_unknown";
+            cost_status: "provider_reported" | "price_unknown";
             /**
-             * @description Why the cost is unknown or an estimate. Null with `price_table`.
-             * @example grant_unconfirmed
+             * @description Why the cost is null, or `vendor_never_started` for a cost of 0. Null otherwise.
+             * @example running
              */
             cost_reason?: string | null;
             /**
              * Format: date-time
-             * @description When the first vendor sandbox of this create began to count: the moment Meadow asked the vendor for it. Null when there is no usage record.
+             * @description When the vendor began to bill the first vendor sandbox of this create, as the vendor reports it. Null until Meadow has read the vendor's billed time.
              */
             billed_from?: string | null;
             /**
              * Format: date-time
-             * @description When the last vendor sandbox stopped counting: the vendor confirmed it gone, or its own lifetime ended. Null while any is still counting. A deleted sandbox keeps counting, for up to about a minute, until the next usage record is written. `cost` is final once this is set and `cost_reason` is not `meadow_clock`: Meadow reads the time the vendor billed 2 minutes after the end, then again with a wait that doubles, for 4 days.
+             * @description When the vendor stopped billing the last vendor sandbox, as the vendor reports it. Null until Meadow has read the billed time of every vendor sandbox of the create.
              */
             billed_to?: string | null;
             /**
              * Format: double
-             * @description Seconds counted so far, added over the vendor sandboxes. It is `sandbox_seconds` in `GET /v1/usage` for this sandbox.
-             * @example 2000
+             * @description Seconds the vendor billed, added over the vendor sandboxes whose billed time Meadow has read. Null until it has read one. Meadow's own count of time is `sandbox_seconds` in `GET /v1/usage`.
+             * @example 90
              */
-            billed_seconds?: number;
+            billed_seconds?: number | null;
         };
         Sandbox: {
             /**
@@ -3714,10 +3760,15 @@ export interface components {
             /** @enum {string} */
             object: "sandbox_route";
             /**
-             * @description Where the order came from, as in the `sandbox_route_decided` log line.
+             * @description Where the order came from, as in the `sandbox_route_decided` log line. `request_sort` and `project_sort` mean `sort` on the request or on the project ordered it.
              * @enum {string}
              */
-            route_source: "request_order" | "request_only" | "project_default" | "automatic";
+            route_source: "request_order" | "request_only" | "project_default" | "request_sort" | "project_sort" | "automatic";
+            /**
+             * @description The `sort` that ordered the route. Left out when no sort applied, which includes a sort sent with an order: the order wins.
+             * @enum {string}
+             */
+            sort?: "price" | "latency";
             /** @description True when the order came from `provider.order` or the project's `routing.sandboxes.order`. Such a route is tried as written unless its first vendor is open on a hard signal. */
             order_configured: boolean;
             allow_fallbacks: boolean;
@@ -3752,10 +3803,15 @@ export interface components {
              */
             cost_status: string;
             /**
-             * @description Why the price is an estimate or unknown. Null with `price_table`.
-             * @example unknown_disk
+             * @description Why the price is an estimate or unknown. `default_disk_assumed`: the request has no `disk_mb`, so the Daytona price uses the disk Daytona grants most often when none is asked for. Null with `price_table`.
+             * @example default_disk_assumed
              */
             cost_reason?: string | null;
+            /**
+             * @description With `sort` `latency`: the median time from Meadow's create call to running over this account's last 20 creates this vendor served in the past 24 hours. Left out when there were none, and with any other sort.
+             * @example 1000
+             */
+            median_create_ms?: number;
             health: components["schemas"]["SandboxProviderHealth"];
         };
         SandboxRouteExclusion: {
@@ -4102,8 +4158,10 @@ export interface components {
             limit_usd: number;
             /**
              * @description False, the default: the budget only alerts and never refuses a call. True
-             *     makes `limit_usd` a ceiling for the window. Once the dollars counted for the
-             *     budget reach it, model calls and sandbox creates in its scope are refused
+             *     makes `limit_usd` a ceiling for the window. The dollars counted are model
+             *     spend as it happens, at list price, and sandbox spend once the vendor has
+             *     reported it after the sandbox ended (Daytona; Modal reports none). Once
+             *     they reach it, model calls and sandbox creates in its scope are refused
              *     with 402 `budget_exceeded`, and a call whose reserved estimate does not fit
              *     what is left is refused the same way. A key in the scope of a hard budget is
              *     held to the rules of a key with a dollar `limit`: a model call must send an
@@ -4111,7 +4169,8 @@ export interface components {
              *     with 403 `key_spend_price_unknown`.
              *
              *     When it is switched on, the count starts at the window's `spend_usd` so
-             *     far. Sandboxes that are running keep running. Left out of a `PUT`, it is
+             *     far. A hard limit never stops a running sandbox: sandboxes that are running
+             *     keep running, and their cost counts only after they end. Left out of a `PUT`, it is
              *     false: a `PUT` replaces the whole budget.
              * @default false
              * @example true
@@ -4159,7 +4218,7 @@ export interface components {
             project_id?: string | null;
             /**
              * Format: double
-             * @description What was spent in the current window, from the usage records: model calls and sandboxes with a known cost. The name is OpenRouter's.
+             * @description What was spent in the current window, from the usage records: model calls at list price, and sandboxes that ended in the window with a cost the vendor reported. A running sandbox adds nothing until it ends and the vendor reports it. The name is OpenRouter's.
              */
             spend_usd: number;
             /**
@@ -4236,7 +4295,7 @@ export interface components {
              *     | --- | --- |
              *     | `api_key.created` | A key was minted. |
              *     | `api_key.updated` | A key's name, limits, `limit_action` or `disabled` changed. |
-             *     | `api_key.deleted` | A key was revoked, with every key minted from it. |
+             *     | `api_key.deleted` | A key was revoked, with every key minted from it. When a person's removal, lower role or lost project access revoked it, `details` holds `reason` (`member.removed`, `member.updated`, `access.revoked`, `project_member.removed` or `project.updated`) and the `user_id` of the person who minted it. |
              *     | `api_key.rotated` | A key's secret was replaced. `details` holds `grace_period_seconds` when the request sent it. Never a secret. |
              *     | `project.created` | A project was created. |
              *     | `project.updated` | A project's name, routing, webhook address or `restricted` changed, or its webhook secret was rotated. |
@@ -4389,8 +4448,9 @@ export interface components {
              *     binary float, so `0.1` is one tenth exactly. A value with more decimal
              *     places returns 400.
              *
-             *     It covers model calls and sandboxes made with this key and with every key
-             *     minted from it. Before a model call Meadow reserves the most the call can
+             *     It counts model spend only, at list price, of this key and of every key
+             *     minted from it. Sandbox dollars never count toward it. Once it is spent, new
+             *     model calls and new sandbox creates are refused. Before a model call Meadow reserves the most the call can
              *     cost (its estimated tokens at the model's highest price) and refuses the
              *     call with 402 `key_spend_limit_exceeded` when that does not fit. After the
              *     call it charges what the call cost. One call can end above the limit, and
@@ -4408,11 +4468,12 @@ export interface components {
              */
             limit?: number | null;
             /**
-             * @description What happens to running sandboxes when this key's `limit` is spent. Null
+             * @description What happens to running sandboxes when this key's `limit` is spent. The
+             *     `limit` counts model spend only, so only model calls can spend it. Null
              *     or left out, the default, leaves them running: only new sandboxes and
              *     model calls are refused. `stop_sandboxes` also deletes every running
              *     sandbox made with this key or with a key minted from it, within about a
-             *     minute of the limit being spent. It is the same delete as
+             *     minute of model calls spending the limit. It is the same delete as
              *     `DELETE /v1/sandboxes/{sandbox_id}`: the sandbox ends as `terminated`, its
              *     `sandbox.terminated` webhook event is sent, and work in it is lost.
              *
@@ -4738,7 +4799,9 @@ export interface components {
              * @description The vendor credential. Its fields depend on the provider.
              *
              *     - `anthropic`, `openai`, `google`, `xai`, `openrouter`, `fireworks`, `deepseek`: `{api_key}`.
-             *     - `azure`: `{api_key, endpoint, deployments}`, and optionally `api_version`.
+             *     - `azure`: `{api_key, endpoint, deployments}`, and optionally `api_version`
+             *       and `deployment_types` (deployment name to Azure's deployment type code,
+             *       such as `GlobalStandard`; only a `GlobalStandard` deployment is priced).
              *       `endpoint` is the bare resource origin, such as
              *       `https://<resource>.openai.azure.com`. `deployments` maps a Meadow model
              *       id to your deployment name. It decides which unpinned models route to

@@ -1,6 +1,6 @@
 import { bufferedBytes } from "../body.js";
-import { type Core, type RequestOptions, newIdempotencyKey } from "../core.js";
-import { NotFoundError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
+import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, requestIDOf, withRequestID } from "../core.js";
+import { APIConnectionTimeoutError, NotFoundError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
 import { ExecStream } from "../exec-stream.js";
 import { pathId, pathPort, pathSegment } from "../ids.js";
 import { CursorPage, PagePromise } from "../pagination.js";
@@ -84,7 +84,10 @@ export class Sandboxes {
         fetch: this.#core.fetchFor({ ...options, safe: true }),
       });
       const body = data!;
-      return new CursorPage({ ...body, data: (body.data ?? []).map((s) => new Sandbox(this, s)) }, page);
+      return new CursorPage(
+        { ...body, data: (body.data ?? []).map((s) => new Sandbox(this, s)), _request_id: requestIDOf(body) },
+        page,
+      );
     };
     return new PagePromise(() => page(params.cursor));
   }
@@ -94,12 +97,12 @@ export class Sandboxes {
   }
 
   /** The sandbox object as the API returns it, without the helper methods. */
-  async retrieve(sandboxId: string, options: RequestOptions = {}): Promise<SandboxData> {
+  async retrieve(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SandboxData>> {
     const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return data!;
+    return withRequestID(data!);
   }
 
   /** Replaces the network rules of a running sandbox. */
@@ -132,27 +135,27 @@ export class Sandboxes {
    * command may have run. `stdout` and `stderr` are readable fields that
    * print as their length.
    */
-  async exec(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<ExecOutput> {
+  async exec(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<WithRequestID<ExecOutput>> {
     const timeout = options.timeout ?? (params.timeout_seconds ?? 60) * 1000 + GRACE_MS;
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/exec", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       body: { ...params, command },
       fetch: this.#core.fetchFor({ ...options, timeout, safe: false }),
     });
-    return output(data as ExecResult);
+    return withRequestID(output(data as ExecResult));
   }
 
   /**
    * Starts a command in the background and returns at once with its exec
    * id. Read it with `getExec`. A dropped connection loses no output.
    */
-  async execBackground(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<Exec> {
+  async execBackground(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<WithRequestID<Exec>> {
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/exec", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       body: { ...params, command, background: true },
       fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: options.idempotencyKey ?? newIdempotencyKey() }),
     });
-    return output(data as unknown as Exec);
+    return withRequestID(output(data as unknown as Exec));
   }
 
   /**
@@ -173,22 +176,22 @@ export class Sandboxes {
   }
 
   /** Reads a command's output from the given offsets, and its status. `wait_seconds` holds the call until new output or the exit. */
-  async getExec(sandboxId: string, execId: string, params: ExecGetParams = {}, options: RequestOptions = {}): Promise<Exec> {
+  async getExec(sandboxId: string, execId: string, params: ExecGetParams = {}, options: RequestOptions = {}): Promise<WithRequestID<Exec>> {
     const timeout = options.timeout ?? (params.wait_seconds ? params.wait_seconds * 1000 + GRACE_MS : undefined);
     const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/execs/{exec_id}", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), exec_id: pathId(execId, "execId") }, query: params },
       fetch: this.#core.fetchFor({ ...options, timeout, safe: true }),
     });
-    return output(data!);
+    return withRequestID(output(data!));
   }
 
   /** Kills a background command. */
-  async killExec(sandboxId: string, execId: string, options: RequestOptions = {}): Promise<Exec> {
+  async killExec(sandboxId: string, execId: string, options: RequestOptions = {}): Promise<WithRequestID<Exec>> {
     const { data } = await this.#core.api.DELETE("/v1/sandboxes/{sandbox_id}/execs/{exec_id}", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), exec_id: pathId(execId, "execId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return output(data!);
+    return withRequestID(output(data!));
   }
 
   /** Writes to the stdin of a background command started with `stdin: true`. Sent once. */
@@ -261,34 +264,51 @@ export class Sandboxes {
   }
 
   /** The public address of a port the sandbox exposes. `url` and `headers` are readable fields that do not print. */
-  async getPort(sandboxId: string, port: number, options: RequestOptions = {}): Promise<PortAccess> {
+  async getPort(sandboxId: string, port: number, options: RequestOptions = {}): Promise<WithRequestID<PortAccess>> {
     const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/ports/{port}", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), port: pathPort(port) } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return protect(data!, ["url", "headers"]);
+    return withRequestID(protect(data!, ["url", "headers"]));
   }
 
   /** SSH access to a sandbox created with `ssh: true`. `username` and `private_key` are readable fields that do not print. */
-  async createSsh(sandboxId: string, options: RequestOptions = {}): Promise<SshAccess> {
+  async createSsh(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SshAccess>> {
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/ssh", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return protect(data!, ["username", "private_key", "password"]);
+    return withRequestID(protect(data!, ["username", "private_key", "password"]));
   }
 
-  /** Polls until the sandbox is `running`. Throws when it ends as `failed`, `terminating` or `terminated`. */
+  /**
+   * Polls until the sandbox is `running`. Throws when it ends as `failed`,
+   * `terminating` or `terminated`, and throws "still creating" when
+   * `timeout` runs out. `timeout` bounds the whole wait: each poll may take
+   * only the time left (and at most the client's `timeout`), and the pause
+   * between polls is cut to the time left.
+   */
   async waitRunning(sandboxId: string, options: WaitOptions = {}): Promise<Sandbox> {
     const deadline = Date.now() + (options.timeout ?? 300_000);
+    const interval = options.interval ?? 1000;
+    const signal = options.signal;
     for (;;) {
-      const sandbox = await this.retrieve(sandboxId, options.signal ? { signal: options.signal } : {});
+      const left = deadline - Date.now();
+      if (left <= 0) throw sandboxWaitTimeoutError();
+      let sandbox: SandboxData;
+      try {
+        sandbox = await this.retrieve(sandboxId, { timeout: Math.min(left, this.#core.timeout), ...(signal && { signal }) });
+      } catch (err) {
+        if (err instanceof APIConnectionTimeoutError && Date.now() >= deadline) throw sandboxWaitTimeoutError();
+        throw err;
+      }
       if (sandbox.status === "running") return new Sandbox(this, sandbox);
       if (sandbox.status !== "creating") {
         throw sandboxStateError(sandbox.status, sandbox.failure_reason);
       }
-      if (Date.now() >= deadline) throw sandboxWaitTimeoutError();
-      await sleep(options.interval ?? 1000, options.signal);
+      const rest = deadline - Date.now();
+      if (rest <= 0) throw sandboxWaitTimeoutError();
+      await sleep(Math.min(interval, rest), signal);
     }
   }
 }
@@ -320,9 +340,10 @@ type MissingSandboxField = Exclude<keyof SandboxData, (typeof SANDBOX_FIELDS)[nu
 const everySandboxField: [MissingSandboxField] extends [never] ? true : MissingSandboxField = true;
 void everySandboxField;
 
-function copyFields(target: Sandbox, data: SandboxData): void {
+function copyFields(target: Sandbox, data: SandboxData, requestID: string | null = requestIDOf(data)): void {
   const source = data as unknown as Record<string, unknown>;
   const dest = target as unknown as Record<string, unknown>;
+  Object.defineProperty(dest, "_request_id", { value: requestID, enumerable: false, writable: false, configurable: true });
   for (const field of SANDBOX_FIELDS) {
     if (Object.prototype.hasOwnProperty.call(source, field)) {
       Object.defineProperty(dest, field, { value: source[field], enumerable: true, writable: true, configurable: true });
@@ -346,6 +367,11 @@ export interface Sandbox extends SandboxData {}
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export class Sandbox implements AsyncDisposable {
   readonly #sandboxes: Sandboxes;
+  /**
+   * Meadow's id for the request that last read this sandbox (create, get,
+   * list, refresh or waitRunning), or `null`. Not enumerable.
+   */
+  declare readonly _request_id: string | null;
 
   constructor(sandboxes: Sandboxes, data: SandboxData) {
     this.#sandboxes = sandboxes;
@@ -362,11 +388,11 @@ export class Sandbox implements AsyncDisposable {
     return out as unknown as SandboxData;
   }
 
-  exec(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<ExecOutput> {
+  exec(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<WithRequestID<ExecOutput>> {
     return this.#sandboxes.exec(this.id, command, params, options);
   }
 
-  execBackground(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<Exec> {
+  execBackground(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<WithRequestID<Exec>> {
     return this.#sandboxes.execBackground(this.id, command, params, options);
   }
 
@@ -393,7 +419,8 @@ export class Sandbox implements AsyncDisposable {
   }
 
   async waitRunning(options?: WaitOptions): Promise<this> {
-    copyFields(this, (await this.#sandboxes.waitRunning(this.id, options)).toJSON());
+    const latest = await this.#sandboxes.waitRunning(this.id, options);
+    copyFields(this, latest.toJSON(), latest._request_id);
     return this;
   }
 

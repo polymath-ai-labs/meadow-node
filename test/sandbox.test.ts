@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ExecStreamError, NotFoundError, Sandbox, type ExecEvent } from "../src/index.js";
+import { ExecStreamError, MeadowError, NotFoundError, Sandbox, type ExecEvent } from "../src/index.js";
 import { client, fixture, json, reply, scripted } from "./helpers.js";
 
 const running = json("sandbox-running.json") as Record<string, unknown>;
@@ -63,6 +63,29 @@ describe("sandbox object", () => {
     const { fetch } = scripted(reply(200, { ...running, status: "creating" }), reply(200, running));
     const s = await client(fetch).sandboxes.waitRunning("sbx_0000000000000000000000a1", { interval: 1 });
     assert.equal(s.status, "running");
+  });
+
+  it("ends the wait at its timeout when a poll stalls", async () => {
+    const stalled = (req: Request) =>
+      new Promise<Response>((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason), { once: true }));
+    const started = Date.now();
+    const err = await client(stalled).sandboxes.waitRunning("sbx_0000000000000000000000a1", { timeout: 200 }).catch((e: unknown) => e);
+    const took = Date.now() - started;
+    assert.ok(err instanceof MeadowError);
+    assert.equal(err.message, "The sandbox was still creating when the wait ended.");
+    assert.ok(took < 2_000, `the wait took ${took} ms`);
+  });
+
+  it("does not poll again after the timeout, so a sandbox that runs later is not reported running", async () => {
+    const { fetch, seen } = scripted(reply(200, { ...running, status: "creating" }), reply(200, running));
+    const started = Date.now();
+    const err = await client(fetch)
+      .sandboxes.waitRunning("sbx_0000000000000000000000a1", { timeout: 150, interval: 60_000 })
+      .catch((e: unknown) => e);
+    assert.ok(err instanceof MeadowError);
+    assert.equal(err.message, "The sandbox was still creating when the wait ended.");
+    assert.equal(seen.length, 1);
+    assert.ok(Date.now() - started < 2_000);
   });
 
   it("fails the wait when the sandbox failed", async () => {

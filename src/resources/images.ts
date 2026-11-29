@@ -1,4 +1,4 @@
-import { type Core, type RequestOptions, newIdempotencyKey } from "../core.js";
+import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, withRequestID } from "../core.js";
 import { bufferedJSON } from "../body.js";
 import { pathId } from "../ids.js";
 import { protect } from "../protect.js";
@@ -19,7 +19,7 @@ export class Images {
    * connection: a failed create is not saved for replay, so a retry could
    * start a second build.
    */
-  async create(params: ImageCreateParams, options: RequestOptions = {}): Promise<Image> {
+  async create(params: ImageCreateParams, options: RequestOptions = {}): Promise<WithRequestID<Image>> {
     const { wait, wait_timeout_seconds, ...body } = params;
     const timeout = options.timeout ?? (wait ? (wait_timeout_seconds ?? 600) * 1000 + 30_000 : undefined);
     const { data } = await this.#core.api.POST("/v1/images", {
@@ -27,7 +27,7 @@ export class Images {
       body,
       fetch: this.#core.fetchFor({ ...options, timeout, safe: false, idempotencyKey: options.idempotencyKey ?? newIdempotencyKey() }),
     });
-    return data as Image;
+    return withRequestID(data as Image);
   }
 
   list(params: ImageListParams = {}, options: RequestOptions = {}): PagePromise<Image> {
@@ -41,27 +41,27 @@ export class Images {
     return new PagePromise(() => page(params.cursor));
   }
 
-  async get(imageId: string, options: RequestOptions = {}): Promise<Image> {
+  async get(imageId: string, options: RequestOptions = {}): Promise<WithRequestID<Image>> {
     const { data } = await this.#core.api.GET("/v1/images/{image_id}", {
       params: { path: { image_id: pathId(imageId, "imageId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return data!;
+    return withRequestID(data!);
   }
 
   /** Deletes an image. Returns the image while it is `deleting`, or `null` once it is gone. */
-  async delete(imageId: string, options: RequestOptions = {}): Promise<Image | null> {
+  async delete(imageId: string, options: RequestOptions = {}): Promise<WithRequestID<Image> | null> {
     const { data, response } = await this.#core.api.DELETE("/v1/images/{image_id}", {
       params: { path: { image_id: pathId(imageId, "imageId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return response.status === 204 || !data ? null : (data as Image);
+    return response.status === 204 || !data ? null : withRequestID(data as Image);
   }
 
   /** Uploads a gzipped tar of a build directory, for an image built from a Dockerfile. */
-  async uploadBuildContext(archive: Uint8Array | ArrayBuffer | Blob, options: RequestOptions = {}): Promise<BuildContext> {
+  async uploadBuildContext(archive: Uint8Array | ArrayBuffer | Blob, options: RequestOptions = {}): Promise<WithRequestID<BuildContext>> {
     const req = this.#core.request("POST", "/v1/build-contexts", { body: archive as BodyInit, contentType: "application/gzip" });
     const response = await this.#core.send(req, { ...options, timeout: options.timeout ?? 600_000, safe: true });
-    return protect((await bufferedJSON(response)) as BuildContext);
+    return withRequestID(protect((await bufferedJSON(response)) as BuildContext));
   }
 }

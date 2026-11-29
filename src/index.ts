@@ -4,7 +4,7 @@ export { Meadow };
 export default Meadow;
 
 export { DEFAULT_BASE_URL, DEFAULT_MAX_DOWNLOAD_BYTES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from "./core.js";
-export type { ClientOptions, Fetch, RequestOptions } from "./core.js";
+export type { ClientOptions, Fetch, RequestOptions, WithRequestID } from "./core.js";
 export * from "./errors.js";
 export { ExecStream } from "./exec-stream.js";
 export { CursorPage, PagePromise } from "./pagination.js";

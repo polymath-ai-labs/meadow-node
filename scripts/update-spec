@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Takes a new Meadow API spec: writes ./openapi.yaml from it with
+# scripts/import_spec.py, then regenerates src/generated/schema.ts with
+# scripts/generate.
+#
+#   scripts/update-spec PATH/TO/openapi.yaml COMMIT
+#
+# PATH/TO/openapi.yaml is the API's full spec. COMMIT is the commit it was
+# read at, written into the header of ./openapi.yaml.
+set -euo pipefail
+if [ "$#" -ne 2 ]; then
+  echo "usage: scripts/update-spec PATH/TO/openapi.yaml COMMIT" >&2
+  exit 2
+fi
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+python3 "$ROOT/scripts/import_spec.py" "$1" --source-commit "$2"
+"$ROOT/scripts/generate"

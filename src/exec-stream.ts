@@ -47,6 +47,11 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
     return this.#response.headers.get("x-request-id") ?? undefined;
   }
 
+  /** The same as `requestID`, under the name every other returned object uses. */
+  get _request_id(): string | null {
+    return this.requestID ?? null;
+  }
+
   /** Stops reading and closes the connection. The command keeps running until its timeout. */
   abort(): void {
     this.#controller?.abort();

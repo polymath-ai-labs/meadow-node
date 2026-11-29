@@ -1,23 +1,22 @@
 # Meadow Node.js SDK
 
-The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): sandboxes, images, projects, keys, provider keys, usage, budgets and the audit log, in TypeScript.
-
-Preview. Version 0.1.0 is not on npm yet. Install it from source, below.
+The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): sandboxes, images, projects, keys, provider keys, usage, budgets and the audit log. It is written in TypeScript and works from ES modules and CommonJS.
 
 Model calls do not need this SDK. Meadow speaks the OpenAI and Anthropic formats, so keep the official `openai` and `@anthropic-ai/sdk` packages and set their base URL to Meadow. See [Use your existing tools](https://docs.usemeadow.ai/call-models/use-your-existing-tools).
 
+Documentation: https://docs.usemeadow.ai
+
 ## Install
 
-Node.js 20 or newer.
+The package is not on the npm registry yet. Install it from GitHub:
 
 ```bash
-git clone https://github.com/polymath-ai-labs/meadow-node.git
-cd meadow-node
-npm ci
-npm run build
-cd /path/to/your/project
-npm install /path/to/meadow-node
+npm install github:polymath-ai-labs/meadow-node
 ```
+
+npm clones the repository, installs its build tools and builds `dist/` with the `prepare` script, so the first install takes a minute. To pin a release or a commit, add it after `#`, for example `npm install github:polymath-ai-labs/meadow-node#v0.1.0` once that tag exists. The package name in your `package.json` is `meadow-node`.
+
+Node.js 20.4.0 or newer. See [Supported versions](#supported-versions).
 
 ## Quickstart
 
@@ -26,6 +25,8 @@ Set your key. The client reads `MEADOW_API_KEY`, and `MEADOW_BASE_URL` when set 
 ```bash
 export MEADOW_API_KEY="mdw_..."
 ```
+
+Save this as `quickstart.mts` in the project where you installed `meadow-node`:
 
 ```ts
 import Meadow from "meadow-node";
@@ -53,9 +54,26 @@ console.log(new TextDecoder().decode(file));
 // The sandbox is deleted when this module ends, because of `await using`.
 ```
 
-`await using` needs TypeScript 5.2 or newer, or Node.js 24 in plain JavaScript. Without it, call `await sandbox.delete()` in a `finally` block.
+Run it:
 
-## The client
+```bash
+node quickstart.mts                                # Node.js 24 or newer
+npx --yes tsx@4.23.15 quickstart.mts               # Node.js 20 and 22
+```
+
+Node.js 24 runs TypeScript files and `await using` itself (Node.js 24.0 to 24.x prints an "experimental" warning for type stripping that you can ignore). Node.js 20 and 22 need a TypeScript runner such as `tsx`. It prints the sandbox id, `exit code 0`, the Python version, `hello from the sandbox` and `hello from my machine`, then deletes the sandbox.
+
+Without `await using` (plain JavaScript on Node.js 20 and 22), call `await sandbox.delete()` in a `finally` block.
+
+### CommonJS
+
+```js
+const { Meadow } = require("meadow-node");
+
+const client = new Meadow();
+```
+
+## Configuration
 
 ```ts
 const client = new Meadow({
@@ -170,6 +188,17 @@ try {
 }
 ```
 
+## Request ids
+
+Every object a call returns carries `_request_id`: Meadow's id for that request, from the `x-request-id` header, or `null` when the answer had none. A list page has it (`page._request_id`), and so does a `Sandbox`, updated by `refresh` and `waitRunning`. An error carries the same id as `requestID`, and a streamed command as `stream.requestID`. Quote the id to support. It is not enumerable, so `JSON.stringify` and `console.log` leave it out.
+
+```ts
+const key = await client.keys.current();
+console.log(key._request_id); // "req_..."
+```
+
+Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFile`) or a stream (`downloadFileStream`) have no object to carry it.
+
 ## Retries
 
 - Every call is sent at most 3 times: the first send and 2 retries. `maxRetries` changes it.
@@ -181,27 +210,37 @@ try {
 
 ## Timeouts
 
-A call may take 60 seconds unless you set `timeout`, on the client or on the call. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. A stream has no limit once its headers arrived.
+A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. A stream has no limit once its headers arrived.
+
+`waitRunning({ timeout, interval, signal })` polls every `interval` (1 second) for at most `timeout` (5 minutes). Each poll may take only the time left, and the pause before the next poll is cut to the time left. When the time runs out it throws `MeadowError` "The sandbox was still creating when the wait ended.", and never reports a sandbox as running after that.
 
 ## Examples
 
-`examples/` holds the quickstart, a streamed command and pagination. Build them, then run one with your key set:
+`examples/` holds the quickstart, a streamed command and pagination. From a clone of this repository, build them, then run one with your key set:
 
 ```bash
-npm run build && npm run build:examples
+npm ci
+npm run build:examples
 node dist-examples/examples/quickstart.js
 ```
 
-## Development
+## Supported versions
 
-```bash
-scripts/generate   # regenerate src/generated/schema.ts from openapi.yaml
-scripts/test       # lint, type check, unit tests and build, offline
-scripts/contract   # the quickstart against a live Meadow (needs MEADOW_CONTRACT_TEST=1)
-```
+- Node.js 20.4.0 or newer. CI tests 20.4.0 (the lowest), and the latest 20, 22, 24 and 26. The SDK needs `fetch`, `AbortSignal.any` (Node.js 20.3) and `Symbol.asyncDispose` (Node.js 20.4).
+- ES modules (`import`) and CommonJS (`require`). The package ships both builds, with type declarations for each.
+- TypeScript 5.7 or newer to type check against the declarations with `skipLibCheck` off.
+- Deno, Bun and browsers are not tested.
 
-Both use Node.js 20 or newer when it is installed, or the `node:22-slim` Docker image. `openapi.yaml` is the Meadow part of the API contract. Do not edit it or the generated file by hand. The Docker image is pinned by digest. The unit tests use recorded responses and local servers, and call no Meadow even when `MEADOW_API_KEY` is set. `scripts/contract` (or `npm run contract`) runs the quickstart above against a live Meadow, and only when both `MEADOW_CONTRACT_TEST=1` and `MEADOW_API_KEY` are set. It makes one sandbox named `meadow-test-sdk-node` and deletes it, also when the run fails part way.
+A Node.js version is dropped only after its end of life, in a minor release while the version is below 1.0 and in a major release after that, and the changelog says so.
+
+## Versioning
+
+The package follows [Semantic Versioning](https://semver.org). Before 1.0, a minor release (0.2.0) may change the API and a patch release (0.1.1) does not. Each release says in [CHANGELOG.md](CHANGELOG.md) which Meadow API spec it was generated from. `openapi.yaml` in this repository is that spec, and its header names the API commit.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and regenerate the SDK from a new API spec. Report a security problem as [SECURITY.md](SECURITY.md) says.
 
 ## Licence
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
