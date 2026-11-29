@@ -61,7 +61,7 @@ node quickstart.mts                                # Node.js 24 or newer
 npx --yes tsx@4.23.15 quickstart.mts               # Node.js 20 and 22
 ```
 
-Node.js 24 runs TypeScript files and `await using` itself (Node.js 24.0 to 24.x prints an "experimental" warning for type stripping that you can ignore). Node.js 20 and 22 need a TypeScript runner such as `tsx`. It prints the sandbox id, `exit code 0`, the Python version, `hello from the sandbox` and `hello from my machine`, then deletes the sandbox.
+Node.js 24 runs TypeScript files and `await using` itself. Early Node.js 24 releases print an "experimental" warning for type stripping, which you can ignore. Node.js 20 and 22 need a TypeScript runner such as `tsx`. It prints the sandbox id, `exit code 0`, the Python version, `hello from the sandbox` and `hello from my machine`, then deletes the sandbox.
 
 Without `await using` (plain JavaScript on Node.js 20 and 22), call `await sandbox.delete()` in a `finally` block.
 
@@ -226,7 +226,7 @@ node dist-examples/examples/quickstart.js
 
 ## Supported versions
 
-- Node.js 20.4.0 or newer. CI tests 20.4.0 (the lowest), and the latest 20, 22, 24 and 26. The SDK needs `fetch`, `AbortSignal.any` (Node.js 20.3) and `Symbol.asyncDispose` (Node.js 20.4).
+- Node.js 20.4.0 or newer. CI tests 20.4.0 (the lowest), and the latest 20, 22, 24 and 26. The SDK needs `fetch`, `AbortSignal.any` and `Symbol.asyncDispose`. Node.js 20.3 lacks `Symbol.asyncDispose`.
 - ES modules (`import`) and CommonJS (`require`). The package ships both builds, with type declarations for each.
 - TypeScript 5.7 or newer to type check against the declarations with `skipLibCheck` off.
 - Deno, Bun and browsers are not tested.

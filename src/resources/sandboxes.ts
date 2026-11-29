@@ -295,11 +295,14 @@ export class Sandboxes {
     for (;;) {
       const left = deadline - Date.now();
       if (left <= 0) throw sandboxWaitTimeoutError();
+      // The poll gets the time left when that is shorter than the client's
+      // timeout, and then its timeout is the end of the wait.
+      const endsTheWait = left <= this.#core.timeout;
       let sandbox: SandboxData;
       try {
         sandbox = await this.retrieve(sandboxId, { timeout: Math.min(left, this.#core.timeout), ...(signal && { signal }) });
       } catch (err) {
-        if (err instanceof APIConnectionTimeoutError && Date.now() >= deadline) throw sandboxWaitTimeoutError();
+        if (err instanceof APIConnectionTimeoutError && endsTheWait) throw sandboxWaitTimeoutError();
         throw err;
       }
       if (sandbox.status === "running") return new Sandbox(this, sandbox);
@@ -308,7 +311,12 @@ export class Sandboxes {
       }
       const rest = deadline - Date.now();
       if (rest <= 0) throw sandboxWaitTimeoutError();
-      await sleep(Math.min(interval, rest), signal);
+      if (interval >= rest) {
+        // The pause runs to the end of the wait: no poll after it.
+        await sleep(rest, signal);
+        throw sandboxWaitTimeoutError();
+      }
+      await sleep(interval, signal);
     }
   }
 }
