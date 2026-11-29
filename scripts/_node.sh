@@ -1,5 +1,5 @@
 # Sourced by scripts/generate, scripts/test and scripts/contract. Runs a
-# command with Node 20 or newer: the local one when it is new enough, else
+# command with Node 20.4.0 or newer: the local one when it is new enough, else
 # the node:22-slim image, pinned by digest, with only this directory mounted.
 set -euo pipefail
 SDK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,11 +10,11 @@ NODE_IMAGE="${NODE_IMAGE:-node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f22
 run_node() {
   local cmd=$1
   shift
-  local major=0
+  local ok=0
   if command -v node >/dev/null 2>&1; then
-    major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+    ok="$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 20 || (a === 20 && b >= 4) ? 1 : 0' 2>/dev/null || echo 0)"
   fi
-  if [ "$major" -ge 20 ] && command -v npm >/dev/null 2>&1; then
+  if [ "$ok" = 1 ] && command -v npm >/dev/null 2>&1; then
     (cd "$SDK_DIR" && bash -c "$cmd")
   elif command -v docker >/dev/null 2>&1; then
     local env_args=() name
@@ -27,7 +27,7 @@ run_node() {
       ${env_args[@]+"${env_args[@]}"} \
       -v "$SDK_DIR:/sdk" -w /sdk "$NODE_IMAGE" bash -c "$cmd"
   else
-    echo "need Node 20 or newer, or docker" >&2
+    echo "need Node 20.4.0 or newer, or docker" >&2
     return 2
   fi
 }

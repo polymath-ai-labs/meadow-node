@@ -1,4 +1,4 @@
-import type { Core, RequestOptions } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { pathId } from "../ids.js";
 import { CursorPage, PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
@@ -22,13 +22,13 @@ export class ProviderKeys {
   }
 
   /** Stores or replaces the credential for a vendor. Meadow checks it with the vendor first. */
-  async put(provider: ProviderSlug, body: ProviderKeyWrite, options: RequestOptions = {}): Promise<ProviderKey> {
+  async put(provider: ProviderSlug, body: ProviderKeyWrite, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
     const { data } = await this.#core.api.PUT("/v1/provider-keys/{provider}", {
       params: { path: { provider: pathId(provider, "provider") as ProviderSlug } },
       body,
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return protect(data!);
+    return withRequestID(protect(data!));
   }
 
   async delete(provider: ProviderSlug, options: RequestOptions = {}): Promise<void> {

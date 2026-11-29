@@ -1,4 +1,4 @@
-import type { Core, RequestOptions } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { CursorPage, PagePromise } from "../pagination.js";
 import type { UsageParams, UsageReport, UsageRequest, UsageRequestListParams } from "../types.js";
 
@@ -11,12 +11,12 @@ export class Usage {
   }
 
   /** Totals and a time series of model calls and sandboxes, with their cost. */
-  async get(params: UsageParams = {}, options: RequestOptions = {}): Promise<UsageReport> {
+  async get(params: UsageParams = {}, options: RequestOptions = {}): Promise<WithRequestID<UsageReport>> {
     const { data } = await this.#core.api.GET("/v1/usage", {
       params: { query: params },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return data!;
+    return withRequestID(data!);
   }
 
   /** One record per model call, newest first. */

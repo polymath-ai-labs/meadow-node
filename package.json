@@ -4,12 +4,18 @@
   "description": "Node.js SDK for the Meadow API: sandboxes, images, projects, keys, provider keys, usage, budgets and the audit log.",
   "license": "Apache-2.0",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/cjs/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     },
     "./package.json": "./package.json"
   },
@@ -21,7 +27,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.4.0"
   },
   "repository": {
     "type": "git",
@@ -37,13 +43,15 @@
   "scripts": {
     "generate": "openapi-typescript openapi.yaml --output src/generated/schema.ts --default-non-nullable false",
     "clean": "node -e \"for (const d of ['dist', 'dist-test', 'dist-examples']) require('node:fs').rmSync(d, { recursive: true, force: true })\"",
-    "build": "npm run --silent clean && tsc -p tsconfig.build.json",
+    "build": "node scripts/build.mjs",
     "build:examples": "tsc -p tsconfig.examples.json",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run --silent clean && tsc -p tsconfig.test.json && node --test --test-reporter=spec dist-test/test/*.test.js",
     "contract": "npm run --silent clean && tsc -p tsconfig.test.json && node --test dist-test/test/live/contract.js",
-    "prepack": "npm run build"
+    "prepare": "npm run build",
+    "smoke:package": "scripts/smoke-package.sh",
+    "test:scripts": "python3 scripts/test_import_spec.py"
   },
   "dependencies": {
     "openapi-fetch": "0.17.0"

@@ -1,4 +1,4 @@
-import type { Core, RequestOptions } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { pathId } from "../ids.js";
 import type { Budget, BudgetWrite } from "../types.js";
 
@@ -16,7 +16,7 @@ export class Budgets {
   }
 
   /** The budget and its spend in the current window. A missing budget throws `NotFoundError`. */
-  async get(options: BudgetOptions = {}): Promise<Budget> {
+  async get(options: BudgetOptions = {}): Promise<WithRequestID<Budget>> {
     const { projectId, ...rest } = options;
     const fetch = this.#core.fetchFor({ ...rest, safe: true });
     if (projectId !== undefined) {
@@ -24,14 +24,14 @@ export class Budgets {
         params: { path: { project_id: pathId(projectId, "projectId") } },
         fetch,
       });
-      return data!;
+      return withRequestID(data!);
     }
     const { data } = await this.#core.api.GET("/v1/budget", { fetch });
-    return data!;
+    return withRequestID(data!);
   }
 
   /** Sets or replaces the budget. Safe to repeat. */
-  async put(body: BudgetWrite, options: BudgetOptions = {}): Promise<Budget> {
+  async put(body: BudgetWrite, options: BudgetOptions = {}): Promise<WithRequestID<Budget>> {
     const { projectId, ...rest } = options;
     const fetch = this.#core.fetchFor({ ...rest, safe: true });
     if (projectId !== undefined) {
@@ -40,10 +40,10 @@ export class Budgets {
         body,
         fetch,
       });
-      return data!;
+      return withRequestID(data!);
     }
     const { data } = await this.#core.api.PUT("/v1/budget", { body, fetch });
-    return data!;
+    return withRequestID(data!);
   }
 
   /** Removes the budget. Safe to repeat. */

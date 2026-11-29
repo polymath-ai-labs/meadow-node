@@ -1,4 +1,4 @@
-import { type Core, type RequestOptions, newIdempotencyKey } from "../core.js";
+import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, withRequestID } from "../core.js";
 import { pathId } from "../ids.js";
 import { CursorPage, PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
@@ -17,12 +17,12 @@ export class Projects {
    * print. Sent once on a 5xx or a lost connection: a retry could make a
    * second project.
    */
-  async create(body: ProjectWrite, options: RequestOptions = {}): Promise<Project> {
+  async create(body: ProjectWrite, options: RequestOptions = {}): Promise<WithRequestID<Project>> {
     const { data } = await this.#core.api.POST("/v1/projects", {
       body,
       fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: options.idempotencyKey ?? newIdempotencyKey() }),
     });
-    return protect(data!);
+    return withRequestID(protect(data!));
   }
 
   /** Every project, in one page. */
@@ -34,12 +34,12 @@ export class Projects {
     return new PagePromise(() => page());
   }
 
-  async get(projectId: string, options: RequestOptions = {}): Promise<Project> {
+  async get(projectId: string, options: RequestOptions = {}): Promise<WithRequestID<Project>> {
     const { data } = await this.#core.api.GET("/v1/projects/{project_id}", {
       params: { path: { project_id: pathId(projectId, "projectId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return protect(data!);
+    return withRequestID(protect(data!));
   }
 
   /**
@@ -47,13 +47,13 @@ export class Projects {
    * `webhook_secret` is in this response only, and the call is sent once on
    * a 5xx or a lost connection, because a retry would rotate again.
    */
-  async update(projectId: string, body: ProjectUpdate, options: RequestOptions = {}): Promise<Project> {
+  async update(projectId: string, body: ProjectUpdate, options: RequestOptions = {}): Promise<WithRequestID<Project>> {
     const { data } = await this.#core.api.PATCH("/v1/projects/{project_id}", {
       params: { path: { project_id: pathId(projectId, "projectId") } },
       body,
       fetch: this.#core.fetchFor({ ...options, safe: body.rotate_webhook_secret !== true }),
     });
-    return protect(data!);
+    return withRequestID(protect(data!));
   }
 
   async delete(projectId: string, options: RequestOptions = {}): Promise<void> {

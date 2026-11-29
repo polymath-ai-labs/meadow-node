@@ -99,11 +99,65 @@ function protectedClient(client: Client<paths>): Client<paths> {
         if (err instanceof MeadowError) throw err;
         throw new InvalidResponseError(err);
       }
-      if (result.data !== undefined) protect(result.data);
+      if (result.data !== undefined) {
+        protect(result.data);
+        setRequestID(result.data, (result as { response?: Response }).response);
+      }
       return result;
     };
   }
   return out as unknown as Client<paths>;
+}
+
+/** What every object a call returns carries: Meadow's id for the request. */
+export type WithRequestID<T> = T & {
+  /**
+   * Meadow's id for the request that returned this object, from the
+   * `x-request-id` header, or `null` when the answer had none. Quote it to
+   * support. It is not enumerable, so `JSON.stringify` and `console.log`
+   * leave it out.
+   */
+  readonly _request_id: string | null;
+};
+
+/** Sets `_request_id` on `value` from `response`, not enumerable. */
+export function setRequestID(value: unknown, response: Response | undefined | null): void {
+  if (typeof value !== "object" || value === null) return;
+  const id = response?.headers.get("x-request-id") ?? null;
+  Object.defineProperty(value, "_request_id", { value: id, enumerable: false, writable: false, configurable: true });
+}
+
+/** `value` typed as carrying `_request_id`, which is set to `null` when the call left none. */
+export function withRequestID<T>(value: T): WithRequestID<T> {
+  if (typeof value === "object" && value !== null && !Object.prototype.hasOwnProperty.call(value, "_request_id")) {
+    setRequestID(value, null);
+  }
+  return value as WithRequestID<T>;
+}
+
+/** The `_request_id` a returned object carries, or `null`. */
+export function requestIDOf(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const id = (value as { _request_id?: unknown })._request_id;
+  return typeof id === "string" ? id : null;
+}
+
+/**
+ * The User-Agent: the SDK version, then the runtime, its version, the OS and
+ * the CPU architecture, such as `meadow-node/0.1.0 (node 22.12.0; linux x64)`.
+ */
+export function userAgent(): string {
+  const proc = typeof process !== "undefined" ? process : undefined;
+  const versions = (proc?.versions ?? {}) as Record<string, string | undefined>;
+  const runtime = versions["bun"]
+    ? `bun ${versions["bun"]}`
+    : versions["deno"]
+      ? `deno ${versions["deno"]}`
+      : versions["node"]
+        ? `node ${versions["node"]}`
+        : "unknown";
+  const platform = proc?.platform && proc?.arch ? `; ${proc.platform} ${proc.arch}` : "";
+  return `meadow-node/${VERSION} (${runtime}${platform})`;
 }
 
 export class Core {
@@ -135,7 +189,7 @@ export class Core {
     this.#headers = {
       ...options.defaultHeaders,
       Authorization: `Bearer ${apiKey}`,
-      "User-Agent": `meadow-node/${VERSION}`,
+      "User-Agent": userAgent(),
     };
     this.api = protectedClient(createClient<paths>({ baseUrl: this.baseURL, fetch: (req) => this.#fetch(req) }));
   }

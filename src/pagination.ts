@@ -1,3 +1,4 @@
+import { requestIDOf } from "./core.js";
 import { noNextPageError } from "./errors.js";
 
 /** The list envelope Meadow returns: `object`, `data`, `has_more` and `next_cursor`. */
@@ -6,6 +7,7 @@ export interface ListEnvelope<T> {
   data?: T[];
   has_more?: boolean;
   next_cursor?: string | null;
+  _request_id?: string | null;
 }
 
 /**
@@ -16,12 +18,15 @@ export class CursorPage<T> implements AsyncIterable<T> {
   readonly data: T[];
   readonly has_more: boolean;
   readonly next_cursor: string | null;
+  /** Meadow's id for the request that returned this page, or `null`. Not enumerable. */
+  declare readonly _request_id: string | null;
   readonly #fetchPage: (cursor: string) => Promise<CursorPage<T>>;
 
   constructor(body: ListEnvelope<T>, fetchPage: (cursor: string) => Promise<CursorPage<T>>) {
     this.data = body.data ?? [];
     this.has_more = body.has_more ?? false;
     this.next_cursor = body.next_cursor ?? null;
+    Object.defineProperty(this, "_request_id", { value: requestIDOf(body), enumerable: false, writable: false, configurable: true });
     this.#fetchPage = fetchPage;
   }
 

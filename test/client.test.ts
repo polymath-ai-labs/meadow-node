@@ -56,7 +56,7 @@ describe("constructor", () => {
     const req = seen[0]!;
     assert.equal(req.url.href, "https://meadow.test/v1/sandboxes/sbx_0000000000000000000000a1");
     assert.equal(req.headers.get("authorization"), "Bearer mdw_test_0000000000000000");
-    assert.equal(req.headers.get("user-agent"), `meadow-node/${VERSION}`);
+    assert.equal(req.headers.get("user-agent"), `meadow-node/${VERSION} (node ${process.versions.node}; ${process.platform} ${process.arch})`);
   });
 
   it("keeps VERSION equal to package.json", () => {

@@ -4,3 +4,4 @@ dist-test/
 .npm-cache/
 *.tgz
 dist-examples/
+scripts/__pycache__/
