@@ -27,7 +27,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
-    "node": ">=20.4.0"
+    "node": ">=22"
   },
   "repository": {
     "type": "git",

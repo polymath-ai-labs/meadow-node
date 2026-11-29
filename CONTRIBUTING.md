@@ -15,7 +15,7 @@ This repository holds the whole Meadow Node.js SDK: the OpenAPI spec it is gener
 
 ## Build and test
 
-Node.js 20.4.0 or newer, with npm. The scripts fall back to the `node:22-slim` Docker image, pinned by digest, when the local Node.js is older.
+Node.js 22 or newer, with npm. The scripts fall back to the `node:22-slim` Docker image, pinned by digest, when the local Node.js is older.
 
 ```bash
 npm ci                     # installs, then builds dist/ (the prepare script)
