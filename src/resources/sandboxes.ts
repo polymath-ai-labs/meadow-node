@@ -1,6 +1,6 @@
 import { bufferedBytes } from "../body.js";
 import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, requestIDOf, withRequestID } from "../core.js";
-import { APIConnectionTimeoutError, NotFoundError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
+import { APITimeoutError, NotFoundError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
 import { ExecStream } from "../exec-stream.js";
 import { pathId, pathPort, pathSegment } from "../ids.js";
 import { CursorPage, PagePromise } from "../pagination.js";
@@ -93,11 +93,11 @@ export class Sandboxes {
   }
 
   async get(sandboxId: string, options: RequestOptions = {}): Promise<Sandbox> {
-    return new Sandbox(this, await this.retrieve(sandboxId, options));
+    return new Sandbox(this, await this.#read(sandboxId, options));
   }
 
   /** The sandbox object as the API returns it, without the helper methods. */
-  async retrieve(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SandboxData>> {
+  async #read(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SandboxData>> {
     const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
@@ -273,7 +273,7 @@ export class Sandboxes {
   }
 
   /** SSH access to a sandbox created with `ssh: true`. `username` and `private_key` are readable fields that do not print. */
-  async createSsh(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SshAccess>> {
+  async createSshAccess(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SshAccess>> {
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/ssh", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
@@ -300,9 +300,9 @@ export class Sandboxes {
       const endsTheWait = left <= this.#core.timeout;
       let sandbox: SandboxData;
       try {
-        sandbox = await this.retrieve(sandboxId, { timeout: Math.min(left, this.#core.timeout), ...(signal && { signal }) });
+        sandbox = await this.#read(sandboxId, { timeout: Math.min(left, this.#core.timeout), ...(signal && { signal }) });
       } catch (err) {
-        if (err instanceof APIConnectionTimeoutError && endsTheWait) throw sandboxWaitTimeoutError();
+        if (err instanceof APITimeoutError && endsTheWait) throw sandboxWaitTimeoutError();
         throw err;
       }
       if (sandbox.status === "running") return new Sandbox(this, sandbox);
@@ -422,7 +422,8 @@ export class Sandbox implements AsyncDisposable {
 
   /** Reads the sandbox again and updates these fields. */
   async refresh(options?: RequestOptions): Promise<this> {
-    copyFields(this, await this.#sandboxes.retrieve(this.id, options));
+    const latest = await this.#sandboxes.get(this.id, options);
+    copyFields(this, latest.toJSON(), latest._request_id);
     return this;
   }
 

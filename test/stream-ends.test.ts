@@ -40,7 +40,7 @@ describe("exit events", () => {
   it("accept 0 and 255", async () => {
     for (const code of [0, 255]) {
       const events = (await run(`event: exit\ndata: {"exit_code":${code}}\n\n`)) as ExecEvent[];
-      assert.deepEqual(events, [{ type: "exit", exit_code: code, timed_out: false }]);
+      assert.deepEqual(events, [{ event: "exit", exit_code: code, timed_out: false }]);
     }
   });
 });
@@ -49,8 +49,8 @@ describe("output events", () => {
   it("keep data readable and print only its length", async () => {
     const events = (await run('event: stdout\ndata: "secret output"\n\nevent: exit\ndata: {"exit_code":0}\n\n')) as ExecEvent[];
     const out = events[0]!;
-    assert.equal(out.type, "stdout");
-    assert.equal(out.type === "stdout" ? out.data : "", "secret output");
+    assert.equal(out.event, "stdout");
+    assert.equal(out.event === "stdout" ? out.data : "", "secret output");
     for (const text of [inspect(out), inspect(events, { depth: 10 }), JSON.stringify(out), JSON.stringify(events)]) {
       assert.ok(!text.includes("secret output"), text);
     }
@@ -74,7 +74,7 @@ describe("a blocked body read ends on cancel", () => {
       const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "x");
       const seen: string[] = [];
       const done = (async () => {
-        for await (const event of stream) seen.push(event.type);
+        for await (const event of stream) seen.push(event.event);
       })().catch((e: unknown) => e);
       assert.ok(await eventually(() => seen.length === 1));
       const started = Date.now();
@@ -95,7 +95,7 @@ describe("a blocked body read ends on cancel", () => {
       const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "x");
       const started = Date.now();
       for await (const event of stream) {
-        assert.equal(event.type, "stdout");
+        assert.equal(event.event, "stdout");
         break;
       }
       assert.ok(Date.now() - started < 1000);
@@ -113,7 +113,7 @@ describe("a blocked body read ends on cancel", () => {
       const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "x", {}, { signal: controller.signal });
       const seen: string[] = [];
       const done = (async () => {
-        for await (const event of stream) seen.push(event.type);
+        for await (const event of stream) seen.push(event.event);
       })().catch((e: unknown) => e);
       assert.ok(await eventually(() => seen.length === 1));
       const started = Date.now();

@@ -25,7 +25,7 @@ interface Rule {
  */
 export const NON_TEXT_FIRST_ARGUMENT: Record<string, string> = {
   APIConnectionError: "the raw failure, kept behind rawCause(); the message is fixed by kind",
-  APIConnectionTimeoutError: "the raw failure, kept behind rawCause(); the message is fixed",
+  APITimeoutError: "the raw failure, kept behind rawCause(); the message is fixed",
   InvalidResponseError: "the raw parse error, kept behind rawCause(); the message is fixed",
   RequestBodyError: "the raw read failure, kept behind rawCause(); the message is fixed",
   ResponseTooLargeError: "the limit, a number",

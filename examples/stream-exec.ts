@@ -14,8 +14,8 @@ const stream = await sandbox.execStream("for i in 1 2 3; do echo line $i; sleep 
 });
 try {
   for await (const event of stream) {
-    if (event.type === "stdout") process.stdout.write(event.data);
-    else if (event.type === "stderr") process.stderr.write(event.data);
+    if (event.event === "stdout") process.stdout.write(event.data);
+    else if (event.event === "stderr") process.stderr.write(event.data);
     else console.log("exit code", event.exit_code, event.timed_out ? "(timed out)" : "");
   }
 } catch (err) {

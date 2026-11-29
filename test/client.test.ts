@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import {
   APIConnectionError,
-  APIConnectionTimeoutError,
+  APITimeoutError,
   APIStatusError,
   AuthenticationError,
   BadRequestError,
@@ -196,7 +196,7 @@ describe("retries", () => {
     const hang = (req: Request) =>
       new Promise<Response>((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason)));
     const { fetch } = scripted(hang);
-    await assert.rejects(client(fetch, { timeout: 20, maxRetries: 0 }).sandboxes.get("sbx_0000000000000000000000a1"), APIConnectionTimeoutError);
+    await assert.rejects(client(fetch, { timeout: 20, maxRetries: 0 }).sandboxes.get("sbx_0000000000000000000000a1"), APITimeoutError);
   });
 
   it("gives a blocking exec its command timeout plus 30 seconds", async () => {

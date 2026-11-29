@@ -59,7 +59,7 @@ export class Images {
   }
 
   /** Uploads a gzipped tar of a build directory, for an image built from a Dockerfile. */
-  async uploadBuildContext(archive: Uint8Array | ArrayBuffer | Blob, options: RequestOptions = {}): Promise<WithRequestID<BuildContext>> {
+  async createBuildContext(archive: Uint8Array | ArrayBuffer | Blob, options: RequestOptions = {}): Promise<WithRequestID<BuildContext>> {
     const req = this.#core.request("POST", "/v1/build-contexts", { body: archive as BodyInit, contentType: "application/gzip" });
     const response = await this.#core.send(req, { ...options, timeout: options.timeout ?? 600_000, safe: true });
     return withRequestID(protect((await bufferedJSON(response)) as BuildContext));

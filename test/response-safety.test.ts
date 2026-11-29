@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { inspect } from "node:util";
 import {
   APIConnectionError,
-  APIConnectionTimeoutError,
+  APITimeoutError,
   APIStatusError,
   BadRequestError,
   ExecStreamError,
@@ -69,7 +69,7 @@ describe("responses never print a credential", () => {
       reply(200, { port: 8080, url: "https://port-000000.example.test", headers: { "x-token": "port-token-000000" } }),
     );
     const c = client(fetch);
-    const ssh = await c.sandboxes.createSsh("sbx_0000000000000000000000a1");
+    const ssh = await c.sandboxes.createSshAccess("sbx_0000000000000000000000a1");
     assert.equal(ssh.username, "token-user-000000");
     for (const text of shows(ssh)) {
       assert.ok(!text.includes("token-user"), text);
@@ -114,7 +114,7 @@ describe("every response passes one protect boundary", () => {
     const s = await c.sandboxes.get("sbx_0000000000000000000000a1");
     const i = await c.images.get("img_0000000000000000000000i1");
     const page = await c.images.list();
-    const ctx = await c.images.uploadBuildContext(new Uint8Array([1]));
+    const ctx = await c.images.createBuildContext(new Uint8Array([1]));
     for (const value of [s, s.labels, i, page.data, ctx]) {
       for (const text of shows(value)) assert.ok(!text.includes(hidden), text);
     }
@@ -152,7 +152,7 @@ describe("error fields are sanitized", () => {
     const { fetch } = scripted(reply(400, { error: { type: "invalid_request", message: { nested: true } } }));
     const err = await client(fetch).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError);
-    assert.equal(err.message, "400 (no message)");
+    assert.equal(err.message, "400: (no message)");
   });
 
   it("keeps body, headers and attempts readable but out of printed output", async () => {
@@ -216,7 +216,7 @@ describe("calls that are not safe to repeat are sent once", () => {
     await assert.rejects(client(a.fetch).images.create({ image: "python:3.12-slim" } as never), APIConnectionError);
     assert.equal(a.seen.length, 1);
     const b = scripted(hang);
-    await assert.rejects(client(b.fetch, { timeout: 20 }).images.create({ image: "python:3.12-slim" } as never), APIConnectionTimeoutError);
+    await assert.rejects(client(b.fetch, { timeout: 20 }).images.create({ image: "python:3.12-slim" } as never), APITimeoutError);
     assert.equal(b.seen.length, 1);
   });
 
@@ -225,7 +225,7 @@ describe("calls that are not safe to repeat are sent once", () => {
     await assert.rejects(client(a.fetch).projects.update("prj_0000000000000000000000p1", { rotate_webhook_secret: true }), APIConnectionError);
     assert.equal(a.seen.length, 1);
     const b = scripted(hang);
-    await assert.rejects(client(b.fetch, { timeout: 20 }).projects.update("prj_0000000000000000000000p1", { rotate_webhook_secret: true }), APIConnectionTimeoutError);
+    await assert.rejects(client(b.fetch, { timeout: 20 }).projects.update("prj_0000000000000000000000p1", { rotate_webhook_secret: true }), APITimeoutError);
     assert.equal(b.seen.length, 1);
   });
 
@@ -275,7 +275,7 @@ describe("streams are bounded and close on early exit", () => {
     const text = `${"event: ping\ndata: {}\n\n".repeat(5000)}event: exit\ndata: {"exit_code":0}\n\n`;
     const { fetch } = scripted(new Response(text, { status: 200 }));
     const events = await collect(await client(fetch).sandboxes.execStream("sbx_0000000000000000000000a1", "x"));
-    assert.deepEqual(events, [{ type: "exit", exit_code: 0, timed_out: false }]);
+    assert.deepEqual(events, [{ event: "exit", exit_code: 0, timed_out: false }]);
   });
 
   it("an error answer on a stream request reads at most 1 MiB", async () => {
@@ -301,7 +301,7 @@ describe("streams are bounded and close on early exit", () => {
     });
     const stream = await client(fetch).sandboxes.execStream("sbx_0000000000000000000000a1", "x");
     for await (const event of stream) {
-      assert.equal(event.type, "stdout");
+      assert.equal(event.event, "stdout");
       break;
     }
     assert.ok(cancelled);

@@ -18,7 +18,7 @@ describe("request id on a successful call", () => {
 
   it("is null when the answer has no x-request-id", async () => {
     const { fetch } = scripted(reply(200, { id: "key_0000000000000000000000k1" }));
-    const key = await client(fetch).keys.current();
+    const key = await client(fetch).keys.getCurrent();
     assert.equal(key._request_id, null);
   });
 

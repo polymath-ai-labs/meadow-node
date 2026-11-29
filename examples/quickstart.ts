@@ -5,6 +5,7 @@ const client = new Meadow(); // reads MEADOW_API_KEY, and MEADOW_BASE_URL when s
 await using sandbox = await client.sandboxes.create({
   name: "my-first-sandbox",
   image: "python:3.12-slim",
+  resources: { cpu: 1, memory_mb: 1024 }, // the smallest size; the default is 2 CPU and 4096 MB
   timeout_seconds: 600,
   wait: true,
 });

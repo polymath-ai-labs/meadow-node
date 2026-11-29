@@ -38,7 +38,6 @@ const body = { id: "x", status: "running", object: "list", data: [] };
 
 const METHODS: Method[] = [
   { name: "sandboxes.get", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.get(a!) },
-  { name: "sandboxes.retrieve", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.retrieve(a!) },
   { name: "sandboxes.update", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.update(a!, {} as never) },
   { name: "sandboxes.delete", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.delete(a!) },
   { name: "sandboxes.exec", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.exec(a!, "true") },
@@ -51,7 +50,7 @@ const METHODS: Method[] = [
   { name: "sandboxes.downloadFile", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFile(a!, "/tmp/x") },
   { name: "sandboxes.downloadFileStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFileStream(a!, "/tmp/x") },
   { name: "sandboxes.getPort", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getPort(a!, 8080) },
-  { name: "sandboxes.createSsh", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.createSsh(a!) },
+  { name: "sandboxes.createSshAccess", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.createSshAccess(a!) },
   { name: "sandboxes.waitRunning", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.waitRunning(a!) },
   { name: "images.get", params: ["imageId"], call: (c, [a]) => c.images.get(a!) },
   { name: "images.delete", params: ["imageId"], call: (c, [a]) => c.images.delete(a!) },
@@ -64,9 +63,9 @@ const METHODS: Method[] = [
   { name: "keys.revoke", params: ["keyId"], call: (c, [a]) => c.keys.revoke(a!) },
   { name: "providerKeys.put", params: ["provider"], call: (c, [a]) => c.providerKeys.put(a as never, { credentials: {} } as never) },
   { name: "providerKeys.delete", params: ["provider"], call: (c, [a]) => c.providerKeys.delete(a as never) },
-  { name: "budgets.get", params: ["projectId"], call: (c, [a]) => c.budgets.get({ projectId: a! }) },
-  { name: "budgets.put", params: ["projectId"], call: (c, [a]) => c.budgets.put({} as never, { projectId: a! }) },
-  { name: "budgets.delete", params: ["projectId"], call: (c, [a]) => c.budgets.delete({ projectId: a! }) },
+  { name: "budgets.getProject", params: ["projectId"], call: (c, [a]) => c.budgets.getProject(a!) },
+  { name: "budgets.putProject", params: ["projectId"], call: (c, [a]) => c.budgets.putProject(a!, {} as never) },
+  { name: "budgets.deleteProject", params: ["projectId"], call: (c, [a]) => c.budgets.deleteProject(a!) },
 ];
 
 function recording() {

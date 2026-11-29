@@ -5,7 +5,27 @@ export default Meadow;
 
 export { DEFAULT_BASE_URL, DEFAULT_MAX_DOWNLOAD_BYTES, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from "./core.js";
 export type { ClientOptions, Fetch, RequestOptions, WithRequestID } from "./core.js";
-export * from "./errors.js";
+export {
+  APIConnectionError,
+  APIError,
+  APIStatusError,
+  APITimeoutError,
+  APIUserAbortError,
+  AuthenticationError,
+  BadRequestError,
+  ConflictError,
+  ExecStreamError,
+  InternalServerError,
+  InvalidResponseError,
+  MeadowError,
+  NotFoundError,
+  PermissionDeniedError,
+  RateLimitError,
+  RequestBodyError,
+  ResponseTooLargeError,
+  UnprocessableEntityError,
+} from "./errors.js";
+export type { Attempt, ConnectionPhase, ErrorBody } from "./errors.js";
 export { ExecStream } from "./exec-stream.js";
 export { CursorPage, PagePromise } from "./pagination.js";
 export type { ListEnvelope } from "./pagination.js";
@@ -17,7 +37,6 @@ export { Keys } from "./resources/keys.js";
 export { ProviderKeys } from "./resources/provider-keys.js";
 export { Usage } from "./resources/usage.js";
 export { Budgets } from "./resources/budgets.js";
-export type { BudgetOptions } from "./resources/budgets.js";
 export { AuditLogs } from "./resources/audit-logs.js";
 export type * from "./types.js";
 export { VERSION } from "./version.js";

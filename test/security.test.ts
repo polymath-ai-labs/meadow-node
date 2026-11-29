@@ -3,7 +3,8 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { inspect } from "node:util";
-import { APIStatusError, BadRequestError, ExecStreamError, Meadow, MeadowError, sanitize } from "../src/index.js";
+import { sanitize } from "../src/errors.js";
+import { APIStatusError, BadRequestError, ExecStreamError, Meadow, MeadowError } from "../src/index.js";
 import { client, reply, scripted } from "./helpers.js";
 
 const KEY = "mdw_test_0000000000000000";
@@ -82,7 +83,7 @@ describe("redirects are never followed", () => {
   it("a 307 with a custom default header does not forward it", async () => {
     status = 307;
     const c = new Meadow({ apiKey: KEY, baseURL: originURL, defaultHeaders: { "X-Team-Token": "team-placeholder" } });
-    await assert.rejects(c.keys.current(), APIStatusError);
+    await assert.rejects(c.keys.getCurrent(), APIStatusError);
     assert.equal(origin.seen.at(-1)?.headers["x-team-token"], "team-placeholder");
     assert.equal(target.seen.length, 0);
   });

@@ -20,13 +20,32 @@ describe("budgets", () => {
     assert.deepEqual(JSON.parse(seen[1]!.body), { limit_usd: "100.00", reset_interval: "monthly" });
   });
 
-  it("acts on a project budget with projectId", async () => {
+  it("acts on a project budget with getProject, putProject and deleteProject", async () => {
     const { fetch, seen } = scripted(reply(200, { ...budget, scope: "project" }), reply(200, budget), reply(204));
     const c = client(fetch);
-    await c.budgets.get({ projectId: "prj_0000000000000000000000p1" });
-    await c.budgets.put({ limit_usd: "5.00", reset_interval: "daily" } as never, { projectId: "prj_0000000000000000000000p1" });
-    await c.budgets.delete({ projectId: "prj_0000000000000000000000p1" });
-    for (const s of seen) assert.equal(s.url.pathname, "/v1/projects/prj_0000000000000000000000p1/budget");
+    await c.budgets.getProject("prj_0000000000000000000000p1");
+    await c.budgets.putProject("prj_0000000000000000000000p1", { limit_usd: "5.00", reset_interval: "daily" } as never);
+    await c.budgets.deleteProject("prj_0000000000000000000000p1");
+    assert.deepEqual(
+      seen.map((s) => `${s.method} ${s.url.pathname}`),
+      [
+        "GET /v1/projects/prj_0000000000000000000000p1/budget",
+        "PUT /v1/projects/prj_0000000000000000000000p1/budget",
+        "DELETE /v1/projects/prj_0000000000000000000000p1/budget",
+      ],
+    );
+    assert.deepEqual(JSON.parse(seen[1]!.body), { limit_usd: "5.00", reset_interval: "daily" });
+  });
+
+  it("the account methods take no project, so an unset project id cannot reach the account budget", async () => {
+    const { fetch, seen } = scripted(reply(204));
+    const c = client(fetch);
+    // A stray option is not read as a project: the account budget is the only target.
+    await c.budgets.delete({ projectId: "prj_0000000000000000000000p1" } as never);
+    assert.equal(seen[0]!.url.pathname, "/v1/budget");
+    const projectId: string | undefined = undefined;
+    await assert.rejects(c.budgets.deleteProject(projectId as unknown as string));
+    assert.equal(seen.length, 1);
   });
 
   it("retries a put on a 5xx, as it is safe to repeat", async () => {

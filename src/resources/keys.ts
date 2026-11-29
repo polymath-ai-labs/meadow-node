@@ -44,7 +44,7 @@ export class Keys {
   }
 
   /** The key this client sends. */
-  async current(options: RequestOptions = {}): Promise<WithRequestID<Key>> {
+  async getCurrent(options: RequestOptions = {}): Promise<WithRequestID<Key>> {
     const { data } = await this.#core.api.GET("/v1/key", { fetch: this.#core.fetchFor({ ...options, safe: true }) });
     return withRequestID(data!);
   }

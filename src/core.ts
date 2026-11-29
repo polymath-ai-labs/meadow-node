@@ -2,7 +2,7 @@ import createClient, { type Client } from "openapi-fetch";
 import { guardStream, readAll, readErrorText, requestBytes } from "./body.js";
 import {
   APIConnectionError,
-  APIConnectionTimeoutError,
+  APITimeoutError,
   APIUserAbortError,
   InvalidResponseError,
   MeadowError,
@@ -225,7 +225,7 @@ export class Core {
    * copy of the request body, every attempt, every wait between attempts and
    * every body read, error bodies included. Returns a 2xx response, or throws
    * the error class for the status, `APIConnectionError`,
-   * `APIConnectionTimeoutError`, `RequestBodyError` or
+   * `APITimeoutError`, `RequestBodyError` or
    * `ResponseTooLargeError`. An error built from an answer redacts what the
    * request sent (see `sentValues`). The caller's abort listener is removed
    * when the call ends, and for a stream when the body ends, fails or is
@@ -245,12 +245,12 @@ export class Core {
     const pause = async (ms: number) => {
       const left = timeLeft();
       await sleep(Math.max(0, Math.min(ms, left)), options.signal);
-      if (ms >= left) throw new APIConnectionTimeoutError();
+      if (ms >= left) throw new APITimeoutError();
     };
 
     for (let attempt = 0; ; attempt++) {
       if (options.signal?.aborted) throw new APIUserAbortError();
-      if (timeLeft() <= 0) throw new APIConnectionTimeoutError();
+      if (timeLeft() <= 0) throw new APITimeoutError();
       const canRetry = attempt < maxRetries;
       const controller = new AbortController();
       const onUserAbort = () => controller.abort(options.signal?.reason);
@@ -268,7 +268,7 @@ export class Core {
         options.signal?.removeEventListener("abort", onUserAbort);
       };
       const connectionError = (err: unknown) =>
-        timedOut ? new APIConnectionTimeoutError(err) : new APIConnectionError(err);
+        timedOut ? new APITimeoutError(err) : new APIConnectionError(err);
 
       let response: Response;
       try {
@@ -276,7 +276,7 @@ export class Core {
       } catch (err) {
         done();
         if (options.signal?.aborted) throw new APIUserAbortError();
-        if (timedOut) throw new APIConnectionTimeoutError(err);
+        if (timedOut) throw new APITimeoutError(err);
         if (canRetry && (options.safe || neverConnected(err))) {
           await pause(backoff(attempt));
           continue;
@@ -287,7 +287,7 @@ export class Core {
       if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
         const text = await readErrorText(response);
         done();
-        if (timedOut) throw new APIConnectionTimeoutError();
+        if (timedOut) throw new APITimeoutError();
         throw redirectError(response.status, response.headers, parseBody(text), secrets);
       }
 
@@ -320,7 +320,7 @@ export class Core {
         } catch (err) {
           if (err instanceof ResponseTooLargeError) throw err;
           if (options.signal?.aborted) throw new APIUserAbortError();
-          if (timedOut) throw new APIConnectionTimeoutError(err);
+          if (timedOut) throw new APITimeoutError(err);
           if (canRetry && options.safe) {
             done();
             await pause(backoff(attempt));
@@ -335,7 +335,7 @@ export class Core {
       const text = await readErrorText(response);
       done();
       if (options.signal?.aborted) throw new APIUserAbortError();
-      if (timedOut) throw new APIConnectionTimeoutError();
+      if (timedOut) throw new APITimeoutError();
       const body = parseBody(text);
       const code = errorCode(body);
       if (canRetry && retriesStatus(response.status, options.safe, code, response.headers.get("x-should-retry"))) {

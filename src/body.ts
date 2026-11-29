@@ -6,7 +6,7 @@
  */
 import {
   APIConnectionError,
-  APIConnectionTimeoutError,
+  APITimeoutError,
   APIUserAbortError,
   type ConnectionPhase,
   InvalidResponseError,
@@ -109,7 +109,7 @@ export interface RequestBodyBound {
 /**
  * The body of a request the client copies so it can send it again, read
  * under the call's deadline. Past the deadline it throws
- * `APIConnectionTimeoutError`, after the caller aborts `APIUserAbortError`,
+ * `APITimeoutError`, after the caller aborts `APIUserAbortError`,
  * and on a read failure `RequestBodyError` (raw failure behind
  * `rawCause()`). On any of these the body is cancelled without waiting, so a
  * cancel that fails cannot replace the error.
@@ -117,12 +117,12 @@ export interface RequestBodyBound {
 export async function requestBytes(request: Request, bound: RequestBodyBound): Promise<Uint8Array<ArrayBuffer> | null> {
   if (request.body === null) return null;
   if (bound.signal?.aborted) throw new APIUserAbortError();
-  if (bound.deadline - Date.now() <= 0) throw new APIConnectionTimeoutError();
+  if (bound.deadline - Date.now() <= 0) throw new APITimeoutError();
   const reader = request.body.getReader();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   const stopped = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new APIConnectionTimeoutError()), Math.max(0, bound.deadline - Date.now()));
+    timer = setTimeout(() => reject(new APITimeoutError()), Math.max(0, bound.deadline - Date.now()));
     onAbort = () => reject(new APIUserAbortError());
     bound.signal?.addEventListener("abort", onAbort, { once: true });
   });

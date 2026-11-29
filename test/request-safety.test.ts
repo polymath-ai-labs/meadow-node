@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { inspect } from "node:util";
 import {
   APIConnectionError,
-  APIConnectionTimeoutError,
+  APITimeoutError,
   APIUserAbortError,
   BadRequestError,
   ExecStreamError,
@@ -62,7 +62,7 @@ describe("server errors redact what the request sent", () => {
       .providerKeys.put("daytona", { credentials: { api_key: VENDOR_TOKEN } })
       .catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError, String(err));
-    assert.equal(err.message, "400 Daytona refused [redacted]");
+    assert.equal(err.message, "400 credential_rejected: Daytona refused [redacted]");
     assert.equal(err.param, "[redacted]");
     assertHidden(err, VENDOR_TOKEN, true);
   });
@@ -73,7 +73,7 @@ describe("server errors redact what the request sent", () => {
       .images.create({ dockerfile: "FROM private.example/base", registry_auth: { username: "bob", password: REGISTRY_PASSWORD } })
       .catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError, String(err));
-    assert.equal(err.message, "400 login failed for user bob with [redacted]");
+    assert.equal(err.message, "400: login failed for user bob with [redacted]");
   });
 
   it("a header value and a query value echoed in an error are redacted", async () => {
@@ -84,10 +84,10 @@ describe("server errors redact what the request sent", () => {
     const c = client(fetch, { defaultHeaders: { "X-Proxy-Auth": HEADER_VALUE }, maxRetries: 0 });
     const denied = await c.sandboxes.get(SANDBOX).catch((e: unknown) => e);
     assert.ok(denied instanceof PermissionDeniedError, String(denied));
-    assert.equal(denied.message, "403 proxy header [redacted] refused");
+    assert.equal(denied.message, "403: proxy header [redacted] refused");
     const missing = await c.sandboxes.downloadFile(SANDBOX, "/tmp/opaque-file-name").catch((e: unknown) => e);
     assert.ok(missing instanceof NotFoundError, String(missing));
-    assert.equal(missing.message, "404 no file at [redacted]");
+    assert.equal(missing.message, "404: no file at [redacted]");
   });
 
   it("a command echoed in a stream's error event is redacted", async () => {
@@ -106,7 +106,7 @@ describe("server errors redact what the request sent", () => {
     const { fetch } = scripted(reply(400, { error: { type: "invalid_request", message: "name abc is taken" } }));
     const err = await client(fetch).projects.create({ name: "abc" }).catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError, String(err));
-    assert.equal(err.message, "400 name abc is taken");
+    assert.equal(err.message, "400: name abc is taken");
   });
 });
 
@@ -135,7 +135,7 @@ describe("transport errors carry a fixed message by kind", () => {
     const fetch = (req: Request) =>
       new Promise<Response>((_resolve, reject) => req.signal.addEventListener("abort", () => reject(new Error(OPAQUE)), { once: true }));
     const err = await client(fetch, { maxRetries: 0, timeout: 30 }).sandboxes.get(SANDBOX).catch((e: unknown) => e);
-    assert.ok(err instanceof APIConnectionTimeoutError, String(err));
+    assert.ok(err instanceof APITimeoutError, String(err));
     assert.equal(err.message, "Request timed out.");
     assertHidden(err, OPAQUE);
   });
@@ -216,7 +216,7 @@ describe("the request body", () => {
     });
     const started = Date.now();
     const err = await within(core(fetch, 100).send(streamRequest(body), { safe: true }).catch((e: unknown) => e));
-    assert.ok(err instanceof APIConnectionTimeoutError, String(err));
+    assert.ok(err instanceof APITimeoutError, String(err));
     assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
     assert.equal(calls, 0);
     assert.ok(await eventually(() => cancelled), "the body was not cancelled");
@@ -241,7 +241,7 @@ describe("the request body", () => {
       },
     });
     const err = await within(core(async () => reply(204), 50).send(streamRequest(body), { safe: true }).catch((e: unknown) => e));
-    assert.ok(err instanceof APIConnectionTimeoutError, String(err));
+    assert.ok(err instanceof APITimeoutError, String(err));
     assertHidden(err, OPAQUE);
   });
 });
