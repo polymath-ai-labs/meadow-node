@@ -60,8 +60,13 @@ export async function readAll(response: Response, limit: number): Promise<Uint8A
   return concat(chunks, size);
 }
 
-/** An error body as text: at most 1 MiB, the rest cancelled. A cut read gives what arrived and never throws. */
-export async function readErrorText(response: Response): Promise<string> {
+/**
+ * An error body as text: at most 1 MiB, the rest cancelled. A cut read gives
+ * what arrived and never throws. `onCut` runs when the body is longer than
+ * 1 MiB, so the caller can abort the request: cancelling the reader alone
+ * does not close the connection on every Node.js version.
+ */
+export async function readErrorText(response: Response, onCut?: () => void): Promise<string> {
   if (response.body === null) return "";
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -74,6 +79,7 @@ export async function readErrorText(response: Response): Promise<string> {
       chunks.push(value.byteLength > room ? value.subarray(0, room) : value);
       size += Math.min(value.byteLength, room);
       if (size >= MAX_ERROR_BODY_BYTES) {
+        onCut?.();
         reader.cancel().catch(() => undefined);
         break;
       }
@@ -155,7 +161,7 @@ export interface GuardOptions {
   limit: number;
   /** Called once, when the body ends, errors or is cancelled. */
   onEnd?: () => void;
-  /** Called when the reader cancels the stream, before `onEnd`: it aborts the request. */
+  /** Called before `onEnd` when the reader cancels the stream or the body passes `limit`: it aborts the request. */
   onCancel?: () => void;
   /** The caller's signal: a failure after it aborted is `APIUserAbortError`. */
   signal?: AbortSignal | undefined;
@@ -195,6 +201,9 @@ export function guardStream(body: ReadableStream<Uint8Array>, options: GuardOpti
       }
       size += chunk.value.byteLength;
       if (size > options.limit) {
+        // Cancelling the reader does not close the connection on every
+        // Node.js version, so the request is aborted too.
+        options.onCancel?.();
         end();
         controller.error(new ResponseTooLargeError(options.limit));
         reader.cancel().catch(() => undefined);
