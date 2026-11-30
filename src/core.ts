@@ -18,11 +18,13 @@ import {
   type HeaderOption,
   authorizationHeaderError,
   errorFor,
+  hasErrorCode,
   redirectError,
   unsendableCredentialError,
   unsendableHeaderError,
 } from "./errors.js";
 import type { paths } from "./generated/schema.js";
+import { fetchWithDeadline } from "./dispatcher.js";
 import { protect } from "./protect.js";
 import { sentJSON, sentValues } from "./sent.js";
 import { DEFAULT_MAX_RETRIES, MAX_DELAY_MS, backoff, neverConnected, parseRetryAfter, retriesStatus, sleep } from "./retry.js";
@@ -85,7 +87,14 @@ export interface ClientOptions {
   maxResponseBytes?: number | undefined;
   /** The largest file `downloadFile` and `downloadFileStream` read, in bytes. 2 GiB by default. */
   maxDownloadBytes?: number | undefined;
-  /** A `fetch` to send requests with, such as one with a proxy. Defaults to the global `fetch`. */
+  /**
+   * A `fetch` to send requests with, such as one with a proxy. Defaults to
+   * the global `fetch`, through an undici Agent whose waits for headers and
+   * body follow each call's `timeout` (see `dispatcher.ts`). A `fetch` passed
+   * here keeps its own limits: Node.js's stops waiting for headers after 300
+   * seconds, which ends calls that wait longer, such as `exec` with a long
+   * `timeout_seconds`.
+   */
   fetch?: Fetch | undefined;
   /**
    * Headers sent on every request. They replace the SDK's own `User-Agent`
@@ -294,7 +303,8 @@ export class Core {
   readonly maxResponseBytes: number;
   readonly maxDownloadBytes: number;
   readonly api: Client<paths>;
-  readonly #fetch: Fetch;
+  /** Sends one attempt: the `fetch` option as it is, else `fetchWithDeadline`. */
+  readonly #fetch: (request: Request, timeLeft: number, stream: boolean) => Promise<Response>;
   readonly #headers: Record<string, string>;
 
   constructor(options: ClientOptions = {}) {
@@ -308,12 +318,13 @@ export class Core {
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
     this.maxDownloadBytes = options.maxDownloadBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
-    this.#fetch = options.fetch ?? ((req) => globalThis.fetch(req));
+    const userFetch = options.fetch;
+    this.#fetch = userFetch ? (req) => userFetch(req) : fetchWithDeadline;
     this.#headers = {
       "User-Agent": userAgent(),
       ...options.defaultHeaders,
     };
-    this.api = protectedClient(createClient<paths>({ baseUrl: this.baseURL, fetch: (req) => this.#fetch(req) }));
+    this.api = protectedClient(createClient<paths>({ baseUrl: this.baseURL, fetch: (req) => this.#fetch(req, this.timeout, false) }));
   }
 
   /**
@@ -393,13 +404,13 @@ export class Core {
       const canRetry = attempt < maxRetries;
       const current = startAttempt(timeLeft(), options.signal);
       const connectionError = (err: unknown) =>
-        current.timedOut ? new APITimeoutError(err) : new APIConnectionError(err);
+        current.timedOut || fetchTimedOut(err) ? new APITimeoutError(err) : new APIConnectionError(err);
 
       // 1. Send.
       let response: Response;
       try {
         current.request = new Request(base.clone(), { signal: current.controller.signal, redirect: "manual" });
-        response = await this.#fetch(current.request);
+        response = await this.#fetch(current.request, timeLeft(), options.stream === true);
       } catch (err) {
         current.end();
         if (options.signal?.aborted) throw new APIUserAbortError();
@@ -524,6 +535,13 @@ interface AttemptState {
  * Starts one attempt: a controller that the caller's `signal` and a timer of
  * `timeLeft` milliseconds both abort.
  */
+/** undici's own header or body timeout, which ends a call as a timeout, not a failed connection. */
+function fetchTimedOut(err: unknown): boolean {
+  return hasErrorCode(err, FETCH_TIMEOUT_CODES);
+}
+
+const FETCH_TIMEOUT_CODES: ReadonlySet<string> = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+
 function startAttempt(timeLeft: number, signal: AbortSignal | undefined): AttemptState {
   const controller = new AbortController();
   const onUserAbort = () => controller.abort(signal?.reason);

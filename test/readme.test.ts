@@ -56,7 +56,9 @@ function typeErrors(snippets: Snippet[]): string[] {
   }
   const config = ts.readConfigFile(join(ROOT, "tsconfig.json"), ts.sys.readFile);
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, ROOT);
-  const program = ts.createProgram([shared, ...files.keys()], { ...parsed.options, noEmit: true });
+  // The repository's own declaration files, such as src/undici-agent.d.ts, are roots as in any build.
+  const declarations = parsed.fileNames.filter((name) => name.endsWith(".d.ts"));
+  const program = ts.createProgram([shared, ...files.keys(), ...declarations], { ...parsed.options, noEmit: true });
   const errors: string[] = [];
   for (const diagnostic of ts.getPreEmitDiagnostics(program)) {
     const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");

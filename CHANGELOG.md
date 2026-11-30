@@ -13,6 +13,8 @@ All notable changes to this package are written here. The format follows [Keep a
 - An API key or session token with a line break, a NUL or another character a header cannot carry now throws a `MeadowError` when the client is built. The message names where the key came from and never holds it. Before, the first call failed with an error that held the key: a `TypeError` on file transfers and streams, and an `InvalidResponseError` whose `rawCause()` held it on other calls.
 - A trailing newline now counts as a line break. Before, the request quietly dropped it. Trim a key you read from a file.
 - A `defaultHeaders` or per-call `headers` value that cannot be sent now throws a `MeadowError` that names the header and not its value, before any request.
+- A call that waits more than 5 minutes for its answer no longer fails at 300 seconds with `APIConnectionError`. Examples are `images.create({ wait: true })`, which waits up to 630 seconds by default, `exec` with a long `timeout_seconds`, and a sandbox create with a long wait. Node.js's `fetch` stops waiting for headers, or for the next body chunk, after 300 seconds. The client now sends through an undici Agent that sets both limits from the call's own `timeout`, and a streamed body has no limit. A `fetch` passed in the client options keeps its own limits.
+- undici's own header or body timeout now ends a call as `APITimeoutError`, not `APIConnectionError`.
 - `ExecStream.abort()`, or aborting a call's `signal`, now always ends the call and closes its connection. Before, a garbage collection while the call was open could cut the abort off: a stream then waited for the server, and a call waiting for headers waited until its timeout.
 
 ## [0.1.0] - 2026-11-29
