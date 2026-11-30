@@ -130,7 +130,7 @@ describe("only the base URL's origin is shown", () => {
     assert.ok(err instanceof MeadowError);
     assert.equal(err.message, "The sandbox is failed: image not found.");
     const slow = scripted(reply(200, { ...running, status: "creating" }));
-    const late = await client(slow.fetch).sandboxes.waitRunning(id, { timeout: 0 }).catch((e: unknown) => e);
+    const late = await client(slow.fetch).sandboxes.waitRunning(id, { timeout: 1 }).catch((e: unknown) => e);
     assert.ok(late instanceof MeadowError);
     assert.ok(!late.message.includes(id), late.message);
   });

@@ -1,5 +1,5 @@
 import { bufferedBytes } from "../body.js";
-import { type Core, type RequestOptions, type WithRequestID, requestIDOf, withRequestID } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, checkTimeout, requestIDOf, withRequestID } from "../core.js";
 import { APITimeoutError, NotFoundError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
 import { ExecStream } from "../exec-stream.js";
 import { pathId, pathPort, pathSegment } from "../ids.js";
@@ -45,9 +45,9 @@ export interface FileOptions extends RequestOptions {
 
 /** Options of `waitRunning`. */
 export interface WaitOptions {
-  /** Milliseconds to wait in total before giving up, 5 minutes by default. */
+  /** Milliseconds to wait in total before giving up, 5 minutes by default. From 1 to 2147483647. */
   timeout?: number;
-  /** Milliseconds between polls, 1 second by default. */
+  /** Milliseconds between polls, 1 second by default. From 1 to 2147483647. */
   interval?: number;
   /** Aborts the wait, also during the pause between polls. The wait then throws `APIUserAbortError`. */
   signal?: AbortSignal;
@@ -506,8 +506,9 @@ export class Sandboxes {
    * @throws {APIUserAbortError} When `signal` aborts.
    */
   async waitRunning(sandboxId: string, options: WaitOptions = {}): Promise<Sandbox> {
-    const deadline = Date.now() + (options.timeout ?? WAIT_RUNNING_TIMEOUT_MS);
-    const interval = options.interval ?? WAIT_RUNNING_INTERVAL_MS;
+    const timeout = options.timeout === undefined ? WAIT_RUNNING_TIMEOUT_MS : checkTimeout(options.timeout, "waitRunning timeout");
+    const interval = options.interval === undefined ? WAIT_RUNNING_INTERVAL_MS : checkTimeout(options.interval, "waitRunning interval");
+    const deadline = Date.now() + timeout;
     const signal = options.signal;
     for (;;) {
       const left = deadline - Date.now();

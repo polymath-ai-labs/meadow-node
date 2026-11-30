@@ -516,6 +516,21 @@ export function unsendableCredentialError(source: CredentialSource): MeadowError
   );
 }
 
+/** Which value `invalidTimeoutError` is about. */
+export type TimeoutOption = "timeout option" | "call's timeout" | "waitRunning timeout" | "waitRunning interval";
+
+const TIMEOUT_WHERE: Record<TimeoutOption, string> = {
+  "timeout option": "The timeout option",
+  "call's timeout": "The call's timeout, set on the call or taken from a server wait such as timeout_seconds,",
+  "waitRunning timeout": "The timeout of waitRunning",
+  "waitRunning interval": "The interval of waitRunning",
+};
+
+/** A timeout or interval a timer cannot run: not a finite number, not above 0, or above 2147483647 ms. */
+export function invalidTimeoutError(what: TimeoutOption): MeadowError {
+  return new MeadowError(`${TIMEOUT_WHERE[what]} must be a number of milliseconds above 0 and at most 2147483647 (about 24.8 days).`);
+}
+
 /** `getNextPage` was called on the last page. */
 export function noNextPageError(): MeadowError {
   return new MeadowError("No next page: check hasNextPage() first.");
