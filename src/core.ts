@@ -14,10 +14,13 @@ import {
   ResponseTooLargeError,
   STREAM_CANCELLED,
   TIMEOUT_REASON,
+  type CredentialSource,
   type HeaderOption,
   authorizationHeaderError,
   errorFor,
   redirectError,
+  unsendableCredentialError,
+  unsendableHeaderError,
 } from "./errors.js";
 import type { paths } from "./generated/schema.js";
 import { protect } from "./protect.js";
@@ -53,7 +56,8 @@ export type Fetch = (input: Request) => Promise<Response>;
 export interface ClientOptions {
   /**
    * Defaults to `process.env.MEADOW_API_KEY`. The client needs this or
-   * `sessionToken`, not both.
+   * `sessionToken`, not both. A key with a line break or NUL anywhere, a
+   * trailing newline included, throws `MeadowError` when the client is built.
    */
   apiKey?: string | undefined;
   /**
@@ -213,20 +217,43 @@ function userAgent(): string {
   return `meadow-node/${VERSION} (${runtime}${platform})`;
 }
 
-/** Throws when `headers` sets `Authorization`, which only the client sets. `where` names the option for the message. */
-function refuseAuthorization(headers: Record<string, string> | undefined, where: HeaderOption): void {
-  for (const name of Object.keys(headers ?? {})) {
+/** True when `name: value` can be sent as a header. A CR, LF or NUL anywhere in the value never can. */
+function sendable(name: string, value: string): boolean {
+  if (/[\r\n\0]/.test(value)) return false;
+  try {
+    new Headers([[name, value]]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Throws when `headers` sets `Authorization`, which only the client sets, or
+ * holds a header that cannot be sent. `where` names the option for the
+ * message, which names the header and never shows its value.
+ */
+function checkHeaderOption(headers: Record<string, string> | undefined, where: HeaderOption): void {
+  for (const [name, value] of Object.entries(headers ?? {})) {
     if (name.trim().toLowerCase() === "authorization") {
       throw authorizationHeaderError(where);
     }
+    if (!sendable(name, value)) throw unsendableHeaderError(where, name);
   }
+}
+
+/** Returns `value` when it can be sent as a bearer token, else throws an error that names `source` and never shows the value. */
+function checkCredential(value: string, source: CredentialSource): string {
+  if (!sendable("Authorization", `Bearer ${value}`)) throw unsendableCredentialError(source);
+  return value;
 }
 
 /**
  * The credential a client sends, from its options and the environment.
  * A session token passed in code, even an empty one, means the client never
  * falls back to an API key. Throws `MeadowError` when the credential is
- * missing or empty, or when both are passed.
+ * missing or empty, when both are passed, or when the credential holds a
+ * character a header cannot carry, such as a line break.
  */
 function resolveCredential(options: ClientOptions, env: Record<string, string | undefined>): { credential: string; session: boolean } {
   if (options.apiKey && options.sessionToken) {
@@ -234,20 +261,21 @@ function resolveCredential(options: ClientOptions, env: Record<string, string | 
   }
   if (options.sessionToken !== undefined) {
     if (!options.sessionToken) throw new MeadowError("The sessionToken option is empty. Pass apiKey or sessionToken with a value.");
-    return { credential: options.sessionToken, session: true };
+    return { credential: checkCredential(options.sessionToken, "sessionToken option"), session: true };
   }
   if (options.apiKey === "") {
     throw new MeadowError(
       "The apiKey option is empty. Pass apiKey or sessionToken with a value, or leave apiKey out to read MEADOW_API_KEY.",
     );
   }
+  const source: CredentialSource = options.apiKey === undefined ? "MEADOW_API_KEY environment variable" : "apiKey option";
   const apiKey = options.apiKey ?? env["MEADOW_API_KEY"];
   if (!apiKey) {
     throw new MeadowError(
       "The MEADOW_API_KEY environment variable is missing or empty. Set it, or pass apiKey or sessionToken to the client.",
     );
   }
-  return { credential: apiKey, session: false };
+  return { credential: checkCredential(apiKey, source), session: false };
 }
 
 /**
@@ -272,7 +300,7 @@ export class Core {
   constructor(options: ClientOptions = {}) {
     const env = typeof process !== "undefined" ? process.env : {};
     const { credential, session } = resolveCredential(options, env);
-    refuseAuthorization(options.defaultHeaders, "defaultHeaders");
+    checkHeaderOption(options.defaultHeaders, "defaultHeaders");
     this.#credential = credential;
     this.session = session;
     this.baseURL = checkBaseURL(options.baseURL ?? (env["MEADOW_BASE_URL"] || DEFAULT_BASE_URL), options.allowInsecureHttp ?? false);
@@ -454,14 +482,21 @@ export class Core {
   }
 
   #headersFor(base: Headers, options: RequestOptions & { stream?: boolean; noCredential?: boolean }): Headers {
-    refuseAuthorization(options.headers, "headers");
-    const headers = new Headers(base);
-    for (const [key, value] of Object.entries(this.#headers)) headers.set(key, value);
-    for (const [key, value] of Object.entries(options.headers ?? {})) headers.set(key, value);
-    if (!options.noCredential) headers.set("Authorization", `Bearer ${this.#credential}`);
-    if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
-    if (!headers.has("Accept")) headers.set("Accept", options.stream ? "text/event-stream" : "application/json");
-    return headers;
+    checkHeaderOption(options.headers, "headers");
+    try {
+      const headers = new Headers(base);
+      for (const [key, value] of Object.entries(this.#headers)) headers.set(key, value);
+      for (const [key, value] of Object.entries(options.headers ?? {})) headers.set(key, value);
+      if (!options.noCredential) headers.set("Authorization", `Bearer ${this.#credential}`);
+      if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
+      if (!headers.has("Accept")) headers.set("Accept", options.stream ? "text/event-stream" : "application/json");
+      return headers;
+    } catch {
+      // The checks above should leave nothing to fail here. If something
+      // does, its error can repeat a header value, the key included, so it
+      // is not kept.
+      throw new MeadowError("The request headers could not be built. Check the idempotencyKey and headers options.");
+    }
   }
 }
 
