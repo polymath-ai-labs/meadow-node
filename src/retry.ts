@@ -1,12 +1,21 @@
-import { APIUserAbortError } from "./errors.js";
+/**
+ * When a call is sent again, and how long the client waits first. `Core.send`
+ * applies these rules; the README's Retries section states them for users.
+ */
+import { APIUserAbortError, hasErrorCode } from "./errors.js";
 
+/** Retries after the first send, unless the client or the call sets `maxRetries`. */
 export const DEFAULT_MAX_RETRIES = 2;
+/** The first backoff, before jitter: 0.5 seconds, doubled on each retry. */
 export const BASE_DELAY_MS = 500;
+/** The longest backoff, and the longest `retry-after` the client waits for: 60 seconds. */
 export const MAX_DELAY_MS = 60_000;
 
-const SEND_AGAIN_CODES = new Set(["server_restarting", "database_unavailable"]);
+/** `error.code` values on a 503 that ask for any call to be sent again, with `x-should-retry: true`. */
+const SEND_AGAIN_CODES: ReadonlySet<string> = new Set(["server_restarting", "database_unavailable"]);
 
-const NEVER_CONNECTED = new Set([
+/** Node.js error codes that mean the connection was never opened, so Meadow never saw the request. */
+const NEVER_CONNECTED_CODES: ReadonlySet<string> = new Set([
   "ECONNREFUSED",
   "ENOTFOUND",
   "EAI_AGAIN",
@@ -16,32 +25,37 @@ const NEVER_CONNECTED = new Set([
 ]);
 
 /**
- * Whether a response with this status is sent again. `safe` says the call
- * can be repeated without doing its work twice. A 429 is retried for every
- * call. A 5xx is retried for a safe call, and for any call when it is a 503
- * `server_restarting` or `database_unavailable` with `x-should-retry: true`.
+ * Whether a response with this status is sent again.
+ *
+ * - A 429 is retried for every call.
+ * - A 5xx is retried when `safe` is true: sending the call twice cannot do its work twice.
+ * - A 503 is retried for any call when its `code` is `server_restarting` or
+ *   `database_unavailable` and `x-should-retry` is `true`.
+ * - Nothing else is retried.
+ *
+ * @param status - The HTTP status.
+ * @param safe - True when the call is safe to repeat.
+ * @param code - The `error.code` of the body, if any.
+ * @param shouldRetry - The `x-should-retry` header, if any.
  */
 export function retriesStatus(status: number, safe: boolean, code: string | undefined, shouldRetry: string | null): boolean {
   if (status === 429) return true;
   if (status < 500) return false;
   if (safe) return true;
-  return (
-    status === 503 && (shouldRetry ?? "").toLowerCase() === "true" && code !== undefined && SEND_AGAIN_CODES.has(code)
-  );
+  const serverAsks = (shouldRetry ?? "").toLowerCase() === "true";
+  return status === 503 && serverAsks && code !== undefined && SEND_AGAIN_CODES.has(code);
 }
 
 /** True when the error shows the connection was never opened, so Meadow never saw the request. */
 export function neverConnected(err: unknown): boolean {
-  let cur: unknown = err;
-  for (let i = 0; i < 5 && cur; i++) {
-    const code = (cur as { code?: unknown }).code;
-    if (typeof code === "string" && NEVER_CONNECTED.has(code)) return true;
-    cur = (cur as { cause?: unknown }).cause;
-  }
-  return false;
+  return hasErrorCode(err, NEVER_CONNECTED_CODES);
 }
 
-/** The wait a `retry-after` header asks for, in milliseconds: seconds or an HTTP date. */
+/**
+ * The wait a `retry-after` header asks for, in milliseconds. The header is a
+ * number of seconds or an HTTP date. Returns `undefined` when it is missing,
+ * negative or unreadable.
+ */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
   if (value === null || value.trim() === "") return undefined;
   const seconds = Number(value);
@@ -51,7 +65,10 @@ export function parseRetryAfter(value: string | null, now = Date.now()): number 
   return Math.max(0, date - now);
 }
 
-/** Exponential backoff with jitter: 0.5 s doubled per try, at most 60 s, then a random point in its upper half. */
+/**
+ * The wait before retry number `attempt + 1`, in milliseconds: 0.5 seconds
+ * doubled per try, at most 60 seconds, then a random point in its upper half.
+ */
 export function backoff(attempt: number, random: () => number = Math.random): number {
   const delay = Math.min(BASE_DELAY_MS * 2 ** Math.min(attempt, 16), MAX_DELAY_MS);
   const half = delay / 2;

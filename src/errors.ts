@@ -1,6 +1,15 @@
+/**
+ * Every error the SDK throws, and the helpers that build their messages.
+ *
+ * Text that comes from the server or from a failure is sanitized here before
+ * it reaches a message (see `sanitizeField`). The other modules pass raw
+ * values in and never build a message from a template themselves.
+ */
 import type { components } from "./generated/schema.js";
 
+/** Meadow's error envelope: `{ "error": { type, code, message, param, attempts }, "request_id" }`. */
 export type ErrorBody = components["schemas"]["Error"];
+/** One vendor Meadow tried for a sandbox, as listed in `error.attempts`. */
 export type Attempt = components["schemas"]["Attempt"];
 
 /** The most characters of the server's `error.message` an error carries. */
@@ -8,6 +17,7 @@ export const MAX_MESSAGE_CHARS = 500;
 /** The most characters of `type`, `code`, `param` and `requestID`. */
 export const MAX_FIELD_CHARS = 128;
 
+/** Text shaped like a credential, replaced by `[redacted]` in every shown field. */
 const SECRET_SHAPES = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   /mdw_[A-Za-z0-9_-]{8,}/g,
@@ -24,11 +34,21 @@ const SECRET_SHAPES = [
   /whsec_[A-Za-z0-9+/=_-]{8,}/g,
 ];
 
+/** A control character (C0, DEL or C1) as `\uXXXX`; any other character as it is. */
+function escapeControl(ch: string): string {
+  const code = ch.codePointAt(0) ?? 0;
+  const isControl = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+  return isControl ? `\\u${code.toString(16).padStart(4, "0")}` : ch;
+}
+
 /**
- * A server string made safe to show: `undefined` unless it is a string, then
- * the given secrets (longest first) and anything shaped like a key replaced
- * by `[redacted]`, then control characters escaped as `\uXXXX`, then cut to
- * `limit` characters (ending in `...` when cut).
+ * A server string made safe to show, in four steps:
+ *
+ * 1. `undefined` unless `value` is a string.
+ * 2. Each of `secrets` (longest first) and anything shaped like a key becomes `[redacted]`.
+ * 3. Control characters become `\uXXXX`.
+ * 4. Text longer than `limit` characters is cut to end in `...`. An escape is
+ *    never cut in half.
  */
 export function sanitizeField(value: unknown, limit: number, secrets: readonly string[] = []): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -37,20 +57,15 @@ export function sanitizeField(value: unknown, limit: number, secrets: readonly s
     if (secret) text = text.split(secret).join("[redacted]");
   }
   for (const shape of SECRET_SHAPES) text = text.replace(shape, "[redacted]");
-  const pieces = Array.from(text, (ch) => {
-    const code = ch.codePointAt(0) ?? 0;
-    return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? `\\u${code.toString(16).padStart(4, "0")}` : ch;
-  });
-  let out = "";
-  let length = 0;
-  const total = pieces.reduce((n, p) => n + p.length, 0);
-  if (total <= limit) return pieces.join("");
+  const pieces = Array.from(text, escapeControl);
+  const escaped = pieces.join("");
+  if (escaped.length <= limit) return escaped;
+  let cut = "";
   for (const piece of pieces) {
-    if (length + piece.length > limit - 3) break;
-    out += piece;
-    length += piece.length;
+    if (cut.length + piece.length > limit - 3) break;
+    cut += piece;
   }
-  return `${out}...`;
+  return `${cut}...`;
 }
 
 /** `sanitizeField` for a message: at most 500 characters, `""` when it is not a string. */
@@ -58,6 +73,7 @@ export function sanitize(text: unknown, secrets: readonly string[] = []): string
   return sanitizeField(text, MAX_MESSAGE_CHARS, secrets) ?? "";
 }
 
+/** Defines a read-only property that `console.log`, `util.inspect` and `JSON.stringify` leave out. */
 function defineHidden(target: object, name: string, value: unknown): void {
   Object.defineProperty(target, name, { value, enumerable: false, writable: false, configurable: true });
 }
@@ -76,20 +92,44 @@ function statusErrorText(status: number, code: string | undefined, message: stri
   return text;
 }
 
-/** The base class of every error this SDK throws. */
+function isErrorBody(body: unknown): body is ErrorBody {
+  if (typeof body !== "object" || body === null) return false;
+  const error = (body as { error?: unknown }).error;
+  return typeof error === "object" && error !== null;
+}
+
+/**
+ * The base class of every error this SDK throws. Catch it to handle any
+ * failure of a call, then narrow with `instanceof`.
+ *
+ * @example
+ * ```ts
+ * try {
+ *   await client.sandboxes.get(id);
+ * } catch (err) {
+ *   if (err instanceof NotFoundError) console.log("no such sandbox");
+ *   else if (err instanceof MeadowError) console.log("the call failed:", String(err));
+ *   else throw err;
+ * }
+ * ```
+ */
 export class MeadowError extends Error {
   override name = "MeadowError";
 }
 
-/** An error about a request to the Meadow API. */
+/**
+ * An error about one request to the Meadow API: a status error, a connection
+ * error or timeout, an abort, a request body the client could not read, or a
+ * response it could not read.
+ */
 export class APIError extends MeadowError {
   override name = "APIError";
 }
 
 /**
- * Meadow answered with a status outside 2xx. The body is Meadow's error
- * envelope: `{"error": {"type", "code", "message", "param", "attempts"}, "request_id"}`.
- * Branch on `status` and `code`.
+ * Meadow answered with a status outside 2xx. Branch on `status` and `code`:
+ * the subclasses name the common statuses (`NotFoundError` for 404 and so on),
+ * and any other status, such as 402, is an `APIStatusError` itself.
  *
  * `message` is the server's message alone, as in the other Meadow SDKs.
  * `String(err)` and `err.toString()` read
@@ -99,10 +139,26 @@ export class APIError extends MeadowError {
  * and so of `console.log(err)` and an uncaught error, shows that text too.
  *
  * `message`, `type`, `code`, `param` and `requestID` are sanitized: key-shaped
- * text redacted, control characters escaped, and cut to 500 or 128
- * characters. `body`, `headers` and `attempts` are the raw values. They are
- * not enumerable, so printing or serializing the error leaves them out, and
- * they are not sanitized.
+ * text and the values the request sent are redacted, control characters are
+ * escaped, and each is cut to 500 (`message`) or 128 characters. `body`,
+ * `headers` and `attempts` are the raw values. They are not enumerable, so
+ * printing or serializing the error leaves them out, and they are not
+ * sanitized.
+ *
+ * The client builds these errors; code that uses the SDK only reads them.
+ *
+ * @example
+ * ```ts
+ * try {
+ *   await sandbox.exec("true");
+ * } catch (err) {
+ *   if (err instanceof ConflictError && err.code === "sandbox_not_running") {
+ *     console.log("the sandbox ended", err.requestID);
+ *   } else {
+ *     throw err;
+ *   }
+ * }
+ * ```
  */
 export class APIStatusError extends APIError {
   override name = "APIStatusError";
@@ -110,7 +166,7 @@ export class APIStatusError extends APIError {
   readonly status: number;
   /** The class of the failure, such as `invalid_request` or `conflict`. */
   readonly type: string | undefined;
-  /** A stable name for the failure, such as `scope_missing`. */
+  /** A stable name for the failure, such as `scope_missing`. Branch on this, not on `message`. */
   readonly code: string | undefined;
   /** The field, query parameter or header at fault, on validation errors. */
   readonly param: string | undefined;
@@ -124,6 +180,13 @@ export class APIStatusError extends APIError {
   declare readonly body: unknown;
   readonly #text: string;
 
+  /**
+   * @param status - The HTTP status.
+   * @param body - The parsed body, or its text when it was not JSON.
+   * @param headers - The response headers.
+   * @param options - `message` replaces the server's message; `secrets` are
+   *   redacted from every shown field.
+   */
   constructor(status: number, body: unknown, headers: Headers, options: { message?: string; secrets?: readonly string[] } = {}) {
     const envelope = isErrorBody(body) ? body : undefined;
     const err = envelope?.error as Record<string, unknown> | undefined;
@@ -184,52 +247,70 @@ function showTextInStack(err: Error, text: string): void {
   });
 }
 
-/** 400 */
+/** 400: the request is malformed or a field failed validation. `param` names the field when the server knows it. */
 export class BadRequestError extends APIStatusError {
   override name = "BadRequestError";
 }
-/** 401 */
+/** 401: the API key or session token is missing, unknown, expired or revoked. */
 export class AuthenticationError extends APIStatusError {
   override name = "AuthenticationError";
 }
-/** 403 */
+/** 403: the credential is valid but may not make this call, such as an API key on a People call (`scope_missing`). */
 export class PermissionDeniedError extends APIStatusError {
   override name = "PermissionDeniedError";
 }
-/** 404 */
+/** 404: the object does not exist, or the credential cannot see it. */
 export class NotFoundError extends APIStatusError {
   override name = "NotFoundError";
 }
-/** 409 */
+/** 409: the object is in a state that does not allow the call, such as a command on a sandbox that is not running. */
 export class ConflictError extends APIStatusError {
   override name = "ConflictError";
 }
-/** 422 */
+/** 422: the request is well formed but Meadow cannot act on it. */
 export class UnprocessableEntityError extends APIStatusError {
   override name = "UnprocessableEntityError";
 }
-/** 429 */
+/**
+ * 429: too many requests. The client retries it on its own (see `maxRetries`)
+ * and throws this when the retries run out or `retry-after` asks for more
+ * than 60 seconds.
+ */
 export class RateLimitError extends APIStatusError {
   override name = "RateLimitError";
 }
-/** 500 and above */
+/** 500 and above: Meadow or a vendor failed. Calls that are safe to repeat were retried before this was thrown. */
 export class InternalServerError extends APIStatusError {
   override name = "InternalServerError";
 }
 
-/** Node error codes that mean the other side closed a connection that was open. */
-const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+/** The class for each status that has its own. Any other status below 500 is a plain `APIStatusError`. */
+const STATUS_ERRORS: Readonly<Record<number, typeof APIStatusError>> = {
+  400: BadRequestError,
+  401: AuthenticationError,
+  403: PermissionDeniedError,
+  404: NotFoundError,
+  409: ConflictError,
+  422: UnprocessableEntityError,
+  429: RateLimitError,
+};
 
-/** True when the error, or a nested cause, has a code that means the connection was reset. */
-function wasReset(err: unknown): boolean {
-  let cur: unknown = err;
-  for (let i = 0; i < 5 && typeof cur === "object" && cur !== null; i++) {
-    const code = (cur as { code?: unknown }).code;
-    if (typeof code === "string" && RESET_CODES.has(code)) return true;
-    cur = (cur as { cause?: unknown }).cause;
+/**
+ * Whether `err`, or one of the first five errors in its `cause` chain, has a
+ * Node.js error `code` in `codes`, such as `ECONNRESET`.
+ */
+export function hasErrorCode(err: unknown, codes: ReadonlySet<string>): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 5 && typeof current === "object" && current !== null; depth++) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && codes.has(code)) return true;
+    current = (current as { cause?: unknown }).cause;
   }
   return false;
 }
+
+/** Node.js error codes that mean the other side closed a connection that was open. */
+const RESET_CODES: ReadonlySet<string> = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
 
 /** What the connection was doing when it failed: sending the request, or reading a streamed body or a download. */
 export type ConnectionPhase = "request" | "stream" | "download";
@@ -251,9 +332,13 @@ export class APIConnectionError extends APIError {
   override name = "APIConnectionError";
   readonly #raw: unknown;
 
+  /**
+   * @param raw - The failure from `fetch` or the body read, kept behind `rawCause()`.
+   * @param phase - What the connection was doing, which picks the message.
+   */
   constructor(raw?: unknown, phase: ConnectionPhase = "request") {
     const messages = CONNECTION_MESSAGES[phase];
-    super(wasReset(raw) ? messages.reset : messages.failed);
+    super(hasErrorCode(raw, RESET_CODES) ? messages.reset : messages.failed);
     this.#raw = raw;
   }
 
@@ -263,9 +348,15 @@ export class APIConnectionError extends APIError {
   }
 }
 
-/** The call took longer than its timeout. */
+/**
+ * The call took longer than its `timeout`. The timeout covers the whole call:
+ * every attempt, the waits between them and the body read. Raise `timeout` on
+ * the client or on the call.
+ */
 export class APITimeoutError extends APIConnectionError {
   override name = "APITimeoutError";
+
+  /** @param raw - The failure the timeout caused, kept behind `rawCause()`. */
   constructor(raw?: unknown) {
     super(raw);
     this.message = "Request timed out.";
@@ -280,6 +371,8 @@ export class APITimeoutError extends APIConnectionError {
 export class RequestBodyError extends APIError {
   override name = "RequestBodyError";
   readonly #raw: unknown;
+
+  /** @param raw - The read failure, kept behind `rawCause()`. */
   constructor(raw?: unknown) {
     super("The request body could not be read.");
     this.#raw = raw;
@@ -291,21 +384,34 @@ export class RequestBodyError extends APIError {
   }
 }
 
-/** A successful response was larger than the client's limit. The body was not read further. */
+/**
+ * A successful response was larger than the client's limit, and the
+ * connection was closed. For JSON the limit is `maxResponseBytes`; for a file
+ * it is `maxDownloadBytes` or the call's `maxBytes`. Raise the limit, or read
+ * a large file with `downloadFileStream`.
+ */
 export class ResponseTooLargeError extends APIError {
   override name = "ResponseTooLargeError";
   /** The limit in bytes. */
   readonly limit: number;
+
+  /** @param limit - The limit in bytes that the response passed. */
   constructor(limit: number) {
     super(`The response is larger than ${limit} bytes, the client's limit.`);
     this.limit = limit;
   }
 }
 
-/** A successful response could not be read as the API's JSON. The message never holds the body. */
+/**
+ * A successful response could not be read as the API's JSON. The message
+ * never holds the body; `rawCause()` has the parse error. A proxy or a wrong
+ * `baseURL` that answers with HTML causes this.
+ */
 export class InvalidResponseError extends APIError {
   override name = "InvalidResponseError";
   readonly #raw: unknown;
+
+  /** @param raw - The parse error, kept behind `rawCause()`. */
   constructor(raw?: unknown) {
     super("The response could not be read as JSON.");
     this.#raw = raw;
@@ -317,9 +423,11 @@ export class InvalidResponseError extends APIError {
   }
 }
 
-/** The caller aborted the request with its own `signal`. */
+/** The caller aborted the request with its own `signal`. The signal's own reason is never thrown. */
 export class APIUserAbortError extends APIError {
   override name = "APIUserAbortError";
+
+  /** @param message - The fixed message, "Request was aborted." by default. */
   constructor(message = "Request was aborted.") {
     super(message);
   }
@@ -332,9 +440,18 @@ export class APIUserAbortError extends APIError {
  */
 export class ExecStreamError extends MeadowError {
   override name = "ExecStreamError";
+  /** The class of the failure from the `error` event, when it had one. */
   readonly type: string | undefined;
+  /** A stable name for the failure from the `error` event, when it had one. */
   readonly code: string | undefined;
+  /** Meadow's id for the request. Quote it to support. */
   readonly requestID: string | undefined;
+
+  /**
+   * @param message - The server's message, sanitized here.
+   * @param details - The `error` event's `type` and `code`, the request id,
+   *   and the strings the request sent, which are redacted.
+   */
   constructor(message: unknown, details: { type?: unknown; code?: unknown; requestID?: unknown; secrets?: readonly string[] } = {}) {
     const secrets = details.secrets ?? [];
     super(sanitize(message, secrets) || "The stream ended with an error.");
@@ -388,53 +505,36 @@ export function noNextPageError(): MeadowError {
   return new MeadowError("No next page: check hasNextPage() first.");
 }
 
-function isErrorBody(body: unknown): body is ErrorBody {
-  return typeof body === "object" && body !== null && typeof (body as { error?: unknown }).error === "object" && (body as { error?: unknown }).error !== null;
-}
-
 /** The error class for a status, as the OpenAI SDKs map them. `secrets` are removed from the shown fields. */
 export function errorFor(status: number, body: unknown, headers: Headers, secrets: readonly string[] = []): APIStatusError {
-  const options = { secrets };
-  switch (status) {
-    case 400:
-      return new BadRequestError(status, body, headers, options);
-    case 401:
-      return new AuthenticationError(status, body, headers, options);
-    case 403:
-      return new PermissionDeniedError(status, body, headers, options);
-    case 404:
-      return new NotFoundError(status, body, headers, options);
-    case 409:
-      return new ConflictError(status, body, headers, options);
-    case 422:
-      return new UnprocessableEntityError(status, body, headers, options);
-    case 429:
-      return new RateLimitError(status, body, headers, options);
-    default:
-      if (status >= 500) return new InternalServerError(status, body, headers, options);
-      return new APIStatusError(status, body, headers, options);
+  const ErrorClass = STATUS_ERRORS[status] ?? (status >= 500 ? InternalServerError : APIStatusError);
+  return new ErrorClass(status, body, headers, { secrets });
+}
+
+/**
+ * Where a redirect pointed, safe to show: the origin (scheme, host and port)
+ * of `Location`, "no location" without the header, or "an unreadable
+ * location" when it does not parse or has no host.
+ */
+function redirectTarget(location: string | null): string {
+  if (location === null) return "no location";
+  try {
+    const url = new URL(location);
+    if (url.origin !== "null" && url.host !== "") return url.origin;
+  } catch {
+    // Falls through: a Location that does not parse is shown as unreadable.
   }
+  return "an unreadable location";
 }
 
 /**
  * A 3xx answer. The SDK never follows a redirect, because the request carries
  * your key. The message names only the scheme, host and port of `Location`,
  * and the whole message is sanitized like an error field and cut at 500
- * characters. A `Location` that does not parse is "an unreadable location".
+ * characters.
  */
 export function redirectError(status: number, headers: Headers, body: unknown, secrets: readonly string[] = []): APIStatusError {
-  const location = headers.get("location");
-  let target = "an unreadable location";
-  if (location === null) {
-    target = "no location";
-  } else if (location !== "") {
-    try {
-      const url = new URL(location);
-      if (url.origin !== "null" && url.host !== "") target = url.origin;
-    } catch {
-      target = "an unreadable location";
-    }
-  }
+  const target = redirectTarget(headers.get("location"));
   const message = sanitize(`Meadow answered with a redirect (${status}) to ${target}; redirects are not followed`, secrets);
   return new APIStatusError(status, body, headers, { message, secrets });
 }
