@@ -303,7 +303,9 @@ export class Sandboxes {
       body: JSON.stringify(body),
       contentType: "application/json",
     });
-    const response = await this.#core.send(req, { ...options, signal, safe: false, stream: true });
+    // The server ends the command after timeout_seconds, so the stream never pauses for longer.
+    const streamPause = serverWaitTimeout(params.timeout_seconds ?? EXEC_TIMEOUT_SECONDS);
+    const response = await this.#core.send(req, { ...options, signal, safe: false, stream: true, streamPause });
     return new ExecStream(response, controller, this.#core.sentSecrets(req.url, body, options), signal);
   }
 
