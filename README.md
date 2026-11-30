@@ -229,7 +229,7 @@ Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFil
 - A 5xx, a timeout or a lost connection is retried for calls that are safe to repeat. Running a command, writing stdin, creating an image, creating a project, rotating a project's webhook secret, minting a key and rotating a key are sent once.
 - A 503 with `error.code` `server_restarting` or `database_unavailable` and `x-should-retry: true` is retried for every call.
 - A connection that could not be opened is retried for every call.
-- Sandbox, image, project and key creates and background commands carry an `Idempotency-Key`: a random UUID unless you pass `idempotencyKey`. The same value goes with each retry, so a retry cannot start a second sandbox. A client with a session token sends one only when you pass `idempotencyKey`.
+- Sandbox, image, project and key creates, key rotations and background commands carry an `Idempotency-Key`: a random UUID unless you pass `idempotencyKey`. The same value goes with each retry, so a retry cannot start a second sandbox. A client with a session token sends one only when you pass `idempotencyKey`.
 
 ## Timeouts
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { InternalServerError, NotFoundError } from "../src/index.js";
+import { InternalServerError, Meadow, NotFoundError } from "../src/index.js";
 import { client, json, reply, scripted } from "./helpers.js";
 
 const budget = json("budget.json") as Record<string, unknown>;
@@ -76,6 +76,13 @@ describe("key rotation", () => {
     assert.equal(seen[0]!.method, "POST");
     assert.equal(seen[0]!.url.pathname, "/v1/keys/key_0000000000000000000000k1/rotate");
     assert.deepEqual(JSON.parse(seen[0]!.body), { grace_period_seconds: 3600 });
+    assert.match(seen[0]!.headers.get("idempotency-key") ?? "", /^[0-9a-f-]{36}$/);
+  });
+
+  it("sends no Idempotency-Key with a session token", async () => {
+    const { fetch, seen } = scripted(reply(200, { id: "key_0000000000000000000000k1", secret: "mdw_test_0000000000000000" }));
+    await new Meadow({ sessionToken: "session-token-0000000000", baseURL: "https://meadow.test", fetch }).keys.rotate("key_0000000000000000000000k1");
+    assert.equal(seen[0]!.headers.get("idempotency-key"), null);
   });
 });
 

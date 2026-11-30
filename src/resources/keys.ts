@@ -61,14 +61,16 @@ export class Keys {
   /**
    * Gives the key a new secret and keeps its id, limits, counters and child
    * keys. The new `secret` is in this response only. `grace_period_seconds`
-   * keeps the old secret working that long. Sent once on a 5xx or a lost
-   * connection: a retry would rotate again and end the secret this call made.
+   * keeps the old secret working that long. It sends an `Idempotency-Key`
+   * (none with a session token), as `create` does. Sent once on a 5xx or a
+   * lost connection: a retry would rotate again and end the secret this call
+   * made.
    */
   async rotate(keyId: string, body: KeyRotate = {}, options: RequestOptions = {}): Promise<WithRequestID<RotatedKey>> {
     const { data } = await this.#core.api.POST("/v1/keys/{key_id}/rotate", {
       params: { path: { key_id: pathId(keyId, "keyId") } },
       body,
-      fetch: this.#core.fetchFor({ ...options, safe: false }),
+      fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: this.#core.idempotencyKeyFor(options) }),
     });
     return withRequestID(protect(data!));
   }
