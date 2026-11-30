@@ -71,6 +71,12 @@ export type ProviderSlug = Schemas["ProviderSlug"];
 export type UsageReport = Schemas["UsageReport"];
 /** One model call, from `usage.listRequests`. */
 export type UsageRequest = Schemas["UsageRequest"];
+/** One model call in OpenRouter's generation shape. */
+export type Generation = Schemas["Generation"];
+/** `usage.getGeneration`: the call under `data`. */
+export type GenerationResponse = Schemas["GenerationResponse"];
+/** How model calls pick a provider: order, fallbacks, `sort` and `max_price`. A project sets it in `routing.models`. */
+export type ModelRouting = Schemas["ModelRouting"];
 /** A webhook event about a sandbox, such as `sandbox.running` or `sandbox.failed`. */
 export type SandboxEvent = Schemas["SandboxEvent"];
 /** A spending limit and its spend in the current window. */

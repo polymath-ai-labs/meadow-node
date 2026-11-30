@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BadRequestError, NotFoundError } from "../src/index.js";
+import { BadRequestError, type ModelRouting, NotFoundError } from "../src/index.js";
 import { client, reply, scripted, type Seen } from "./helpers.js";
 
 const PROJECT = "prj_0000000000000000000000p1";
@@ -35,6 +35,44 @@ describe("sandboxes.previewRoute", () => {
     const { fetch, seen } = scripted(server500(), reply(200, route));
     await client(fetch).sandboxes.previewRoute({ image: "python:3.12-slim" });
     assert.equal(seen.length, 2);
+  });
+});
+
+describe("usage.getGeneration", () => {
+  const generation = { id: "req_000000000000000000000138", upstream_id: "msg_000000000000000000000139", provider_name: "anthropic", total_cost: 0.002 };
+
+  it("sends the id as a query parameter and returns the call under data", async () => {
+    const { fetch, seen } = scripted(reply(200, { data: generation }, { "x-request-id": "req_g1" }));
+    const got = await client(fetch).usage.getGeneration("chatcmpl-abc 1/2");
+    assert.equal(got.data.provider_name, "anthropic");
+    assert.equal(got.data.total_cost, 0.002);
+    assert.equal(got._request_id, "req_g1");
+    assert.equal(line(seen[0]!), "GET /v1/generation");
+    assert.equal(seen[0]!.url.searchParams.get("id"), "chatcmpl-abc 1/2");
+  });
+
+  it("an unknown id is a NotFoundError with code generation_not_found", async () => {
+    const { fetch, seen } = scripted(reply(404, { error: { type: "not_found", code: "generation_not_found", message: "no such generation" } }));
+    const err = await client(fetch).usage.getGeneration("req_000000000000000000000000").catch((e: unknown) => e);
+    assert.ok(err instanceof NotFoundError);
+    assert.equal(err.code, "generation_not_found");
+    assert.equal(seen.length, 1);
+  });
+
+  it("is retried on a 5xx, as it reads only", async () => {
+    const { fetch, seen } = scripted(server500(), reply(200, { data: generation }));
+    await client(fetch).usage.getGeneration("req_000000000000000000000138");
+    assert.equal(seen.length, 2);
+  });
+});
+
+describe("project model routing", () => {
+  it("sends sort and max_price in routing.models as given", async () => {
+    const routing: ModelRouting = { sort: { by: "price", partition: "none" }, max_price: { prompt: 1, completion: "2.50" } };
+    const { fetch, seen } = scripted(reply(200, { id: PROJECT }));
+    await client(fetch).projects.update(PROJECT, { routing: { models: routing } });
+    assert.equal(line(seen[0]!), `PATCH /v1/projects/${PROJECT}`);
+    assert.deepEqual(JSON.parse(seen[0]!.body), { routing: { models: routing } });
   });
 });
 

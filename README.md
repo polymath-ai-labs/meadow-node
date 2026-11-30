@@ -256,7 +256,7 @@ Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFil
 | `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
 | `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
 | `client.providerKeys` | `list`, `set`, `verify`, `delete` |
-| `client.usage` | `get`, `listRequests`, `getPricing`, `getRetention` |
+| `client.usage` | `get`, `listRequests`, `getGeneration`, `getPricing`, `getRetention` |
 | `client.budgets` | `get`, `set`, `delete` for the account budget; `getProject`, `setProject`, `deleteProject` for a project's |
 | `client.auditLogs` | `list` |
 | `client.members` | `list`, `update`, `remove` (session token) |
