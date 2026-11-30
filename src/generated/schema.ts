@@ -1439,8 +1439,8 @@ export interface paths {
         };
         /**
          * List stored vendor credentials
-         * @description Returns one entry per provider that has a stored credential, sorted by provider
-         *     name, in one response. Secrets are never returned. `last4` shows the last four
+         * @description Returns one entry per stored key, sorted by provider name and then by
+         *     `position`, in one response. Secrets are never returned. `last4` shows the last four
          *     characters of the key so you can tell which one is stored.
          *
          *     A `daytona` or `modal` entry also carries `sandbox_health`: whether recent
@@ -1474,8 +1474,10 @@ export interface paths {
         get?: never;
         /**
          * Store or replace a vendor credential
-         * @description Stores the credential for one provider, replacing any credential stored for it
-         *     before. Meadow first makes one cheap read call to the vendor to check the
+         * @description Stores the credential of the provider's first key (the key at position 1),
+         *     replacing the credential stored for it before. A provider with no key gets one
+         *     named `default`. A provider with several keys keeps the others: use
+         *     `PUT /v1/provider-keys/{provider}/keys/{name}` to add or replace one by name. Meadow first makes one cheap read call to the vendor to check the
          *     credential. A credential the vendor rejects is not saved and the call returns
          *     400. If the vendor cannot be reached the call returns 502, and you can retry.
          *
@@ -1545,8 +1547,9 @@ export interface paths {
         post?: never;
         /**
          * Delete a vendor credential
-         * @description Removes the stored credential for one provider. Model calls and new sandboxes
-         *     stop routing to that provider at once. Sandboxes already running on it are not
+         * @description Removes the provider's first key (the key at position 1). The provider's other
+         *     keys stay and move up. Model calls and new sandboxes stop using that key at
+         *     once. Sandboxes already running on it are not
          *     stopped by this call.
          *
          *     Returns 404 when no credential is stored for the provider.
@@ -2031,8 +2034,8 @@ export interface paths {
         put?: never;
         /**
          * Check a stored vendor credential again
-         * @description Runs the check `PUT /v1/provider-keys/{provider}` runs, on the credential already
-         *     stored, so you need not paste it again. When the vendor accepts it, `verified_at`
+         * @description Runs the check `PUT /v1/provider-keys/{provider}` runs, on the credential of the
+         *     provider's first key, so you need not paste it again. When the vendor accepts it, `verified_at`
          *     is set to now and the provider key is returned. When the vendor refuses it, the
          *     call returns 400 `provider_credentials_rejected` and the stored credential and its
          *     `verified_at` are left as they were. If the vendor cannot be reached the call
@@ -2046,6 +2049,147 @@ export interface paths {
          *     ```
          */
         post: operations["verifyProviderKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/provider-keys/{provider}/keys/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider the key belongs to.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+                /**
+                 * @description The key's name.
+                 * @example batch
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store or replace a named key of a provider
+         * @description Stores a credential under a key name. When the provider has no key by that
+         *     name, it is a new key, last in the order unless `position` says otherwise.
+         *     Otherwise it replaces that key's credential and `project_ids`, and the
+         *     settings the body sends. Meadow checks the credential with the vendor first,
+         *     as `PUT /v1/provider-keys/{provider}` does.
+         *
+         *     A model provider holds up to 10 keys: an 11th returns 400
+         *     `provider_key_limit_reached`. `daytona` and `modal` hold one key: a second
+         *     returns 400 `provider_single_key_only`.
+         *
+         *     Scope: `admin`. People: `owner` and `admin`.
+         *
+         *     ```bash
+         *     curl -sS -X PUT "$MEADOW_BASE_URL/v1/provider-keys/anthropic/keys/batch" \
+         *       -H "Authorization: Bearer $MEADOW_API_KEY" \
+         *       -H "Content-Type: application/json" \
+         *       -d '{"credentials":{"api_key":"'"$ANTHROPIC_BATCH_KEY"'"},"allowed_models":["claude-haiku-4-5-20251001"]}'
+         *     ```
+         */
+        put: operations["putNamedProviderKey"];
+        post?: never;
+        /**
+         * Delete a named key
+         * @description Deletes one key. The keys after it move up one position. Model calls stop
+         *     using it at once. Project routing that names it skips it.
+         *
+         *     Scope: `admin`. People: `owner` and `admin`.
+         */
+        delete: operations["deleteNamedProviderKey"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename, switch off, limit or move a named key
+         * @description Changes a key without its credential: its `name`, `disabled`,
+         *     `project_ids`, `allowed_models` or `position`. A rename keeps the key's `id`,
+         *     so project routing that names the key keeps working. A name another key of
+         *     the provider has returns 409 `provider_key_name_taken`.
+         *
+         *     Scope: `admin`. People: `owner` and `admin`.
+         *
+         *     ```bash
+         *     curl -sS -X PATCH "$MEADOW_BASE_URL/v1/provider-keys/anthropic/keys/batch" \
+         *       -H "Authorization: Bearer $MEADOW_API_KEY" \
+         *       -H "Content-Type: application/json" \
+         *       -d '{"disabled":true}'
+         *     ```
+         */
+        patch: operations["updateNamedProviderKey"];
+        trace?: never;
+    };
+    "/v1/provider-keys/{provider}/keys/{name}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider the key belongs to.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+                /**
+                 * @description The key's name.
+                 * @example batch
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a named key again
+         * @description Runs the check `POST /v1/provider-keys/{provider}/verify` runs, on one named
+         *     key. It does not try the models in `allowed_models`.
+         *
+         *     Scope: `admin`. People: `owner` and `admin`.
+         */
+        post: operations["verifyNamedProviderKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/provider-keys/{provider}/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider whose keys to order.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the order a provider's keys are tried in
+         * @description Sets `position` for every key of the provider. `order` names each key once.
+         *     The first key is the one the provider-level routes act on.
+         *
+         *     Scope: `admin`. People: `owner` and `admin`.
+         *
+         *     ```bash
+         *     curl -sS -X PUT "$MEADOW_BASE_URL/v1/provider-keys/anthropic/order" \
+         *       -H "Authorization: Bearer $MEADOW_API_KEY" \
+         *       -H "Content-Type: application/json" \
+         *       -d '{"order":["batch","default"]}'
+         *     ```
+         */
+        put: operations["reorderProviderKeys"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3416,6 +3560,18 @@ export interface components {
          */
         ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "daytona" | "modal";
         /**
+         * @description A model provider (`anthropic`), or one stored key of it written
+         *     `provider:key` (`anthropic:batch`), where `key` is the key's name. A provider
+         *     alone stands for all of its usable keys, as a provider slug does on
+         *     OpenRouter. OpenRouter has no way to name one of your keys in a request, so
+         *     Meadow uses `provider:key`. In stored project routing Meadow keeps the key's id
+         *     (`pk_...`), so renaming a key does not change the route, and it shows the
+         *     current name when you read the project back.
+         * @example anthropic
+         * @example anthropic:batch
+         */
+        ProviderRef: string;
+        /**
          * @description One try at one vendor, for a model call or a sandbox create.
          * @example {
          *       "provider": "daytona",
@@ -3425,6 +3581,13 @@ export interface components {
          */
         Attempt: {
             provider: components["schemas"]["ProviderSlug"];
+            /**
+             * @description The name of the stored key this try used. Present on a model call when the
+             *     provider has more than one usable key, because each key is tried in turn
+             *     (`GET /v1/provider-keys`).
+             * @example batch
+             */
+            provider_key?: string;
             /**
              * @description How the try ended.
              *
@@ -3494,7 +3657,10 @@ export interface components {
          *     `provider` on a model request, or store it on a project as `routing.models`. The
          *     field names follow OpenRouter's `provider` object. A field set on the request
          *     replaces the same field from the project. Fields the request leaves out keep
-         *     the project's value. Every entry must be a model provider. An unknown field
+         *     the project's value. Every entry must be a model provider, or one stored key
+         *     of it written `provider:key`. A provider's keys are tried in their order
+         *     (`GET /v1/provider-keys`), and a rate limit or an error before any output moves
+         *     the call to the next key, as OpenRouter does with your keys. An unknown field
          *     returns 400 with `param` naming it, such as `provider.quantizations`: OpenRouter's
          *     `require_parameters`, `data_collection`, `zdr`, `enforce_distillable_text`,
          *     `quantizations`, `preferred_min_throughput`, `preferred_max_latency` and
@@ -3516,17 +3682,22 @@ export interface components {
          */
         ModelRouting: {
             /**
-             * @description Providers to try first, in this order. Providers not named are still tried
+             * @description Providers to try first, in this order. An entry `provider:key` puts that key
+             *     of the provider first among its keys. Providers not named are still tried
              *     afterwards, in the default order. When neither the request nor the project
              *     sets it, Meadow uses the model's own vendor, then hosts (`azure`,
              *     `bedrock`, `vertex`, `fireworks`), then `openrouter`. Providers the account
              *     has no key for are skipped.
              */
-            order?: components["schemas"]["ProviderSlug"][];
-            /** @description Use only these providers. Others are never tried. */
-            only?: components["schemas"]["ProviderSlug"][];
-            /** @description Never use these providers. */
-            ignore?: components["schemas"]["ProviderSlug"][];
+            order?: components["schemas"]["ProviderRef"][];
+            /**
+             * @description Use only these providers. Others are never tried. When the list names keys of
+             *     a provider (`provider:key`) and not the provider alone, only those keys of it
+             *     are used.
+             */
+            only?: components["schemas"]["ProviderRef"][];
+            /** @description Never use these providers. An entry `provider:key` skips that key alone. */
+            ignore?: components["schemas"]["ProviderRef"][];
             /**
              * @description When false, only the first provider is tried, and the ids in `models` are not tried.
              * @default true
@@ -5294,9 +5465,29 @@ export interface components {
             /** @description Limit the credential to these projects. Null or left out means every project. An empty list returns 400. */
             project_ids?: string[] | null;
         };
-        /** @description A stored vendor credential, without its secret. */
+        /**
+         * @description A stored vendor credential, without its secret. A model provider holds up to
+         *     10 keys, each with a fixed `id` and a `name`. The keys of one provider are
+         *     tried in `position` order on a model call.
+         */
         ProviderKey: {
             provider: components["schemas"]["ProviderSlug"];
+            /**
+             * @description The key's fixed id. A rename does not change it. Project routing stores it.
+             * @example pk_0000000000000000000000000000f5b9
+             */
+            id?: string;
+            /**
+             * @description The key's name, unique in its provider: 1 to 64 of `a-z`, `0-9`, `_` and `-`. The key every account had before keys were named is `default`. Name a key in routing as `provider:name`.
+             * @example default
+             */
+            name?: string;
+            /** @description Where the key comes among its provider's keys, from 1. Keys are tried in this order. The provider-level routes (`PUT`, `DELETE` and `POST .../verify` on `/v1/provider-keys/{provider}`) act on the key at position 1. */
+            position?: number;
+            /** @description A disabled key serves no call. */
+            disabled?: boolean;
+            /** @description The models the key may serve, written as in a Meadow key's `allowed_models`. Null means every model. */
+            allowed_models?: string[] | null;
             /** @description The last four characters of the stored key (for `modal`, of the token id). */
             last4?: string;
             /** @description The projects that may use the credential. Null means every project. An empty list means no project may use it: every project it was limited to has been deleted. Store it again with `project_ids` or `null` to use it. */
@@ -5312,6 +5503,40 @@ export interface components {
              */
             created_at: string;
             sandbox_health?: components["schemas"]["SandboxProviderHealth"];
+        };
+        /**
+         * @description A credential to store under a key name, with its settings. The fields are
+         *     those of `ProviderKeyWrite`, plus the settings below. On a replace, a setting
+         *     left out keeps its value.
+         */
+        NamedProviderKeyWrite: {
+            /** @description The vendor credential. Its fields depend on the provider, as on `PUT /v1/provider-keys/{provider}`. */
+            credentials: {
+                [key: string]: unknown;
+            };
+            /** @description Limit the key to these projects. Null or left out means every project. */
+            project_ids?: string[] | null;
+            /** @description The models the key may serve. Null means every model. Left out keeps the value on a replace and means every model on a create. */
+            allowed_models?: string[] | null;
+            /** @description True stores the key switched off. */
+            disabled?: boolean;
+            /** @description Where to put the key among its provider's keys. A new key goes last when this is left out. */
+            position?: number;
+        };
+        /** @description A change to a named key that needs no credential. A field left out is left as it is. */
+        ProviderKeyUpdate: {
+            /** @description A new name. Routing keeps working, since projects store the key's id. */
+            name?: string;
+            disabled?: boolean;
+            /** @description Null lets every project use the key. */
+            project_ids?: string[] | null;
+            /** @description Null lets the key serve every model. */
+            allowed_models?: string[] | null;
+            position?: number;
+        };
+        ProviderKeyOrder: {
+            /** @description Every key name of the provider, once each, in the order to try them. */
+            order: string[];
         };
         /**
          * @description What Meadow remembers about recent sandbox creates on this provider with this
@@ -8433,6 +8658,217 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putNamedProviderKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider the key belongs to.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+                /**
+                 * @description The key's name.
+                 * @example batch
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** @description At most 1 MiB. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NamedProviderKeyWrite"];
+            };
+        };
+        responses: {
+            /** @description The stored key, without its secret. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKey"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteNamedProviderKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider the key belongs to.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+                /**
+                 * @description The key's name.
+                 * @example batch
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateNamedProviderKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider the key belongs to.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+                /**
+                 * @description The key's name.
+                 * @example batch
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyUpdate"];
+            };
+        };
+        responses: {
+            /** @description The changed key. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKey"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyNamedProviderKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider the key belongs to.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+                /**
+                 * @description The key's name.
+                 * @example batch
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The vendor accepted the credential. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKey"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reorderProviderKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The provider whose keys to order.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["ProviderSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyOrder"];
+            };
+        };
+        responses: {
+            /** @description The provider's keys in their new order. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        has_more: boolean;
+                        data: components["schemas"]["ProviderKey"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
         };
     };

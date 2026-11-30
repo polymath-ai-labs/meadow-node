@@ -65,6 +65,10 @@ export type KeyUpdate = Schemas["KeyUpdate"];
 export type ProviderKey = Schemas["ProviderKey"];
 /** The body of `providerKeys.set`. */
 export type ProviderKeyWrite = Schemas["ProviderKeyWrite"];
+/** The body of `providerKeys.setKey`: the credential and the key's settings. */
+export type NamedProviderKeyWrite = Schemas["NamedProviderKeyWrite"];
+/** The body of `providerKeys.updateKey`: a new name, `disabled`, `project_ids`, `allowed_models` or `position`. */
+export type ProviderKeyUpdate = Schemas["ProviderKeyUpdate"];
 /** A vendor's name, such as `"modal"` or `"anthropic"`. */
 export type ProviderSlug = Schemas["ProviderSlug"];
 /** The totals and time series from `usage.get`. */
