@@ -210,7 +210,10 @@ export class Core {
     if (options.apiKey && options.sessionToken) {
       throw new MeadowError("Pass apiKey or sessionToken to the client, not both.");
     }
-    const credential = options.sessionToken || (options.apiKey ?? env["MEADOW_API_KEY"]);
+    // A session token passed in code, even an empty one, means the client
+    // never falls back to an API key.
+    const session = options.sessionToken !== undefined;
+    const credential = session ? options.sessionToken : (options.apiKey ?? env["MEADOW_API_KEY"]);
     if (!credential) {
       throw new MeadowError(
         "The MEADOW_API_KEY environment variable is missing or empty. Set it, or pass apiKey or sessionToken to the client.",
@@ -218,7 +221,7 @@ export class Core {
     }
     refuseAuthorization(options.defaultHeaders, "defaultHeaders");
     this.#apiKey = credential;
-    this.session = Boolean(options.sessionToken);
+    this.session = session;
     this.baseURL = checkBaseURL(options.baseURL ?? (env["MEADOW_BASE_URL"] || DEFAULT_BASE_URL), options.allowInsecureHttp ?? false);
     this.timeout = options.timeout ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
@@ -394,12 +397,17 @@ export class Core {
   }
 
   /**
-   * The `Idempotency-Key` a create sends: the caller's, else a new UUID. A
-   * session token gets none of its own, because the API refuses the header
-   * on a session (400 `header_invalid`).
+   * The `Idempotency-Key` a create sends: the caller's `idempotencyKey`, else
+   * an `Idempotency-Key` in the call's `headers`, else a new UUID. A session
+   * token gets none of its own, because the API refuses the header on a
+   * session (400 `header_invalid`).
    */
   idempotencyKeyFor(options: RequestOptions): string | undefined {
-    return options.idempotencyKey ?? (this.session ? undefined : newIdempotencyKey());
+    if (options.idempotencyKey !== undefined) return options.idempotencyKey;
+    for (const [name, value] of Object.entries(options.headers ?? {})) {
+      if (name.trim().toLowerCase() === "idempotency-key") return value;
+    }
+    return this.session ? undefined : newIdempotencyKey();
   }
 
   #headersFor(base: Headers, options: RequestOptions & { stream?: boolean; noCredential?: boolean }): Headers {

@@ -40,6 +40,11 @@ describe("session token", () => {
     );
   });
 
+  it("an empty sessionToken does not fall back to an API key", () => {
+    process.env["MEADOW_API_KEY"] = "mdw_env_0000000000000000";
+    assert.throws(() => new Meadow({ sessionToken: "" }), (e: unknown) => e instanceof MeadowError && /apiKey or sessionToken/.test(e.message));
+  });
+
   it("names both options when neither is set", () => {
     assert.throws(() => new Meadow(), (e: unknown) => e instanceof MeadowError && /apiKey or sessionToken/.test(e.message));
   });
@@ -135,6 +140,24 @@ describe("header rule", () => {
     assert.equal(seen[1]!.headers.get("user-agent"), "call/2");
     assert.equal(seen[1]!.headers.get("x-team"), "call");
     assert.equal(seen[1]!.headers.get("authorization"), "Bearer mdw_test_0000000000000000");
+  });
+
+  it("an Idempotency-Key header is the caller's key: no UUID replaces it", async () => {
+    const { fetch, seen } = scripted(reply(201, { id: "prj_0000000000000000000000p1" }), reply(201, { id: "prj_0000000000000000000000p1" }));
+    const c = client(fetch);
+    await c.projects.create({ name: "p" }, { headers: { "idempotency-key": "raw-key" } });
+    assert.equal(seen[0]!.headers.get("idempotency-key"), "raw-key");
+    const session = new Meadow({ sessionToken: "session-token-placeholder-000", baseURL: "https://meadow.test", fetch });
+    await session.projects.create({ name: "p" }, { headers: { "Idempotency-Key": "raw-key-2" } });
+    assert.equal(seen[1]!.headers.get("idempotency-key"), "raw-key-2");
+  });
+
+  it("an Idempotency-Key header makes a session's sandbox create safe to retry", async () => {
+    const { fetch, seen } = scripted(reply(500, { error: { type: "api_error", message: "boom" } }, { "retry-after": "0" }), reply(201, { id: "sbx_0000000000000000000000a1", status: "creating" }));
+    const session = new Meadow({ sessionToken: "session-token-placeholder-000", baseURL: "https://meadow.test", fetch });
+    await session.sandboxes.create({ image: "python:3.12-slim" }, { headers: { "Idempotency-Key": "raw-key" } });
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1]!.headers.get("idempotency-key"), "raw-key");
   });
 
   it("idempotencyKey beats an Idempotency-Key header", async () => {
