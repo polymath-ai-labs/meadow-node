@@ -2,7 +2,8 @@ import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, 
 import { pathId } from "../ids.js";
 import { CursorPage, PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
-import type { Project, ProjectUpdate, ProjectWrite } from "../types.js";
+import type { components } from "../generated/schema.js";
+import type { Project, ProjectCreate, ProjectUpdate } from "../types.js";
 
 /** `/v1/projects` */
 export class Projects {
@@ -17,9 +18,9 @@ export class Projects {
    * print. Sent once on a 5xx or a lost connection: a retry could make a
    * second project.
    */
-  async create(body: ProjectWrite, options: RequestOptions = {}): Promise<WithRequestID<Project>> {
+  async create(body: ProjectCreate, options: RequestOptions = {}): Promise<WithRequestID<Project>> {
     const { data } = await this.#core.api.POST("/v1/projects", {
-      body,
+      body: body as unknown as components["schemas"]["ProjectCreate"],
       fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: options.idempotencyKey ?? newIdempotencyKey() }),
     });
     return withRequestID(protect(data!));

@@ -23,6 +23,12 @@ export type ImageCreate = Schemas["ImageCreate"];
 export type BuildContext = Schemas["BuildContext"];
 export type Project = Schemas["Project"];
 export type ProjectWrite = Schemas["ProjectWrite"];
+/**
+ * `projects.create`: the project fields, `name` required. The generated
+ * `ProjectCreate` adds `name` to `required` with no property of its own, and
+ * openapi-typescript renders that as a type no object fits.
+ */
+export type ProjectCreate = ProjectWrite & { name: string };
 export type ProjectUpdate = Schemas["ProjectUpdate"];
 export type Key = Schemas["Key"];
 export type KeyCreate = Schemas["KeyCreate"];
