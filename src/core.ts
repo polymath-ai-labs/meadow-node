@@ -438,7 +438,7 @@ export class Core {
 
       // 2. A redirect is never followed.
       if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
-        const text = await readErrorText(response);
+        const text = await readErrorText(response, () => current.controller.abort(STREAM_CANCELLED));
         current.end();
         if (current.timedOut) throw new APITimeoutError();
         throw redirectError(response.status, response.headers, parseBody(text), secrets);
@@ -476,7 +476,7 @@ export class Core {
       }
 
       // 4. An error status: retried by the rules in retry.ts, else thrown.
-      const text = await readErrorText(response);
+      const text = await readErrorText(response, () => current.controller.abort(STREAM_CANCELLED));
       current.end();
       if (options.signal?.aborted) throw new APIUserAbortError();
       if (current.timedOut) throw new APITimeoutError();
