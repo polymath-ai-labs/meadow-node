@@ -4,7 +4,7 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [0.1.0] - YYYY-MM-DD
 
-The first release. Generated from the Meadow API spec at commit `4cc9cb95fe3f051eea2bdeb4423167460018b93f`. It covers every operation of that spec outside the model calls, which keep the official OpenAI and Anthropic SDKs.
+The first release. Generated from the Meadow API spec at commit `26f9cbc0a6b2a23d305554fe7c1f18dbdb3f6de7`. It covers every operation of that spec outside the model calls, which keep the official OpenAI and Anthropic SDKs.
 
 ### Added
 

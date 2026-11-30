@@ -4575,11 +4575,13 @@ export interface components {
             /**
              * @description False, the default: the budget only alerts and never refuses a call. True
              *     makes `limit_usd` a ceiling for the window. The dollars counted are model
-             *     spend as it happens, at list price, and sandbox spend once the vendor has
-             *     reported it after the sandbox ended (Daytona and Modal). Once
-             *     they reach it, model calls and sandbox creates in its scope are refused
-             *     with 402 `budget_exceeded`, and a call whose reserved estimate does not fit
-             *     what is left is refused the same way. A key in the scope of a hard budget is
+             *     spend as it happens, at list price, and sandbox spend: a sandbox create
+             *     holds the most the sandbox can cost, and when it ends it is charged the
+             *     provider's figure, or its list rate times the seconds it ran until the
+             *     provider reports one. Once they reach it, model calls and sandbox creates
+             *     in its scope are refused with 402 `budget_exceeded`, and a call or a
+             *     sandbox whose held estimate does not fit what is left is refused the same
+             *     way. A key in the scope of a hard budget is
              *     held to the rules of a key with a dollar `limit`: a model call must send an
              *     output cap, and a route that includes a provider with no price is refused
              *     with 403 `key_spend_price_unknown`.
@@ -4864,8 +4866,14 @@ export interface components {
              *     binary float, so `0.1` is one tenth exactly. A value with more decimal
              *     places returns 400.
              *
-             *     It counts model spend only, at list price, of this key and of every key
-             *     minted from it. Sandbox dollars never count toward it. Once it is spent, new
+             *     It counts the spend of this key and of every key minted from it, at list
+             *     price: model calls and sandboxes. A sandbox create holds the most the
+             *     sandbox can cost, its list rate for `timeout_seconds` plus the create
+             *     allowance, and is refused with 402 `key_spend_limit_exceeded` before any
+             *     provider is called when that does not fit. When the sandbox ends the hold is
+             *     released and the key is charged what it cost: the provider's own figure, or
+             *     the list rate times the seconds it ran until the provider reports one. Once
+             *     it is spent, new
              *     model calls and new sandbox creates are refused. Before a model call Meadow reserves the most the call can
              *     cost (its estimated tokens at the model's highest price) and refuses the
              *     call with 402 `key_spend_limit_exceeded` when that does not fit. After the
@@ -4879,7 +4887,9 @@ export interface components {
              *     A key with this limit, or under a key with one, must send an output cap on
              *     every model request. It can only call models Meadow holds a price for at
              *     the provider that serves them: a route that includes any other provider
-             *     returns 403 `key_spend_price_unknown`. See the Spend limits guide.
+             *     returns 403 `key_spend_price_unknown`. A sandbox provider with no list
+             *     price for the size asked is left out of the route, and a create with no
+             *     priced provider left returns the same 403. See the Spend limits guide.
              *
              *     A minted key does not need a `limit` of its own. It spends from what the
              *     keys above it have left. When it has one, it cannot be higher than the
@@ -4889,11 +4899,12 @@ export interface components {
             limit?: number | null;
             /**
              * @description What happens to running sandboxes when this key's `limit` is spent. The
-             *     `limit` counts model spend only, so only model calls can spend it. Null
+             *     `limit` counts model calls and ended sandboxes, so both can spend it. Null
              *     or left out, the default, leaves them running: only new sandboxes and
              *     model calls are refused. `stop_sandboxes` also deletes every running
              *     sandbox made with this key or with a key minted from it, within about a
-             *     minute of the first model call this key's `limit` refuses with 402, also
+             *     minute of the `limit` being spent or of the first model call this key's
+             *     `limit` refuses with 402, also
              *     while `usage` is below `limit`. One such refusal is enough, also one for a
              *     single request with a large output cap. Stopped sandboxes are not
              *     restarted when the limit resets or is raised. It is the same delete as
