@@ -500,6 +500,22 @@ export function authorizationHeaderError(option: HeaderOption): MeadowError {
   return new MeadowError(`The ${option} option cannot set Authorization: the client sends its own key or session token.`);
 }
 
+/** A header in the `option` option has a name or value that cannot be sent. The message names the header, never its value. */
+export function unsendableHeaderError(option: HeaderOption, name: string): MeadowError {
+  const shown = sanitizeField(name, MAX_FIELD_CHARS) ?? "";
+  return new MeadowError(`The ${option} option has a header, "${shown}", whose name or value cannot be sent. A value cannot hold a line break or NUL.`);
+}
+
+/** Where the client read its credential from, for `unsendableCredentialError`. */
+export type CredentialSource = "apiKey option" | "sessionToken option" | "MEADOW_API_KEY environment variable";
+
+/** The credential holds a character a header cannot carry. The message never holds the credential. */
+export function unsendableCredentialError(source: CredentialSource): MeadowError {
+  return new MeadowError(
+    `The ${source} holds a line break, NUL or other character that cannot be sent in a header. Check it for a trailing newline.`,
+  );
+}
+
 /** `getNextPage` was called on the last page. */
 export function noNextPageError(): MeadowError {
   return new MeadowError("No next page: check hasNextPage() first.");

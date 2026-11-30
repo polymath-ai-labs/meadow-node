@@ -8,6 +8,12 @@ All notable changes to this package are written here. The format follows [Keep a
 
 - An empty `apiKey` or `sessionToken` option now throws a `MeadowError` that names that option. Before, both said that `MEADOW_API_KEY` was missing, even when it was set.
 
+### Fixed
+
+- An API key or session token with a line break, a NUL or another character a header cannot carry now throws a `MeadowError` when the client is built. The message names where the key came from and never holds it. Before, the first call failed with an error that held the key: a `TypeError` on file transfers and streams, and an `InvalidResponseError` whose `rawCause()` held it on other calls.
+- A trailing newline now counts as a line break. Before, the request quietly dropped it. Trim a key you read from a file.
+- A `defaultHeaders` or per-call `headers` value that cannot be sent now throws a `MeadowError` that names the header and not its value, before any request.
+
 ## [0.1.0] - 2026-11-29
 
 The first preview. Generated from the Meadow API spec at commit `dbceaeff887ccff0b3a421f200caecee9851d2a4`. It covers every operation of that spec outside the model calls, which keep the official OpenAI and Anthropic SDKs.
