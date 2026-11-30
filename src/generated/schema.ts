@@ -524,9 +524,10 @@ export interface paths {
          *     The URL and headers together are a credential: anyone holding them can reach
          *     the port until `expires_at`. Do not log them. Call this again for a fresh one.
          *
-         *     The vendors differ. Daytona returns a token header and a null `expires_at`.
-         *     Modal returns an `Authorization` bearer header and an `expires_at` about 24
-         *     hours ahead.
+         *     The URL and headers open this one port only. The vendors differ. Daytona
+         *     returns a signed link with the token in the URL, no headers, and an
+         *     `expires_at` 24 hours ahead. Modal returns an `Authorization` bearer header and
+         *     an `expires_at` about 24 hours ahead.
          *
          *     Scope: `sandboxes`.
          *
@@ -566,7 +567,8 @@ export interface paths {
          *     (`ssh -L`) reaches any port in the sandbox.
          *
          *     The response is a credential: anyone holding it can log in until `expires_at`.
-         *     Do not log it. Each call returns a new credential.
+         *     Do not log it. Each call returns a new credential, and the credential from the
+         *     previous call stops working on both vendors.
          *
          *     The vendors differ:
          *
@@ -575,8 +577,9 @@ export interface paths {
          *       `expires_at` is the token's expiry, about one hour ahead.
          *     - Modal. `username` is `root`, `private_key` is a new OpenSSH key and `host_key`
          *       is the server's public key. `port` is not 22. `expires_at` is the sandbox's
-         *       own `expires_at`: the key works until the sandbox ends, and there is no revoke
-         *       call. Meadow starts `sshd` in the sandbox. An image without `sshd` needs
+         *       own `expires_at`: the key works until the sandbox ends or the next call.
+         *       Keys already in the image's `/root/.ssh/authorized_keys` are kept. Meadow
+         *       starts `sshd` in the sandbox. An image without `sshd` needs
          *       `apt-get` and network access to install it. Put `openssh-server` in the image
          *       when an allow list blocks the package mirror. Modal cannot serve SSH with
          *       `network.block_all`, and is skipped at create for that combination.
@@ -1282,14 +1285,21 @@ export interface paths {
          *     neither revoked nor expired. That counts the admin keys below this one, which
          *     would be revoked with it. Mint another admin key from a key that stays first.
          *
-         *     Scope: `admin`.
+         *     Scope: `admin`. A key can revoke only keys it may rotate (see `rotateKey`):
+         *     itself, the keys minted from it at any depth, and another key only when the
+         *     calling key has no limit of its own and the other key holds no scope, model
+         *     or provider the calling key lacks, expires no later, and is below every key
+         *     with a limit above the calling key. Otherwise the call returns 403
+         *     `key_grant_exceeds_parent` and nothing is revoked. A signed-in person revokes
+         *     by role.
          */
         delete: operations["revokeKey"];
         options?: never;
         head?: never;
         /**
          * Update an API key
-         * @description Changes a key's name, its limits, its reset period, or switches it off and on.
+         * @description Changes a key's name, its limits, its reset period, its model and provider
+         *     lists, or switches it off and on.
          *     Only the fields you send change. Send `null` for `name`, `max_requests`,
          *     `max_tokens`, `max_sandboxes` or `limit_reset` to clear it. OpenRouter's key update takes the same
          *     kind of fields (`name`, `disabled`, `limit`, `limit_reset`).
@@ -1306,10 +1316,24 @@ export interface paths {
          *       use still counts against this key, so a lowered limit holds for them too.
          *     - The usage counters do not change. A limit set below what is already used
          *       refuses the next call.
-         *     - Scopes, `allowed_models`, `expires_at` and the project cannot be changed. Mint
-         *       a new key for those. Sending one of them returns 400, as any unknown field
-         *       does.
+         *     - Scopes, `expires_at` and the project cannot be changed. Mint a new key for
+         *       those. Sending one of them returns 400, as any unknown field does.
+         *     - `allowed_models`, `allowed_providers` and `allowed_sandbox_providers` can be
+         *       changed. A new list must stay within the lists of the keys above this key and
+         *       of the calling key. Send `null` to remove a list, which those lists must also
+         *       allow.
          *     - A revoked key cannot be updated. The call returns 409.
+         *     - A key can change itself and the keys minted from it at any depth. It can
+         *       change another key only when it has no limit of its own (`max_requests`,
+         *       `max_tokens`, `max_sandboxes`, `limit`), because those count only its own
+         *       tree, and when the other key, as it is after the change, holds no scope,
+         *       model or provider the calling key lacks, expires no later, and is below
+         *       every key with a limit above the calling key. Narrowing another key into the
+         *       calling key's own lists is allowed. Every limit the request sends must also
+         *       be within the calling key's own, so a key cannot raise or remove its own
+         *       limit or give itself a `limit_reset` its own limits do not have. The call
+         *       returns 403 `key_grant_exceeds_parent`. A signed-in person is not held by
+         *       this rule: their role decides, as for minting.
          *
          *     Scope: `admin`.
          *
@@ -1355,11 +1379,26 @@ export interface paths {
          *     or expired key is refused through either one, and both count against the same
          *     limits.
          *
-         *     This route does not take `Idempotency-Key`. Send it once. If the response is
-         *     lost, rotate again: with a grace period, the secret you still hold keeps
-         *     working until you have the new one.
+         *     Send `Idempotency-Key` so a lost response can be retried. A retry within one
+         *     hour by the same caller with the same value and grace period gives the key
+         *     another new secret and leaves the old secret as the first call left it: with a
+         *     grace period it keeps working until the same end. The response carries
+         *     `Idempotent-Replayed: true`, and the secret of the earlier response stops at
+         *     once. Meadow stores only hashes, so it cannot return the first secret again.
+         *     Without the header, a second rotation inside a grace period ends the old
+         *     secret at once. A key that rotates itself with no grace period cannot retry:
+         *     its old secret stopped with the first call. Use a grace period, or another
+         *     admin key.
          *
-         *     Scope: `admin`. An admin key may rotate itself.
+         *     Scope: `admin`. The new secret carries the key's authority, so a key can
+         *     rotate itself and the keys minted from it at any depth. It can rotate another
+         *     key only when it has no limit of its own (`max_requests`, `max_tokens`,
+         *     `max_sandboxes`, `limit`), because those count only its own tree, and when the
+         *     other key holds no scope, model or provider the calling key lacks, expires no
+         *     later, and is below every key with a limit above the calling key. Otherwise
+         *     the call returns 403 `key_grant_exceeds_parent` and nothing changes. A
+         *     signed-in person rotates by role: `owner` and `admin` any key, `member` the
+         *     keys they minted.
          */
         post: operations["rotateKey"];
         delete?: never;
@@ -1551,8 +1590,10 @@ export interface paths {
          * List changes made to the account
          * @description Returns the record of changes made through the API to keys, projects, provider
          *     keys and budgets, newest first: who made the change (the API key), what
-         *     changed, when, and the id of the request. An entry is written when the change
-         *     succeeds. Reads and model or sandbox calls are not recorded here.
+         *     changed, when, and the id of the request. An entry is written in the same
+         *     transaction as its change: a change that stands always has its entry, and a
+         *     change whose entry cannot be written is not made and returns 500. Reads and
+         *     model or sandbox calls are not recorded here.
          *
          *     An entry never holds a key secret, a vendor credential, a webhook secret or a
          *     webhook address. `details.fields` names what the request set, and
@@ -2182,9 +2223,12 @@ export interface webhooks {
          *     later events. Events can arrive more than once and out of order: use `id` to
          *     drop duplicates, and `GET /v1/sandboxes/{sandbox_id}` for the current state.
          *
-         *     The URL must be `https` and resolve to a public address. A URL that names
-         *     Meadow's own API host is accepted when it is set. Its events are never
-         *     delivered and are not retried.
+         *     The URL must be `https` and resolve to a public address. A name that resolves
+         *     to a private address when the URL is set, or an IPv4 address not written in
+         *     dotted form, returns 400. Every delivery resolves the name again and is not
+         *     sent to a private address. A URL that names Meadow's own API host is accepted
+         *     when it is set. Its events are never delivered and are not retried. After a
+         *     project is deleted, each event it had queued gets one more attempt and no retry.
          */
         post: {
             parameters: {
@@ -2707,12 +2751,12 @@ export interface components {
              */
             cost?: number | null;
             /**
-             * @description `price_table`: tokens times list price. `price_estimated`: the cost is an estimate, and `cost_reason` says why. `provider_reported`: the cost the vendor returned, with the call or when Meadow read the call back from the vendor. `price_unknown`: no price for this model, tier or tool, or for any model of this provider (`vertex` and `deepseek` have none, and `azure` has prices only for a deployment stored as `GlobalStandard`). `tokens_estimated`: the tokens are an estimate and the model has no list price, so there is no cost. `unmeasured`: an abandoned attempt. `not_served`: the call was not answered.
+             * @description `price_table`: tokens times list price. `price_estimated`: the cost is an estimate, and `cost_reason` says why. `provider_reported`: the cost the vendor returned, with the call or when Meadow read the call back from the vendor. `price_unknown`: no price for this model, tier or tool, or for any model of this provider (`deepseek` has none, `azure` has prices only for a deployment stored as `GlobalStandard`, and `vertex` only for the Claude and Gemini models Google's page prices). `tokens_estimated`: the tokens are an estimate and the model has no list price, so there is no cost. `unmeasured`: an abandoned attempt. `not_served`: the call was not answered.
              * @example price_table
              */
             cost_status?: string | null;
             /**
-             * @description Why the cost is unknown or an estimate. With `price_unknown`: `unknown_model`, `service_tier_unconfirmed` (the request asked for a `service_tier` other than the list price and the vendor did not say which tier served it), `served_model_unknown` (the answer names a model other than the one sent, and Meadow holds no price for it), `provider_not_priced`, `time_of_day_price` (the vendor's price depends on the hour of the call, which Meadow does not price: every `deepseek` call), `deployment_type_unknown` (an Azure deployment with no type stored in `deployment_types`), `deployment_type_unpriced` (an Azure deployment type Meadow does not price: Data Zone, Standard, Batch or Developer), `provisioned_throughput` (an Azure provisioned deployment, billed per hour, not per call), `pricing_modifier` (a service tier, speed or inference region Meadow holds no price for, or audio), `server_tool`, `no_cache_rate`, `out_of_range`, or `cache_split_unknown` (a record written before token classes were stored, on a model with a cache price). With `price_estimated` or `tokens_estimated`: `stream_cut` (the stream ended before the vendor sent its counts, so the tokens are estimated from the text sent) or `usage_not_reported` (the answer carried no counts). With `price_estimated` only: `repriced_no_token_classes` (priced after the fact from list prices, for a record written before token classes were stored). With `provider_reported`: `vendor_lookup` (a cut stream read back from the vendor's own record). `repriced`: priced after the fact with nothing assumed. `interrupted`: on an `abandoned_attempt`, the Meadow server stopped while the call was at the vendor, so nothing is known of its tokens or cost. `null` otherwise.
+             * @description Why the cost is unknown or an estimate. With `price_unknown`: `unknown_model`, `service_tier_unconfirmed` (the request asked for a `service_tier` other than the list price and the vendor did not say which tier served it), `served_model_unknown` (the answer names a model other than the one sent, and Meadow holds no price for it), `provider_not_priced`, `time_of_day_price` (the vendor's price depends on the hour of the call, which Meadow does not price: every `deepseek` call), `deployment_type_unknown` (an Azure deployment with no type stored in `deployment_types`), `deployment_type_unpriced` (an Azure deployment type Meadow does not price: Data Zone, Standard, Batch or Developer), `provisioned_throughput` (an Azure provisioned deployment, billed per hour, not per call), `region_unknown` (a Vertex call with no stored region, such as one made before Vertex had prices), `pricing_modifier` (a service tier, speed or inference region Meadow holds no price for, or audio), `server_tool`, `no_cache_rate`, `out_of_range`, or `cache_split_unknown` (a record written before token classes were stored, on a model with a cache price). With `price_estimated` or `tokens_estimated`: `stream_cut` (the stream ended before the vendor sent its counts, so the tokens are estimated from the text sent) or `usage_not_reported` (the answer carried no counts). With `price_estimated` only: `repriced_no_token_classes` (priced after the fact from list prices, for a record written before token classes were stored). With `provider_reported`: `vendor_lookup` (a cut stream read back from the vendor's own record). `repriced`: priced after the fact with nothing assumed. `interrupted`: on an `abandoned_attempt`, the Meadow server stopped while the call was at the vendor, so nothing is known of its tokens or cost. `null` otherwise.
              * @example null
              */
             cost_reason?: string | null;
@@ -3017,7 +3061,7 @@ export interface components {
                  *       response has that header. A 429, a 409 `exec_start_in_progress` or
                  *       `idempotency_request_in_progress`, a 502 `sandbox_unreachable`, and a 5xx
                  *       on a `GET`, `PUT` or `DELETE`, on `POST /v1/sandboxes/route`, or on a
-                 *       sandbox create or background command start sent with `Idempotency-Key`.
+                 *       sandbox create, background command start or key rotation sent with `Idempotency-Key`.
                  *     - `after_fix`: change the request, the key or the account first. Any other
                  *       4xx.
                  *     - `check_outcome`: read the sandbox or the command before you send it again,
@@ -4111,6 +4155,8 @@ export interface components {
                 lock?: boolean;
             };
         };
+        /** @description The body of `createProject`. `name` is required here. On `updateProject` every field is optional. */
+        ProjectCreate: components["schemas"]["ProjectWrite"] & Record<string, never>;
         ProjectUpdate: components["schemas"]["ProjectWrite"] & {
             /**
              * @description When true, replace the webhook secret. The new secret is returned once in
@@ -5169,7 +5215,8 @@ export interface components {
          *     `POST /v1/images` a value is scoped to the API key that sent it: another key
          *     that sends the same value starts its own request. The sandbox and exec
          *     routes scope it to the API key too. On the exec route the header only has an
-         *     effect with `background: true`. See Idempotency in the introduction for how
+         *     effect with `background: true`. On key rotation a retry returns a new secret
+         *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
          *     long a value is kept.
          *
          *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
@@ -5183,9 +5230,11 @@ export interface components {
         /**
          * @description `true` when this response is the saved result of an earlier request with the
          *     same `Idempotency-Key`. Absent on a first response. Sent by `POST /v1/keys`,
-         *     `POST /v1/projects`, `POST /v1/images`, `POST /v1/sandboxes` and a background
-         *     `POST /v1/sandboxes/{sandbox_id}/exec`. On the two sandbox routes the body is the
-         *     sandbox or the command as it is now.
+         *     `POST /v1/projects`, `POST /v1/images`, `POST /v1/sandboxes`, a background
+         *     `POST /v1/sandboxes/{sandbox_id}/exec` and `POST /v1/keys/{key_id}/rotate`. On
+         *     the two sandbox routes the body is the sandbox or the command as it is now. On
+         *     a rotation the body has a new secret, and the old secret is as the first call
+         *     left it.
          * @example true
          */
         IdempotentReplayed: "true";
@@ -5303,7 +5352,8 @@ export interface operations {
                  *     `POST /v1/images` a value is scoped to the API key that sent it: another key
                  *     that sends the same value starts its own request. The sandbox and exec
                  *     routes scope it to the API key too. On the exec route the header only has an
-                 *     effect with `background: true`. See Idempotency in the introduction for how
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
                  *     long a value is kept.
                  *
                  *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
@@ -5604,7 +5654,8 @@ export interface operations {
                  *     `POST /v1/images` a value is scoped to the API key that sent it: another key
                  *     that sends the same value starts its own request. The sandbox and exec
                  *     routes scope it to the API key too. On the exec route the header only has an
-                 *     effect with `background: true`. See Idempotency in the introduction for how
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
                  *     long a value is kept.
                  *
                  *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
@@ -6183,7 +6234,8 @@ export interface operations {
                  *     `POST /v1/images` a value is scoped to the API key that sent it: another key
                  *     that sends the same value starts its own request. The sandbox and exec
                  *     routes scope it to the API key too. On the exec route the header only has an
-                 *     effect with `background: true`. See Idempotency in the introduction for how
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
                  *     long a value is kept.
                  *
                  *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
@@ -6458,7 +6510,8 @@ export interface operations {
                  *     `POST /v1/images` a value is scoped to the API key that sent it: another key
                  *     that sends the same value starts its own request. The sandbox and exec
                  *     routes scope it to the API key too. On the exec route the header only has an
-                 *     effect with `background: true`. See Idempotency in the introduction for how
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
                  *     long a value is kept.
                  *
                  *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
@@ -6473,7 +6526,7 @@ export interface operations {
         /** @description At most 1 MiB. */
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProjectWrite"];
+                "application/json": components["schemas"]["ProjectCreate"];
             };
         };
         responses: {
@@ -6899,7 +6952,8 @@ export interface operations {
                  *     `POST /v1/images` a value is scoped to the API key that sent it: another key
                  *     that sends the same value starts its own request. The sandbox and exec
                  *     routes scope it to the API key too. On the exec route the header only has an
-                 *     effect with `background: true`. See Idempotency in the introduction for how
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
                  *     long a value is kept.
                  *
                  *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
@@ -7059,7 +7113,16 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenAdmin"];
+            /** @description The calling key lacks the `admin` scope, or the key to revoke holds more than the calling key. `param` names the field of the key to revoke that the calling key does not hold. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description No key with this id in the account. */
             404: {
                 headers: {
@@ -7126,7 +7189,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description The calling key lacks the `admin` scope, or the new limit is higher than the limit of the key that minted this key. */
+            /** @description The calling key lacks the `admin` scope, the new limit is higher than the limit of the key that minted this key, or the changed key would hold more than the calling key. */
             403: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -7165,7 +7228,24 @@ export interface operations {
     rotateKey: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description Makes a retry safe. A repeat with the same key and the same body returns the
+                 *     result of the first call instead of starting again. The same key with a
+                 *     different body returns 409. On `POST /v1/keys`, `POST /v1/projects` and
+                 *     `POST /v1/images` a value is scoped to the API key that sent it: another key
+                 *     that sends the same value starts its own request. The sandbox and exec
+                 *     routes scope it to the API key too. On the exec route the header only has an
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
+                 *     long a value is kept.
+                 *
+                 *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
+                 *     or the header sent twice, returns 400. A UUID works well.
+                 * @example 00000000-0000-0000-0000-000000007779
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 /**
                  * @description The key `id` (`key_...`). The secret does not work here.
@@ -7185,6 +7265,7 @@ export interface operations {
             200: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7205,8 +7286,17 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenAdmin"];
-            /** @description No key with this id in the account. */
+            /** @description The calling key lacks the `admin` scope, or the key to rotate holds more than the calling key. `param` names the field of the key to rotate that the calling key does not hold. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No key with this id in the account, or a key in a project the signed-in person cannot see. A key the caller may not rotate but can see answers 403, not 404. */
             404: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -7216,7 +7306,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The key has been revoked. A revoked key cannot be rotated. */
+            /** @description The key has been revoked (`api_key_revoked`), or the `Idempotency-Key` was sent before with another grace period (`idempotency_key_reused`). */
             409: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];

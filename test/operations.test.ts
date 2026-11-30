@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { BadRequestError, NotFoundError } from "../src/index.js";
+import { client, reply, scripted, type Seen } from "./helpers.js";
+
+const PROJECT = "prj_0000000000000000000000p1";
+const USER = "usr_0000000000000000000000u1";
+const line = (s: Seen) => `${s.method} ${s.url.pathname}`;
+const server500 = () => reply(500, { error: { type: "api_error", message: "boom" } }, { "retry-after": "0" });
+
+describe("sandboxes.route", () => {
+  const route = {
+    object: "sandbox_route",
+    route_source: "automatic",
+    order_configured: false,
+    allow_fallbacks: true,
+    candidates: [{ provider: "modal", cost_per_hour: "0.05" }],
+    excluded: [{ provider: "daytona", reason: "no_provider_key" }],
+  };
+
+  it("sends the create body to the route preview and returns the route", async () => {
+    const { fetch, seen } = scripted(reply(200, route, { "x-request-id": "req_r1" }));
+    const body = { image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } };
+    const got = await client(fetch).sandboxes.route(body);
+    assert.equal(got.object, "sandbox_route");
+    assert.equal(got.candidates[0]!.provider, "modal");
+    assert.equal(got._request_id, "req_r1");
+    assert.equal(line(seen[0]!), "POST /v1/sandboxes/route");
+    assert.deepEqual(JSON.parse(seen[0]!.body), body);
+    assert.equal(seen[0]!.url.search, "");
+    assert.equal(seen[0]!.headers.get("idempotency-key"), null);
+  });
+
+  it("is retried on a 5xx, as it creates nothing", async () => {
+    const { fetch, seen } = scripted(server500(), reply(200, route));
+    await client(fetch).sandboxes.route({ image: "python:3.12-slim" });
+    assert.equal(seen.length, 2);
+  });
+});
+
+describe("providerKeys.verify", () => {
+  it("posts to the verify path and returns the provider key", async () => {
+    const key = { provider: "daytona", verified_at: "2026-01-01T00:00:00Z" };
+    const { fetch, seen } = scripted(reply(200, key, { "x-request-id": "req_v1" }));
+    const got = await client(fetch).providerKeys.verify("daytona");
+    assert.equal(got.verified_at, "2026-01-01T00:00:00Z");
+    assert.equal(got._request_id, "req_v1");
+    assert.equal(line(seen[0]!), "POST /v1/provider-keys/daytona/verify");
+    assert.equal(seen[0]!.body, "");
+  });
+
+  it("a refused credential is a BadRequestError and is not retried", async () => {
+    const { fetch, seen } = scripted(reply(400, { error: { type: "invalid_request", code: "provider_credentials_rejected", message: "refused" } }));
+    const err = await client(fetch).providerKeys.verify("modal").catch((e: unknown) => e);
+    assert.ok(err instanceof BadRequestError);
+    assert.equal(err.code, "provider_credentials_rejected");
+    assert.equal(seen.length, 1);
+  });
+});
+
+describe("usage.getPricing and usage.getRetention", () => {
+  it("read the price table and the retention settings", async () => {
+    const pricing = { object: "pricing", version: "2026-01-01", models: [], sandboxes: [], prices_as_of: {}, stale_after_days: 30, stale_vendors: [] };
+    const retention = { object: "retention", usage_records_days: 90, audit_log_days: null };
+    const { fetch, seen } = scripted(reply(200, pricing, { "x-request-id": "req_p1" }), reply(200, retention, { "x-request-id": "req_p2" }));
+    const c = client(fetch);
+    const p = await c.usage.getPricing();
+    assert.equal(p._request_id, "req_p1");
+    const r = await c.usage.getRetention();
+    assert.equal(r.usage_records_days, 90);
+    assert.equal(r.audit_log_days, null);
+    assert.equal(r._request_id, "req_p2");
+    assert.deepEqual(seen.map(line), ["GET /v1/pricing", "GET /v1/retention"]);
+  });
+});
+
+describe("project members", () => {
+  const row = { user_id: USER, email: "ada@example.com", added_at: "2026-01-01T00:00:00Z" };
+
+  it("lists, adds and removes the people of a project", async () => {
+    const { fetch, seen } = scripted(reply(200, { object: "list", data: [row] }, { "x-request-id": "req_pm1" }), reply(200, row, { "x-request-id": "req_pm2" }), reply(204));
+    const c = client(fetch);
+    const page = await c.projects.listMembers(PROJECT);
+    assert.equal(page.data[0]!.user_id, USER);
+    assert.equal(page._request_id, "req_pm1");
+    const added = await c.projects.addMember(PROJECT, USER);
+    assert.equal(added.email, "ada@example.com");
+    assert.equal(added._request_id, "req_pm2");
+    assert.equal(await c.projects.removeMember(PROJECT, USER), undefined);
+    assert.deepEqual(seen.map(line), [
+      `GET /v1/projects/${PROJECT}/members`,
+      `PUT /v1/projects/${PROJECT}/members/${USER}`,
+      `DELETE /v1/projects/${PROJECT}/members/${USER}`,
+    ]);
+    assert.equal(seen[1]!.body, "");
+  });
+
+  it("an unknown person is a NotFoundError member_not_found", async () => {
+    const { fetch } = scripted(reply(404, { error: { type: "not_found", code: "member_not_found", message: "no such person" } }));
+    const err = await client(fetch).projects.addMember(PROJECT, USER).catch((e: unknown) => e);
+    assert.ok(err instanceof NotFoundError);
+    assert.equal(err.code, "member_not_found");
+  });
+
+  it("an add and a remove are retried on a 5xx, as they are safe to repeat", async () => {
+    const { fetch, seen } = scripted(server500(), reply(200, row), server500(), reply(204));
+    const c = client(fetch);
+    await c.projects.addMember(PROJECT, USER);
+    await c.projects.removeMember(PROJECT, USER);
+    assert.equal(seen.length, 4);
+  });
+});

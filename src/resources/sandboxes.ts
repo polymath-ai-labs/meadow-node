@@ -1,5 +1,5 @@
 import { bufferedBytes } from "../body.js";
-import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, requestIDOf, withRequestID } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, requestIDOf, withRequestID } from "../core.js";
 import { APITimeoutError, NotFoundError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
 import { ExecStream } from "../exec-stream.js";
 import { pathId, pathPort, pathSegment } from "../ids.js";
@@ -15,7 +15,9 @@ import type {
   PortAccess,
   SandboxCreateParams,
   SandboxData,
+  SandboxCreate,
   SandboxListParams,
+  SandboxRoute,
   SandboxUpdate,
   SshAccess,
 } from "../types.js";
@@ -63,17 +65,32 @@ export class Sandboxes {
   async create(params: SandboxCreateParams, options: RequestOptions = {}): Promise<Sandbox> {
     const { wait, wait_timeout_seconds, ...body } = params;
     const timeout = options.timeout ?? (wait ? (wait_timeout_seconds ?? 300) * 1000 + GRACE_MS : undefined);
+    const idempotencyKey = this.#core.idempotencyKeyFor(options);
     const { data } = await this.#core.api.POST("/v1/sandboxes", {
       params: { query: { wait, wait_timeout_seconds } },
       body,
       fetch: this.#core.fetchFor({
         ...options,
         timeout,
-        safe: true,
-        idempotencyKey: options.idempotencyKey ?? newIdempotencyKey(),
+        safe: idempotencyKey !== undefined,
+        idempotencyKey,
       }),
     });
     return new Sandbox(this, data as SandboxData);
+  }
+
+  /**
+   * Shows where a create with this body would go: the vendors it would try,
+   * in order, and the ones it would not try, with the reason. It creates and
+   * reserves nothing, and calls no vendor. Takes the body of `create`,
+   * without `wait` and `wait_timeout_seconds`.
+   */
+  async route(body: SandboxCreate, options: RequestOptions = {}): Promise<WithRequestID<SandboxRoute>> {
+    const { data } = await this.#core.api.POST("/v1/sandboxes/route", {
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
   }
 
   /** Lists sandboxes, newest first. Iterate the result with `for await` for every sandbox. */
@@ -153,7 +170,7 @@ export class Sandboxes {
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/exec", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       body: { ...params, command, background: true },
-      fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: options.idempotencyKey ?? newIdempotencyKey() }),
+      fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: this.#core.idempotencyKeyFor(options) }),
     });
     return withRequestID(output(data as unknown as Exec));
   }

@@ -4,32 +4,36 @@ import * as meadow from "../src/index.js";
 import { APIStatusError, type ExecEvent } from "../src/index.js";
 import { client, reply, scripted } from "./helpers.js";
 
-// The same four cases are in the Python and Go SDKs' tests, so the text of a
-// status error is the same in every Meadow SDK.
+// The same four cases are in the Python and Go SDKs' tests, so the message
+// and the text of a status error are the same in every Meadow SDK.
 describe("status error text", () => {
-  const cases: { status: number; body: unknown; headers: Record<string, string>; text: string }[] = [
+  const cases: { status: number; body: unknown; headers: Record<string, string>; message: string; text: string }[] = [
     {
       status: 404,
       body: { error: { type: "not_found", code: "sandbox_not_found", message: "no such sandbox" }, request_id: "req_123" },
       headers: {},
+      message: "no such sandbox",
       text: "404 sandbox_not_found: no such sandbox (request_id: req_123)",
     },
     {
       status: 409,
       body: { error: { type: "conflict", message: "sandbox is not running" } },
       headers: { "x-request-id": "req_9" },
+      message: "sandbox is not running",
       text: "409: sandbox is not running (request_id: req_9)",
     },
     {
       status: 500,
       body: { error: { type: "api_error", code: "internal_error", message: "boom" } },
       headers: {},
+      message: "boom",
       text: "500 internal_error: boom",
     },
     {
       status: 502,
       body: { error: { type: "api_error" } },
       headers: {},
+      message: "",
       text: "502: (no message)",
     },
   ];
@@ -40,8 +44,10 @@ describe("status error text", () => {
         .images.get("img_0000000000000000000000i1")
         .catch((e: unknown) => e);
       assert.ok(err instanceof APIStatusError);
-      assert.equal(err.message, c.text);
+      assert.equal(err.message, c.message);
       assert.equal(String(err), `${err.name}: ${c.text}`);
+      assert.equal(err.toString(), `${err.name}: ${c.text}`);
+      assert.equal(err.stack?.split("\n")[0], `${err.name}: ${c.text}`);
     });
   }
 
@@ -49,8 +55,9 @@ describe("status error text", () => {
     const { fetch } = scripted(reply(400, { error: { code: "too_long", message: "x".repeat(2000) }, request_id: "req_long" }));
     const err = await client(fetch).images.get("img_0000000000000000000000i1").catch((e: unknown) => e);
     assert.ok(err instanceof APIStatusError);
-    assert.ok(err.message.startsWith("400 too_long: xxx"));
-    assert.ok(err.message.endsWith(" (request_id: req_long)"));
+    assert.equal(err.message.length, 500);
+    assert.ok(String(err).startsWith("BadRequestError: 400 too_long: xxx"));
+    assert.ok(String(err).endsWith(" (request_id: req_long)"));
   });
 });
 

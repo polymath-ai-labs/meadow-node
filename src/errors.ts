@@ -91,9 +91,12 @@ export class APIError extends MeadowError {
  * envelope: `{"error": {"type", "code", "message", "param", "attempts"}, "request_id"}`.
  * Branch on `status` and `code`.
  *
- * `message` reads `404 sandbox_not_found: no such sandbox (request_id: req_123)`:
- * the status, the code, the server's message and the request id, in the
- * same form as the other Meadow SDKs.
+ * `message` is the server's message alone, as in the other Meadow SDKs.
+ * `String(err)` and `err.toString()` read
+ * `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`:
+ * the class, then the status, the code, the server's message and the request
+ * id, the same text the other Meadow SDKs give. The first line of `err.stack`,
+ * and so of `console.log(err)` and an uncaught error, shows that text too.
  *
  * `message`, `type`, `code`, `param` and `requestID` are sanitized: key-shaped
  * text redacted, control characters escaped, and cut to 500 or 128
@@ -119,6 +122,7 @@ export class APIStatusError extends APIError {
   declare readonly headers: Headers;
   /** Raw and not sanitized: the parsed body, or the text when it was not JSON. Not enumerable. */
   declare readonly body: unknown;
+  readonly #text: string;
 
   constructor(status: number, body: unknown, headers: Headers, options: { message?: string; secrets?: readonly string[] } = {}) {
     const envelope = isErrorBody(body) ? body : undefined;
@@ -127,7 +131,12 @@ export class APIStatusError extends APIError {
     const fromServer = err !== undefined ? sanitize(err["message"], secrets) : typeof body === "string" ? sanitize(body, secrets) : "";
     const code = sanitizeField(err?.["code"], MAX_FIELD_CHARS, secrets);
     const requestID = sanitizeField(envelope?.request_id ?? headers.get("x-request-id") ?? undefined, MAX_FIELD_CHARS, secrets);
-    super(statusErrorText(status, code, options.message ?? fromServer, requestID));
+    const message = options.message ?? fromServer;
+    const text = statusErrorText(status, code, message, requestID);
+    super(text);
+    this.message = message;
+    this.#text = text;
+    showTextInStack(this, text);
     this.status = status;
     this.type = sanitizeField(err?.["type"], MAX_FIELD_CHARS, secrets);
     this.code = code;
@@ -137,6 +146,42 @@ export class APIStatusError extends APIError {
     defineHidden(this, "headers", headers);
     defineHidden(this, "body", body);
   }
+
+  /** The class and the status error text: `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`. */
+  override toString(): string {
+    return `${this.name}: ${this.#text}`;
+  }
+}
+
+/**
+ * Makes the first line of `err.stack` read `<name>: <text>` while `message`
+ * is the server's message alone. V8 writes the stack when it is first read,
+ * from the name and message at that moment, so this wraps that first read.
+ * A stack written before (another engine) is left as it is.
+ */
+function showTextInStack(err: Error, text: string): void {
+  const own = Object.getOwnPropertyDescriptor(err, "stack");
+  if (own?.get === undefined) return;
+  const read = own.get;
+  let value: unknown;
+  let set = false;
+  Object.defineProperty(err, "stack", {
+    configurable: true,
+    enumerable: false,
+    get() {
+      if (set) return value;
+      const raw: unknown = read.call(err);
+      if (typeof raw !== "string") return raw;
+      const head = `${err.name}: ${err.message}`;
+      const lineEnd = raw.indexOf("\n");
+      const first = lineEnd === -1 ? raw : raw.slice(0, lineEnd);
+      return first === head || first === err.name ? `${err.name}: ${text}${lineEnd === -1 ? "" : raw.slice(lineEnd)}` : raw;
+    },
+    set(next: unknown) {
+      value = next;
+      set = true;
+    },
+  });
 }
 
 /** 400 */
@@ -306,7 +351,7 @@ export const TIMEOUT_REASON = new MeadowError("The call's deadline passed.");
 export const STREAM_CANCELLED = new MeadowError("The stream was cancelled.");
 
 /** The path parameters an id is checked for. */
-export type IdParam = "sandboxId" | "execId" | "imageId" | "projectId" | "keyId" | "provider";
+export type IdParam = "sandboxId" | "execId" | "imageId" | "projectId" | "keyId" | "provider" | "userId" | "inviteId" | "token";
 
 /** An id failed the path check. The message names the parameter and never the value. */
 export function invalidIdError(param: IdParam): MeadowError {
@@ -328,6 +373,14 @@ export function sandboxStateError(status: unknown, reason: unknown): MeadowError
 /** A wait for a sandbox to run ended while it was still creating. */
 export function sandboxWaitTimeoutError(): MeadowError {
   return new MeadowError("The sandbox was still creating when the wait ended.");
+}
+
+/** The options that add headers to a request. */
+export type HeaderOption = "defaultHeaders" | "headers";
+
+/** `defaultHeaders` or a call's `headers` tried to set `Authorization`. Nothing was sent. */
+export function authorizationHeaderError(option: HeaderOption): MeadowError {
+  return new MeadowError(`The ${option} option cannot set Authorization: the client sends its own key or session token.`);
 }
 
 /** `getNextPage` was called on the last page. */

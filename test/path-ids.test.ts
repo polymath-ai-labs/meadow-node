@@ -66,6 +66,15 @@ const METHODS: Method[] = [
   { name: "budgets.getProject", params: ["projectId"], call: (c, [a]) => c.budgets.getProject(a!) },
   { name: "budgets.putProject", params: ["projectId"], call: (c, [a]) => c.budgets.putProject(a!, {} as never) },
   { name: "budgets.deleteProject", params: ["projectId"], call: (c, [a]) => c.budgets.deleteProject(a!) },
+  { name: "providerKeys.verify", params: ["provider"], call: (c, [a]) => c.providerKeys.verify(a as never) },
+  { name: "projects.listMembers", params: ["projectId"], call: (c, [a]) => Promise.resolve(c.projects.listMembers(a!)) },
+  { name: "projects.addMember", params: ["projectId", "userId"], call: (c, [a, b]) => c.projects.addMember(a!, b!) },
+  { name: "projects.removeMember", params: ["projectId", "userId"], call: (c, [a, b]) => c.projects.removeMember(a!, b!) },
+  { name: "members.update", params: ["userId"], call: (c, [a]) => c.members.update(a!, { role: "member" }) },
+  { name: "members.remove", params: ["userId"], call: (c, [a]) => c.members.remove(a!) },
+  { name: "invites.revoke", params: ["inviteId"], call: (c, [a]) => c.invites.revoke(a!) },
+  { name: "invites.accept", params: ["inviteId"], call: (c, [a]) => c.invites.accept(a!) },
+  { name: "invites.getLink", params: ["token"], call: (c, [a]) => c.invites.getLink(a!) },
 ];
 
 function recording() {

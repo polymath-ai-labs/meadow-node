@@ -1,6 +1,6 @@
 # Meadow Node.js SDK
 
-The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): sandboxes, images, projects, keys, provider keys, usage, budgets and the audit log. It is written in TypeScript and works from ES modules and CommonJS.
+The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): sandboxes, images, projects, keys, provider keys, usage, budgets, the audit log, and the people and invites of an account. It covers every operation of the API outside the model calls. It is written in TypeScript and works from ES modules and CommonJS.
 
 Model calls do not need this SDK. Meadow speaks the OpenAI and Anthropic formats, so keep the official `openai` and `@anthropic-ai/sdk` packages and set their base URL to Meadow. See [Use your existing tools](https://docs.usemeadow.ai/call-models/use-your-existing-tools).
 
@@ -8,13 +8,11 @@ Documentation: https://docs.usemeadow.ai
 
 ## Install
 
-The package is not on the npm registry yet. Install it from GitHub:
-
 ```bash
-npm install github:polymath-ai-labs/meadow-node
+npm install meadow-node
 ```
 
-npm clones the repository, installs its build tools and builds `dist/` with the `prepare` script, so the first install takes a minute. To pin a release or a commit, add it after `#`, for example `npm install github:polymath-ai-labs/meadow-node#v0.1.0` once that tag exists. The package name in your `package.json` is `meadow-node`.
+Until the first release is out, install from GitHub with `npm install github:polymath-ai-labs/meadow-node`, which builds `dist/` on install and takes a minute.
 
 Node.js 22 or newer. See [Supported versions](#supported-versions).
 
@@ -78,23 +76,41 @@ const client = new Meadow();
 
 ```ts
 const client = new Meadow({
-  apiKey: process.env.MEADOW_API_KEY, // the default
+  apiKey: process.env.MEADOW_API_KEY, // the default; or sessionToken, not both
   baseURL: "https://api.usemeadow.ai", // the default, or MEADOW_BASE_URL
   timeout: 60_000, // milliseconds per call in total, retries, waits and body reads included, the default
   maxRetries: 2, // retries after the first send, the default
   maxResponseBytes: 32 * 1024 * 1024, // the largest JSON response, after decompression, the default
   maxDownloadBytes: 2 * 1024 * 1024 * 1024, // the largest file downloadFile reads, the default
+  defaultHeaders: { "X-Team": "data" }, // sent on every call
 });
 ```
 
 Every method also takes `RequestOptions` last: `timeout`, `maxRetries`, `idempotencyKey`, `signal` and `headers`.
+
+A call's `headers` replace `defaultHeaders`, which replace the SDK's own `User-Agent` and `Accept`. Neither may set `Authorization`: the client sends its own key or session token, and throws `MeadowError` before it sends anything when one of them tries. `idempotencyKey` wins over an `Idempotency-Key` header.
+
+### Signed-in people
+
+The `members`, `invites` (except `getLink`) and `me` calls act for a signed-in person, so they need that person's session token instead of an API key. An API key gets 403 `scope_missing` there. Pass the token as `sessionToken`:
+
+```ts
+const client = new Meadow({ sessionToken }); // MEADOW_API_KEY is not read
+const me = await client.me.get();
+```
+
+The client takes an API key or a session token, not both. The token goes in the same `Authorization: Bearer` header, and the client hides and redacts it as it does a key. A session sends no `Idempotency-Key` of its own, because the API refuses the header on a session. A server answers a session token only when its sign-in is turned on.
+
+### Calls that need no key
+
+`usage.getPricing`, `invites.getLink` and `accessRequests.create` need no credential. The client still needs a key or a session token to start, and it sends no `Authorization` header on these three calls.
 
 The base URL, from the option or `MEADOW_BASE_URL`, must use `https`. Plain `http` is allowed only for `localhost`, `127.0.0.0/8` and `::1`, or with `allowInsecureHttp: true`. It may have a path, and no user name, password, query or fragment. A rejected base URL is never repeated in the error, which names only the rule. A custom HTTPS base URL receives your key: set it only to a host you trust.
 
 ## Security
 
 - Redirects are never followed, because every request carries your key. A 3xx answer throws `APIStatusError`. Its message names only the scheme, host and port of `Location`, or says the location is unreadable, and it is sanitized like the error fields below.
-- `console.log(client)`, `util.inspect(client)` and `JSON.stringify(client)` show the key as `[redacted]` and only the origin (scheme, host and port) of the base URL. Stream objects hold no key.
+- `console.log(client)`, `util.inspect(client)` and `JSON.stringify(client)` show the key or session token as `[redacted]` and only the origin (scheme, host and port) of the base URL. Stream objects hold no key.
 - Every response passes one boundary that protects it at any depth, sandbox labels and pages included. Fields that carry a credential are readable (`key.secret`) and left out of `JSON.stringify`, `console.log` and `util.inspect`, which show `[redacted]`:
   - `secret` on `keys.create` and `keys.rotate`, typed `CreatedKey` and `RotatedKey`
   - `webhook_secret` on projects
@@ -104,23 +120,29 @@ The base URL, from the option or `MEADOW_BASE_URL`, must use `https`. Plain `htt
   - `stdout` and `stderr` of a command, and the `data` of a streamed `stdout` or `stderr` event, which print as their length.
 
   Copy a field out explicitly to store it. The response holds the secret: do not log what you copy.
-- An error's `message`, `type`, `code`, `param` and `requestID` are sanitized. Anything that is not a string is dropped. Your key, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The server's message is cut at 500 characters before it goes into `message`, and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out.
+- An error's `message`, `type`, `code`, `param` and `requestID` are sanitized. Anything that is not a string is dropped. Your key or session token, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The server's message is cut at 500 characters before it goes into `message`, and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out.
 - A connection error or a timeout (`APIConnectionError`, `APITimeoutError`) has a fixed message by kind: "Connection failed.", "Connection reset." or "Request timed out." ("The stream connection failed." and "The download failed." for a body read). It never holds text from the failure. The error from `fetch`, which can carry request details, is not the standard `cause`: read it with `error.rawCause()`. A request body the SDK cannot read, such as a `Blob` whose file went away, throws `RequestBodyError` before anything is sent, with the raw failure behind `rawCause()`. Aborting your `signal`, also during `waitRunning`'s wait between polls, throws `APIUserAbortError`, never your signal's own reason. A body that is not valid JSON throws `InvalidResponseError`, which does not quote the body.
 - A JSON response larger than `maxResponseBytes` (32 MiB), counted after decompression while reading, and a file larger than `maxDownloadBytes` (2 GiB), throw `ResponseTooLargeError` and close the connection. `timeout` is one deadline for the whole call: the copy of the request body, every attempt, every wait between attempts and every body read, error bodies included. A download or stream read that fails is an `APIConnectionError`, with the raw failure behind `rawCause()`.
 - Ids that go into a URL path must be 1 to 256 characters of letters, digits, `.`, `_`, `:` and `-`, and not `.` or `..`, and a port must be an integer from 1 to 65535. Anything else throws `MeadowError` before a request is sent. The error names the parameter and never repeats the value, and a failed sandbox wait says "the sandbox" without its id. Each id is checked as given, then percent-encoded once.
 - A streamed command ends with `ExecStreamError` when the server sends a line over 1 MiB, an event over 4 MiB, or an `exit` event without an integer `exit_code` from 0 to 255. Leaving a `for await` loop early, `stream.abort()` and your own `signal` close the connection at any time. An error answer is read up to 1 MiB.
-- An image create, a key create or rotation, a project create, a project update with `rotate_webhook_secret: true`, a command and a stdin write are sent once on a 5xx, a timeout or a lost connection.
+- An image create, a key create or rotation, a project create, a project update with `rotate_webhook_secret: true`, a command, a stdin write, an invite create or accept and an access request are sent once on a 5xx, a timeout or a lost connection.
 
 | Group | Methods |
 | --- | --- |
-| `client.sandboxes` | `create`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPort`, `createSshAccess`, `waitRunning` |
+| `client.sandboxes` | `create`, `route`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPort`, `createSshAccess`, `waitRunning` |
 | `client.images` | `create`, `list`, `get`, `delete`, `createBuildContext` |
-| `client.projects` | `create`, `list`, `get`, `update`, `delete` |
+| `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
 | `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
-| `client.providerKeys` | `list`, `put`, `delete` |
-| `client.usage` | `get`, `listRequests` |
+| `client.providerKeys` | `list`, `put`, `verify`, `delete` |
+| `client.usage` | `get`, `listRequests`, `getPricing`, `getRetention` |
 | `client.budgets` | `get`, `put`, `delete` for the account budget; `getProject`, `putProject`, `deleteProject` for a project's |
 | `client.auditLogs` | `list` |
+| `client.members` | `list`, `update`, `remove` (session token) |
+| `client.invites` | `list`, `create`, `revoke`, `accept` (session token); `getLink` (no key) |
+| `client.me` | `get`, `getPreferences`, `putPreferences` (session token) |
+| `client.accessRequests` | `create` (no key) |
+
+`sandboxes.route(body)` takes the body of `create` and shows the vendors a create would try, in order, without creating anything or calling a vendor. `providerKeys.verify(provider)` checks a stored vendor credential again. The method names are the same in the Python and Go SDKs, in each language's casing: `client.sandboxes.createSshAccess` here is `client.sandboxes.create_ssh_access` in Python and `client.Sandboxes.CreateSSHAccess` in Go.
 
 Request and response objects use the API's field names, such as `timeout_seconds` and `exit_code`. Their types come from the OpenAPI spec and are exported: `SandboxData`, `SandboxCreate`, `ExecResult`, `Image`, `Key` and the rest. The full set is the `components` type.
 
@@ -173,7 +195,7 @@ A status outside 2xx throws a subclass of `APIStatusError`, named as in the Open
 | 5xx | `InternalServerError` |
 | Any other, such as 402 | `APIStatusError` |
 
-Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `attempts`, `headers` and `body`. Branch on `status` and `code`. `message` holds the status, the code, the server's message and the request id, in the same form as the Python and Go SDKs: `404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code or the request id is left out when the answer had none. When no response came back the error is `APIConnectionError`, or `APITimeoutError` for a timeout. Every error extends `MeadowError`.
+Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `attempts`, `headers` and `body`. Branch on `status` and `code`. `message` is the server's message alone, as in the Python and Go SDKs. `String(err)` and `err.toString()` give the class, the status, the code, the server's message and the request id, the same text the Python and Go SDKs give after the class name: `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code or the request id is left out when the answer had none, and an empty message reads `(no message)`. The first line of `err.stack`, and so of `console.log(err)` and an uncaught error, shows the same text. When no response came back the error is `APIConnectionError`, or `APITimeoutError` for a timeout. Every error extends `MeadowError`.
 
 ```ts
 import { ConflictError } from "meadow-node";
@@ -207,39 +229,13 @@ Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFil
 - A 5xx, a timeout or a lost connection is retried for calls that are safe to repeat. Running a command, writing stdin, creating an image, creating a project, rotating a project's webhook secret, minting a key and rotating a key are sent once.
 - A 503 with `error.code` `server_restarting` or `database_unavailable` and `x-should-retry: true` is retried for every call.
 - A connection that could not be opened is retried for every call.
-- Sandbox, image, project and key creates and background commands carry an `Idempotency-Key`: a random UUID unless you pass `idempotencyKey`. The same value goes with each retry, so a retry cannot start a second sandbox.
+- Sandbox, image, project and key creates, key rotations and background commands carry an `Idempotency-Key`: a random UUID unless you pass `idempotencyKey`. The same value goes with each retry, so a retry cannot start a second sandbox. An `Idempotency-Key` in a call's `headers` counts as yours: no UUID replaces it, and the call is retried as with `idempotencyKey`. A client with a session token sends one only when you pass one.
 
 ## Timeouts
 
 A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. A stream has no limit once its headers arrived.
 
 `waitRunning({ timeout, interval, signal })` polls every `interval` (1 second) for at most `timeout` (5 minutes). Each poll may take only the time left, and the pause before the next poll is cut to the time left. When the time runs out it throws `MeadowError` "The sandbox was still creating when the wait ended.", and never reports a sandbox as running after that.
-
-## Not covered yet
-
-These API operations have no method in this SDK yet. Call them with `fetch` and your key, or see the [API reference](https://docs.usemeadow.ai).
-
-| Area | Operation | Request |
-| --- | --- | --- |
-| People and invites | `getMe` | `GET /v1/me` |
-| People and invites | `getMyPreferences` | `GET /v1/me/preferences` |
-| People and invites | `putMyPreferences` | `PUT /v1/me/preferences` |
-| People and invites | `listMembers` | `GET /v1/members` |
-| People and invites | `updateMember` | `PATCH /v1/members/{user_id}` |
-| People and invites | `removeMember` | `DELETE /v1/members/{user_id}` |
-| People and invites | `listInvites` | `GET /v1/invites` |
-| People and invites | `createInvite` | `POST /v1/invites` |
-| People and invites | `revokeInvite` | `DELETE /v1/invites/{invite_id}` |
-| People and invites | `acceptInvite` | `POST /v1/invites/{invite_id}/accept` |
-| People and invites | `getInviteLink` | `GET /v1/invite-links/{token}` |
-| People and invites | `createAccessRequest` | `POST /v1/access-requests` |
-| Project members | `listProjectMembers` | `GET /v1/projects/{project_id}/members` |
-| Project members | `addProjectMember` | `PUT /v1/projects/{project_id}/members/{user_id}` |
-| Project members | `removeProjectMember` | `DELETE /v1/projects/{project_id}/members/{user_id}` |
-| Usage | `getPricing` | `GET /v1/pricing` |
-| Usage | `getRetention` | `GET /v1/retention` |
-| Sandboxes | `routeSandbox` (route preview) | `POST /v1/sandboxes/route` |
-| Provider keys | `verifyProviderKey` | `POST /v1/provider-keys/{provider}/verify` |
 
 ## Examples
 
