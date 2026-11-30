@@ -2934,6 +2934,11 @@ export interface components {
              * @example null
              */
             cost_reason: string | null;
+            /**
+             * @description Meadow. The `error.code` Meadow answered with when it refused or failed the call, such as `key_request_limit_exceeded` or `budget_exceeded`. `null` for a served call, for a provider error passed through as written, and for calls before 2026-11-30.
+             * @example null
+             */
+            error_code: string | null;
         };
         /** @description The record of one model call, or of one attempt at a provider that may have billed. */
         UsageRequest: {
@@ -3091,6 +3096,11 @@ export interface components {
              * @example null
              */
             held_tokens?: number | null;
+            /**
+             * @description The `error.code` Meadow answered with when it refused or failed the call, the same code as in the error body: for example `key_request_limit_exceeded` (the key reached `max_requests`), `key_token_limit_exceeded`, `key_spend_limit_exceeded`, `budget_exceeded`, `no_provider_key` or `all_providers_failed`. The codes are listed in the errors guide. `null` for a served call, for a provider error passed through as written (read `status`), on an `abandoned_attempt`, and on records written before 2026-11-30.
+             * @example key_request_limit_exceeded
+             */
+            error_code?: string | null;
         };
         /** @description The price table in `internal/pricing/prices.json`, with the staleness of each vendor's prices. Only the fields named here are returned; the file's internal notes are not. */
         PricingTable: {
