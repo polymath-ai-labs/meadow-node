@@ -1,4 +1,4 @@
-import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, setRequestID, withRequestID } from "../core.js";
 import { bufferedJSON } from "../body.js";
 import { pathId } from "../ids.js";
 import { protect } from "../protect.js";
@@ -115,6 +115,9 @@ export class Images {
   async createBuildContext(archive: Uint8Array | ArrayBuffer | Blob, options: RequestOptions = {}): Promise<WithRequestID<BuildContext>> {
     const req = this.#core.request("POST", "/v1/build-contexts", { body: archive as BodyInit, contentType: "application/gzip" });
     const response = await this.#core.send(req, { ...options, timeout: options.timeout ?? FILE_TRANSFER_TIMEOUT_MS, safe: true });
-    return withRequestID(protect((await bufferedJSON(response)) as BuildContext));
+    const context = protect((await bufferedJSON(response)) as BuildContext);
+    // openapi-fetch sets the request id on the other calls; this one is read here.
+    setRequestID(context, response);
+    return withRequestID(context);
   }
 }

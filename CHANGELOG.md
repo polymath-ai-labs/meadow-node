@@ -18,6 +18,7 @@ All notable changes to this package are written here. The format follows [Keep a
 - undici's own header or body timeout now ends a call as `APITimeoutError`, not `APIConnectionError`.
 - `ExecStream.abort()`, or aborting a call's `signal`, now always ends the call and closes its connection. Before, a garbage collection while the call was open could cut the abort off: a stream then waited for the server, and a call waiting for headers waited until its timeout.
 - A `timeout` of `Infinity`, `NaN`, 0 or less, or above 2147483647 ms, on the client or on a call, now throws a `MeadowError` that gives the valid range. Before, Node.js ran such a timer after 1 ms, so every call failed at once with `APITimeoutError`. The same check covers a timeout taken from a server wait, such as `timeout_seconds`, and the `timeout` and `interval` of `waitRunning`. An `interval` of 0 used to poll the API every millisecond. `waitRunning({ timeout: 0 })`, which ended the wait before any poll, now throws too.
+- `images.createBuildContext` now returns the request's `_request_id`. It was always `null`.
 
 ## [0.1.0] - 2026-11-29
 

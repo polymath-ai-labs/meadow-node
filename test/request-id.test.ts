@@ -16,6 +16,13 @@ describe("request id on a successful call", () => {
     assert.ok(!Object.keys(key).includes("_request_id"));
   });
 
+  it("is on a build context, which is sent and read outside openapi-fetch", async () => {
+    const { fetch } = scripted(reply(201, { id: "bctx_0000000000000000000000c1", object: "build_context" }, ID));
+    const context = await client(fetch).images.createBuildContext(new Uint8Array([0x1f, 0x8b]));
+    assert.equal(context._request_id, "req_0000000000000000000000r1");
+    assert.ok(!JSON.stringify(context).includes("req_"));
+  });
+
   it("is null when the answer has no x-request-id", async () => {
     const { fetch } = scripted(reply(200, { id: "key_0000000000000000000000k1" }));
     const key = await client(fetch).keys.getCurrent();
