@@ -60,15 +60,18 @@ export type Fetch = (input: Request) => Promise<Response>;
 export interface ClientOptions {
   /**
    * Defaults to `process.env.MEADOW_API_KEY`. The client needs this or
-   * `sessionToken`, not both. A key with a line break or NUL anywhere, a
-   * trailing newline included, throws `MeadowError` when the client is built.
+   * `sessionToken`, not both. Spaces, tabs and line breaks at either end are
+   * dropped, so a key read from a file with its trailing newline works. A key
+   * with a line break or NUL inside throws `MeadowError` when the client is
+   * built.
    */
   apiKey?: string | undefined;
   /**
    * A signed-in person's session token, sent as `Authorization: Bearer` in
    * place of an API key. The People calls (`members`, `invites`, `me`) need
    * one: an API key gets 403 `scope_missing` there. With it set,
-   * `MEADOW_API_KEY` is not read. No environment variable sets it.
+   * `MEADOW_API_KEY` is not read. No environment variable sets it. Spaces,
+   * tabs and line breaks at either end are dropped, as for `apiKey`.
    */
   sessionToken?: string | undefined;
   /**
@@ -260,6 +263,18 @@ function checkHeaderOption(headers: Record<string, string> | undefined, where: H
   }
 }
 
+/** ASCII whitespace at either end of a credential: space, tab, LF, VT, FF and CR. */
+const CREDENTIAL_ENDS = /^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g;
+
+/**
+ * Drops ASCII whitespace from both ends of a credential, such as the
+ * newline at the end of a key read from a file. `undefined` stays
+ * `undefined`. Whitespace inside the value is kept, for `checkCredential`.
+ */
+function trimCredential(value: string | undefined): string | undefined {
+  return value?.replace(CREDENTIAL_ENDS, "");
+}
+
 /** Returns `value` when it can be sent as a bearer token, else throws an error that names `source` and never shows the value. */
 function checkCredential(value: string, source: CredentialSource): string {
   if (!sendable("Authorization", `Bearer ${value}`)) throw unsendableCredentialError(source);
@@ -271,23 +286,27 @@ function checkCredential(value: string, source: CredentialSource): string {
  * A session token passed in code, even an empty one, means the client never
  * falls back to an API key. Throws `MeadowError` when the credential is
  * missing or empty, when both are passed, or when the credential holds a
- * character a header cannot carry, such as a line break.
+ * character a header cannot carry, such as a line break inside it. Every
+ * credential is trimmed first (`trimCredential`), so a value of only
+ * whitespace counts as empty.
  */
 function resolveCredential(options: ClientOptions, env: Record<string, string | undefined>): { credential: string; session: boolean } {
-  if (options.apiKey && options.sessionToken) {
+  const sessionToken = trimCredential(options.sessionToken);
+  const optionKey = trimCredential(options.apiKey);
+  if (optionKey && sessionToken) {
     throw new MeadowError("Pass apiKey or sessionToken to the client, not both.");
   }
-  if (options.sessionToken !== undefined) {
-    if (!options.sessionToken) throw new MeadowError("The sessionToken option is empty. Pass apiKey or sessionToken with a value.");
-    return { credential: checkCredential(options.sessionToken, "sessionToken option"), session: true };
+  if (sessionToken !== undefined) {
+    if (!sessionToken) throw new MeadowError("The sessionToken option is empty. Pass apiKey or sessionToken with a value.");
+    return { credential: checkCredential(sessionToken, "sessionToken option"), session: true };
   }
-  if (options.apiKey === "") {
+  if (optionKey === "") {
     throw new MeadowError(
       "The apiKey option is empty. Pass apiKey or sessionToken with a value, or leave apiKey out to read MEADOW_API_KEY.",
     );
   }
-  const source: CredentialSource = options.apiKey === undefined ? "MEADOW_API_KEY environment variable" : "apiKey option";
-  const apiKey = options.apiKey ?? env["MEADOW_API_KEY"];
+  const source: CredentialSource = optionKey === undefined ? "MEADOW_API_KEY environment variable" : "apiKey option";
+  const apiKey = optionKey ?? trimCredential(env["MEADOW_API_KEY"]);
   if (!apiKey) {
     throw new MeadowError(
       "The MEADOW_API_KEY environment variable is missing or empty. Set it, or pass apiKey or sessionToken to the client.",
