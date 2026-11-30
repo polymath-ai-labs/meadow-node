@@ -439,7 +439,7 @@ export class Sandboxes {
    * @example
    * ```ts
    * const stream = await client.sandboxes.downloadFileStream(sandboxId, "/work", { archive: "tar" });
-   * await pipeline(Readable.fromWeb(stream), createWriteStream("work.tar"));
+   * await stream.pipeTo(Writable.toWeb(createWriteStream("work.tar")));
    * ```
    */
   async downloadFileStream(sandboxId: string, path: string, options: FileOptions = {}): Promise<ReadableStream<Uint8Array>> {
