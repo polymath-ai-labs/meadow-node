@@ -398,7 +398,8 @@ export class Core {
       // 1. Send.
       let response: Response;
       try {
-        response = await this.#fetch(new Request(base.clone(), { signal: current.controller.signal, redirect: "manual" }));
+        current.request = new Request(base.clone(), { signal: current.controller.signal, redirect: "manual" });
+        response = await this.#fetch(current.request);
       } catch (err) {
         current.end();
         if (options.signal?.aborted) throw new APIUserAbortError();
@@ -504,6 +505,13 @@ export class Core {
 interface AttemptState {
   /** Aborts this attempt's `fetch` and body. */
   readonly controller: AbortController;
+  /**
+   * The request this attempt sent, held until the attempt ends (for a stream,
+   * until its body ends). The runtime's fetch follows the request's signal
+   * through a weak reference, so a request nothing holds can be collected
+   * mid-call, and then aborting no longer reaches the connection.
+   */
+  request: Request | undefined;
   /** True once the deadline timer fired. */
   readonly timedOut: boolean;
   /** Stops the deadline timer and leaves the caller's listener in place, for a streamed body. */
@@ -526,8 +534,9 @@ function startAttempt(timeLeft: number, signal: AbortSignal | undefined): Attemp
     controller.abort(TIMEOUT_REASON);
   }, timeLeft);
   let ended = false;
-  return {
+  const state: AttemptState = {
     controller,
+    request: undefined,
     get timedOut() {
       return timedOut;
     },
@@ -537,8 +546,10 @@ function startAttempt(timeLeft: number, signal: AbortSignal | undefined): Attemp
       ended = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onUserAbort);
+      state.request = undefined;
     },
   };
+  return state;
 }
 
 /**

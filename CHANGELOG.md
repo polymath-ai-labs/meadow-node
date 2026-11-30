@@ -13,6 +13,7 @@ All notable changes to this package are written here. The format follows [Keep a
 - An API key or session token with a line break, a NUL or another character a header cannot carry now throws a `MeadowError` when the client is built. The message names where the key came from and never holds it. Before, the first call failed with an error that held the key: a `TypeError` on file transfers and streams, and an `InvalidResponseError` whose `rawCause()` held it on other calls.
 - A trailing newline now counts as a line break. Before, the request quietly dropped it. Trim a key you read from a file.
 - A `defaultHeaders` or per-call `headers` value that cannot be sent now throws a `MeadowError` that names the header and not its value, before any request.
+- `ExecStream.abort()`, or aborting a call's `signal`, now always ends the call and closes its connection. Before, a garbage collection while the call was open could cut the abort off: a stream then waited for the server, and a call waiting for headers waited until its timeout.
 
 ## [0.1.0] - 2026-11-29
 
