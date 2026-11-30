@@ -22,6 +22,8 @@ import {
   redirectError,
   unsendableCredentialError,
   unsendableHeaderError,
+  type TimeoutOption,
+  invalidTimeoutError,
 } from "./errors.js";
 import type { paths } from "./generated/schema.js";
 import { type RequestLimits, fetchWithDeadline } from "./dispatcher.js";
@@ -79,7 +81,11 @@ export interface ClientOptions {
   baseURL?: string | undefined;
   /** Allows a plain `http` base URL on a host that is not loopback. The key then travels unencrypted. */
   allowInsecureHttp?: boolean | undefined;
-  /** Milliseconds a call may take in total, body included, 60 seconds by default. */
+  /**
+   * Milliseconds a call may take in total, body included, 60 seconds by
+   * default. From 1 to 2147483647 (about 24.8 days); anything else, such as
+   * 0 or `Infinity`, throws `MeadowError` when the client is built.
+   */
   timeout?: number | undefined;
   /** Retries after the first send, 2 by default. */
   maxRetries?: number | undefined;
@@ -115,7 +121,7 @@ export interface ClientOptions {
  * ```
  */
 export interface RequestOptions {
-  /** Milliseconds this call may take in total. */
+  /** Milliseconds this call may take in total, from 1 to 2147483647. Anything else rejects with `MeadowError` before a request. */
   timeout?: number | undefined;
   /** Retries after the first send, for this call. */
   maxRetries?: number | undefined;
@@ -317,7 +323,7 @@ export class Core {
     this.#credential = credential;
     this.session = session;
     this.baseURL = checkBaseURL(options.baseURL ?? (env["MEADOW_BASE_URL"] || DEFAULT_BASE_URL), options.allowInsecureHttp ?? false);
-    this.timeout = options.timeout ?? DEFAULT_TIMEOUT_MS;
+    this.timeout = options.timeout === undefined ? DEFAULT_TIMEOUT_MS : checkTimeout(options.timeout, "timeout option");
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
     this.maxDownloadBytes = options.maxDownloadBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
@@ -385,7 +391,8 @@ export class Core {
    */
   async send(original: Request, options: SendOptions): Promise<Response> {
     const maxRetries = options.maxRetries ?? this.maxRetries;
-    const deadline = Date.now() + (options.timeout ?? this.timeout);
+    const timeout = options.timeout === undefined ? this.timeout : checkTimeout(options.timeout, "call's timeout");
+    const deadline = Date.now() + timeout;
     const timeLeft = () => deadline - Date.now();
     const maxBytes = options.maxBytes ?? (options.stream ? Number.POSITIVE_INFINITY : this.maxResponseBytes);
     // The deadline covers the copy of the request body too.
@@ -517,6 +524,20 @@ export class Core {
       throw new MeadowError("The request headers could not be built. Check the idempotencyKey and headers options.");
     }
   }
+}
+
+/** The longest delay a timer runs: 2147483647 ms, about 24.8 days. A longer one runs after 1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Returns `value` when a timer can run it: a finite number of milliseconds
+ * above 0 and at most 2147483647. Else throws `MeadowError` naming `what`.
+ */
+export function checkTimeout(value: unknown, what: TimeoutOption): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > MAX_TIMEOUT_MS) {
+    throw invalidTimeoutError(what);
+  }
+  return value;
 }
 
 /** One send of a request: its abort controller, its deadline timer and the caller's abort listener. */
