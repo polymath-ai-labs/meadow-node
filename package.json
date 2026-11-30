@@ -57,8 +57,7 @@
     "test:scripts": "python3 scripts/test_import_spec.py"
   },
   "dependencies": {
-    "openapi-fetch": "0.17.0",
-    "undici": "7.30.2"
+    "openapi-fetch": "0.17.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -67,6 +66,7 @@
     "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0",
+    "undici": "7.30.2",
     "yaml": "2.9.1"
   }
 }

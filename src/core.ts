@@ -24,7 +24,7 @@ import {
   unsendableHeaderError,
 } from "./errors.js";
 import type { paths } from "./generated/schema.js";
-import { fetchWithDeadline } from "./dispatcher.js";
+import { type RequestLimits, fetchWithDeadline } from "./dispatcher.js";
 import { protect } from "./protect.js";
 import { sentJSON, sentValues } from "./sent.js";
 import { DEFAULT_MAX_RETRIES, MAX_DELAY_MS, backoff, neverConnected, parseRetryAfter, retriesStatus, sleep } from "./retry.js";
@@ -88,12 +88,13 @@ export interface ClientOptions {
   /** The largest file `downloadFile` and `downloadFileStream` read, in bytes. 2 GiB by default. */
   maxDownloadBytes?: number | undefined;
   /**
-   * A `fetch` to send requests with, such as one with a proxy. Defaults to
-   * the global `fetch`, through an undici Agent whose waits for headers and
-   * body follow each call's `timeout` (see `dispatcher.ts`). A `fetch` passed
-   * here keeps its own limits: Node.js's stops waiting for headers after 300
-   * seconds, which ends calls that wait longer, such as `exec` with a long
-   * `timeout_seconds`.
+   * A `fetch` to send requests with. Defaults to the global `fetch`, through
+   * the runtime's global dispatcher (a proxy installed with
+   * `setGlobalDispatcher` applies), with each request's header and body
+   * limits taken from the call's `timeout` (see `dispatcher.ts`). A `fetch`
+   * passed here keeps its own limits: Node.js's stops waiting for headers
+   * after 300 seconds, which ends calls that wait longer, such as `exec` with
+   * a long `timeout_seconds`.
    */
   fetch?: Fetch | undefined;
   /**
@@ -141,6 +142,8 @@ export interface SendOptions extends RequestOptions {
   maxBytes?: number;
   /** For a stream: what the body is, which picks the fixed message a read failure gets. */
   phase?: "stream" | "download";
+  /** For a stream: the longest pause between body chunks, in milliseconds. Left out, the dispatcher's own limit applies. */
+  streamPause?: number;
   /** The operation needs no credential: the call sends no `Authorization` header. */
   noCredential?: boolean;
 }
@@ -304,7 +307,7 @@ export class Core {
   readonly maxDownloadBytes: number;
   readonly api: Client<paths>;
   /** Sends one attempt: the `fetch` option as it is, else `fetchWithDeadline`. */
-  readonly #fetch: (request: Request, timeLeft: number, stream: boolean) => Promise<Response>;
+  readonly #fetch: (request: Request, limits: RequestLimits) => Promise<Response>;
   readonly #headers: Record<string, string>;
 
   constructor(options: ClientOptions = {}) {
@@ -324,7 +327,7 @@ export class Core {
       "User-Agent": userAgent(),
       ...options.defaultHeaders,
     };
-    this.api = protectedClient(createClient<paths>({ baseUrl: this.baseURL, fetch: (req) => this.#fetch(req, this.timeout, false) }));
+    this.api = protectedClient(createClient<paths>({ baseUrl: this.baseURL, fetch: (req) => this.#fetch(req, { timeLeft: this.timeout, stream: false }) }));
   }
 
   /**
@@ -410,7 +413,11 @@ export class Core {
       let response: Response;
       try {
         current.request = new Request(base.clone(), { signal: current.controller.signal, redirect: "manual" });
-        response = await this.#fetch(current.request, timeLeft(), options.stream === true);
+        response = await this.#fetch(current.request, {
+          timeLeft: timeLeft(),
+          stream: options.stream === true,
+          streamPause: options.streamPause,
+        });
       } catch (err) {
         current.end();
         if (options.signal?.aborted) throw new APIUserAbortError();

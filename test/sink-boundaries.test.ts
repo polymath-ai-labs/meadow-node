@@ -69,7 +69,10 @@ const RULES: Rule[] = [
     kind: "display",
     what: "an inspect hook",
     pattern: /nodejs\.util\.inspect\.custom|Symbol\.for\s*\(/g,
-    allowed: { "display.ts": "installView" },
+    allowed: {
+      "display.ts": "installView",
+      "dispatcher.ts": "reads the runtime's global fetch dispatcher, Symbol.for(\"undici.globalDispatcher.1\"); no inspect hook",
+    },
   },
   {
     kind: "display",

@@ -109,7 +109,7 @@ A call's `headers` replace `defaultHeaders`, which replace the SDK's own `User-A
 
 The base URL, from the option or `MEADOW_BASE_URL`, must use `https`. Plain `http` is allowed only for `localhost`, `127.0.0.0/8` and `::1`, or with `allowInsecureHttp: true`. It may have a path, and no user name, password, query or fragment. A rejected base URL is never repeated in the error, which names only the rule. A custom HTTPS base URL receives your key: set it only to a host you trust.
 
-Pass `fetch` to send requests through your own `fetch`, such as one with a proxy.
+A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, such as `ProxyAgent` or `EnvHttpProxyAgent`, carries every call. The client only sets each request's header and body time limits on it, from the call's `timeout`. You can also pass `fetch` to send requests through your own `fetch`. A `fetch` you pass keeps its own time limits: Node.js's stops waiting for headers after 300 seconds.
 
 ## Sandboxes
 
@@ -213,7 +213,7 @@ When no response came back the error is `APIConnectionError`, or `APITimeoutErro
 
 ## Timeouts
 
-A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. A stream has no limit once its headers arrived. A call past its deadline throws `APITimeoutError`.
+A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. Once a stream's headers arrived, its deadline ends: an `execStream` body may then pause for its `timeout_seconds` plus 30 seconds between chunks, and a download stream for the runtime's own limit, 300 seconds on Node.js. A call past its deadline throws `APITimeoutError`.
 
 `waitRunning({ timeout, interval, signal })` polls every `interval` (1 second) for at most `timeout` (5 minutes). Each poll may take only the time left, and the pause before the next poll is cut to the time left. When the time runs out it throws `MeadowError` "The sandbox was still creating when the wait ended.", and never reports a sandbox as running after that.
 

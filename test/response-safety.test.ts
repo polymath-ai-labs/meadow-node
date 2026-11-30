@@ -362,7 +362,7 @@ describe("third-party notices ship with the package", () => {
     const notices = new URL("THIRD_PARTY_NOTICES.md", root);
     assert.ok(existsSync(notices));
     const text = readFileSync(notices, "utf8");
-    for (const name of ["openapi-typescript", "openapi-fetch", "openapi-typescript-helpers", "undici", "MIT License"]) assert.ok(text.includes(name), name);
+    for (const name of ["openapi-typescript", "openapi-fetch", "openapi-typescript-helpers", "MIT License"]) assert.ok(text.includes(name), name);
     const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8")) as { files: string[] };
     assert.ok(pkg.files.includes("THIRD_PARTY_NOTICES.md"));
   });
