@@ -1,3 +1,8 @@
+/**
+ * The transport under every call: options, credentials, headers, the
+ * deadline, retries and the response boundary. The resource classes describe
+ * each operation and hand it to `Core`, which sends it.
+ */
 import createClient, { type Client } from "openapi-fetch";
 import { guardStream, readAll, readErrorText, requestBytes } from "./body.js";
 import {
@@ -20,16 +25,31 @@ import { sentJSON, sentValues } from "./sent.js";
 import { DEFAULT_MAX_RETRIES, MAX_DELAY_MS, backoff, neverConnected, parseRetryAfter, retriesStatus, sleep } from "./retry.js";
 import { VERSION } from "./version.js";
 
+/** The hosted Meadow API. The client uses it when neither `baseURL` nor `MEADOW_BASE_URL` is set. */
 export const DEFAULT_BASE_URL = "https://api.usemeadow.ai";
+/** How long a call may take in total unless `timeout` is set: 60 seconds. */
 export const DEFAULT_TIMEOUT_MS = 60_000;
 /** The largest JSON response the client reads by default: 32 MiB, counted after decompression. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 32 << 20;
 /** The largest file `downloadFile` reads by default: 2 GiB. */
 export const DEFAULT_MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
-export { MAX_ERROR_BODY_BYTES } from "./body.js";
 
+/**
+ * A `fetch` the client sends every request with. It gets one `Request` and
+ * returns its `Response`. Pass one to route requests through a proxy or to
+ * record them in a test.
+ */
 export type Fetch = (input: Request) => Promise<Response>;
 
+/**
+ * The options of `new Meadow(options)`. Every option is optional: with none,
+ * the client reads `MEADOW_API_KEY` and `MEADOW_BASE_URL`.
+ *
+ * @example
+ * ```ts
+ * const client = new Meadow({ timeout: 20_000, maxRetries: 4 });
+ * ```
+ */
 export interface ClientOptions {
   /**
    * Defaults to `process.env.MEADOW_API_KEY`. The client needs this or
@@ -71,6 +91,15 @@ export interface ClientOptions {
   defaultHeaders?: Record<string, string> | undefined;
 }
 
+/**
+ * Options for one call, passed last to every method. Each one replaces the
+ * client's setting for that call only.
+ *
+ * @example
+ * ```ts
+ * await client.sandboxes.get(id, { timeout: 5_000, maxRetries: 0 });
+ * ```
+ */
 export interface RequestOptions {
   /** Milliseconds this call may take in total. */
   timeout?: number | undefined;
@@ -78,7 +107,7 @@ export interface RequestOptions {
   maxRetries?: number | undefined;
   /** Sent as `Idempotency-Key`. A random UUID is used on creates when you pass none. */
   idempotencyKey?: string | undefined;
-  /** Aborts the call. */
+  /** Aborts the call, also while a body is read. The call then throws `APIUserAbortError`. */
   signal?: AbortSignal | undefined;
   /**
    * Extra headers for this call. They replace the client's `defaultHeaders`
@@ -89,6 +118,7 @@ export interface RequestOptions {
   headers?: Record<string, string> | undefined;
 }
 
+/** What a resource method tells `Core.send` about one operation, on top of the caller's options. */
 export interface SendOptions extends RequestOptions {
   /** True when sending the call twice cannot do its work twice. */
   safe: boolean;
@@ -169,7 +199,7 @@ export function requestIDOf(value: unknown): string | null {
  * The User-Agent: the SDK version, then the runtime, its version, the OS and
  * the CPU architecture, such as `meadow-node/0.1.0 (node 22.12.0; linux x64)`.
  */
-export function userAgent(): string {
+function userAgent(): string {
   const proc = typeof process !== "undefined" ? process : undefined;
   const versions = (proc?.versions ?? {}) as Record<string, string | undefined>;
   const runtime = versions["bun"]
@@ -183,7 +213,7 @@ export function userAgent(): string {
   return `meadow-node/${VERSION} (${runtime}${platform})`;
 }
 
-/** A header name the client sets itself and no option may set. */
+/** Throws when `headers` sets `Authorization`, which only the client sets. `where` names the option for the message. */
 function refuseAuthorization(headers: Record<string, string> | undefined, where: HeaderOption): void {
   for (const name of Object.keys(headers ?? {})) {
     if (name.trim().toLowerCase() === "authorization") {
@@ -192,8 +222,42 @@ function refuseAuthorization(headers: Record<string, string> | undefined, where:
   }
 }
 
+/**
+ * The credential a client sends, from its options and the environment.
+ * A session token passed in code, even an empty one, means the client never
+ * falls back to an API key. Throws `MeadowError` when the credential is
+ * missing or empty, or when both are passed.
+ */
+function resolveCredential(options: ClientOptions, env: Record<string, string | undefined>): { credential: string; session: boolean } {
+  if (options.apiKey && options.sessionToken) {
+    throw new MeadowError("Pass apiKey or sessionToken to the client, not both.");
+  }
+  if (options.sessionToken !== undefined) {
+    if (!options.sessionToken) throw new MeadowError("The sessionToken option is empty. Pass apiKey or sessionToken with a value.");
+    return { credential: options.sessionToken, session: true };
+  }
+  if (options.apiKey === "") {
+    throw new MeadowError(
+      "The apiKey option is empty. Pass apiKey or sessionToken with a value, or leave apiKey out to read MEADOW_API_KEY.",
+    );
+  }
+  const apiKey = options.apiKey ?? env["MEADOW_API_KEY"];
+  if (!apiKey) {
+    throw new MeadowError(
+      "The MEADOW_API_KEY environment variable is missing or empty. Set it, or pass apiKey or sessionToken to the client.",
+    );
+  }
+  return { credential: apiKey, session: false };
+}
+
+/**
+ * Sends the requests of one client. Every resource method goes through
+ * `send`, either directly or through `api` (openapi-fetch with `fetchFor`).
+ * Code that uses the SDK never builds one: `new Meadow()` does.
+ */
 export class Core {
-  readonly #apiKey: string;
+  /** The API key or session token. Never printed: `Meadow` shows `[redacted]`. */
+  readonly #credential: string;
   /** True when the credential is a session token, not an API key. */
   readonly session: boolean;
   readonly baseURL: string;
@@ -207,20 +271,9 @@ export class Core {
 
   constructor(options: ClientOptions = {}) {
     const env = typeof process !== "undefined" ? process.env : {};
-    if (options.apiKey && options.sessionToken) {
-      throw new MeadowError("Pass apiKey or sessionToken to the client, not both.");
-    }
-    // A session token passed in code, even an empty one, means the client
-    // never falls back to an API key.
-    const session = options.sessionToken !== undefined;
-    const credential = session ? options.sessionToken : (options.apiKey ?? env["MEADOW_API_KEY"]);
-    if (!credential) {
-      throw new MeadowError(
-        "The MEADOW_API_KEY environment variable is missing or empty. Set it, or pass apiKey or sessionToken to the client.",
-      );
-    }
+    const { credential, session } = resolveCredential(options, env);
     refuseAuthorization(options.defaultHeaders, "defaultHeaders");
-    this.#apiKey = credential;
+    this.#credential = credential;
     this.session = session;
     this.baseURL = checkBaseURL(options.baseURL ?? (env["MEADOW_BASE_URL"] || DEFAULT_BASE_URL), options.allowInsecureHttp ?? false);
     this.timeout = options.timeout ?? DEFAULT_TIMEOUT_MS;
@@ -241,8 +294,12 @@ export class Core {
    * caller that reads the answer itself, such as a streamed command.
    */
   sentSecrets(url: string, json: unknown, options: RequestOptions = {}): string[] {
-    const headers = this.#headersFor(new Headers(), options);
-    return [this.#apiKey, ...sentValues({ url, headers, json })];
+    return this.#secretsOf(url, this.#headersFor(new Headers(), options), json);
+  }
+
+  /** The client's credential and every value of 8 or more characters in the URL, the headers and the JSON body. */
+  #secretsOf(url: string, headers: Headers, json: unknown): string[] {
+    return [this.#credential, ...sentValues({ url, headers, json })];
   }
 
   /** A `fetch` for openapi-fetch that applies the headers, the timeout and the retry rules of one call. */
@@ -250,7 +307,11 @@ export class Core {
     return (req) => this.send(req, options);
   }
 
-  /** A request built from a path and query on this client's base URL. */
+  /**
+   * A request for a path on this client's base URL, for the calls that do not
+   * go through openapi-fetch (file transfers and streams). Query values that
+   * are `undefined` are left out.
+   */
   request(method: string, path: string, init: { query?: Record<string, string | number | boolean | undefined>; body?: BodyInit; contentType?: string } = {}): Request {
     const url = new URL(this.baseURL + path);
     for (const [key, value] of Object.entries(init.query ?? {})) {
@@ -266,11 +327,19 @@ export class Core {
    * copy of the request body, every attempt, every wait between attempts and
    * every body read, error bodies included. Returns a 2xx response, or throws
    * the error class for the status, `APIConnectionError`,
-   * `APITimeoutError`, `RequestBodyError` or
+   * `APITimeoutError`, `APIUserAbortError`, `RequestBodyError` or
    * `ResponseTooLargeError`. An error built from an answer redacts what the
    * request sent (see `sentValues`). The caller's abort listener is removed
    * when the call ends, and for a stream when the body ends, fails or is
    * cancelled.
+   *
+   * Each attempt runs these steps:
+   *
+   * 1. Send. A failure is retried when the call is safe or never connected.
+   * 2. A 3xx is never followed: it throws.
+   * 3. A 2xx stream is returned with its body guarded; a 2xx JSON body is
+   *    read under the size limit. A failed read is retried when safe.
+   * 4. Any other status is read, then retried by the rules in `retry.ts` or thrown.
    */
   async send(original: Request, options: SendOptions): Promise<Response> {
     const maxRetries = options.maxRetries ?? this.maxRetries;
@@ -281,8 +350,9 @@ export class Core {
     const headers = this.#headersFor(original.headers, options);
     const bytes = await requestBytes(original, { deadline, signal: options.signal });
     const base = new Request(original.url, { method: original.method, headers, body: bytes, redirect: "manual" });
-    const secrets = [this.#apiKey, ...sentValues({ url: base.url, headers, json: sentJSON(bytes, headers.get("content-type")) })];
+    const secrets = this.#secretsOf(base.url, headers, sentJSON(bytes, headers.get("content-type")));
 
+    /** Waits before a retry. A wait that would pass the deadline waits out the time left, then throws `APITimeoutError`. */
     const pause = async (ms: number) => {
       const left = timeLeft();
       await sleep(Math.max(0, Math.min(ms, left)), options.signal);
@@ -293,31 +363,18 @@ export class Core {
       if (options.signal?.aborted) throw new APIUserAbortError();
       if (timeLeft() <= 0) throw new APITimeoutError();
       const canRetry = attempt < maxRetries;
-      const controller = new AbortController();
-      const onUserAbort = () => controller.abort(options.signal?.reason);
-      options.signal?.addEventListener("abort", onUserAbort, { once: true });
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort(TIMEOUT_REASON);
-      }, timeLeft());
-      let detached = false;
-      const done = () => {
-        if (detached) return;
-        detached = true;
-        clearTimeout(timer);
-        options.signal?.removeEventListener("abort", onUserAbort);
-      };
+      const current = startAttempt(timeLeft(), options.signal);
       const connectionError = (err: unknown) =>
-        timedOut ? new APITimeoutError(err) : new APIConnectionError(err);
+        current.timedOut ? new APITimeoutError(err) : new APIConnectionError(err);
 
+      // 1. Send.
       let response: Response;
       try {
-        response = await this.#fetch(new Request(base.clone(), { signal: controller.signal, redirect: "manual" }));
+        response = await this.#fetch(new Request(base.clone(), { signal: current.controller.signal, redirect: "manual" }));
       } catch (err) {
-        done();
+        current.end();
         if (options.signal?.aborted) throw new APIUserAbortError();
-        if (timedOut) throw new APITimeoutError(err);
+        if (current.timedOut) throw new APITimeoutError(err);
         if (canRetry && (options.safe || neverConnected(err))) {
           await pause(backoff(attempt));
           continue;
@@ -325,32 +382,17 @@ export class Core {
         throw connectionError(err);
       }
 
+      // 2. A redirect is never followed.
       if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
         const text = await readErrorText(response);
-        done();
-        if (timedOut) throw new APITimeoutError();
+        current.end();
+        if (current.timedOut) throw new APITimeoutError();
         throw redirectError(response.status, response.headers, parseBody(text), secrets);
       }
 
+      // 3. A success: a stream, or a body read whole.
       if (response.ok) {
-        if (options.stream) {
-          // The caller's signal stays connected while the body is read, so
-          // aborting it after the headers arrived still closes the body.
-          // The listener is removed when the body ends, fails or is cancelled.
-          clearTimeout(timer);
-          if (response.body === null) {
-            done();
-            return response;
-          }
-          const body = guardStream(response.body, {
-            limit: maxBytes,
-            onEnd: done,
-            onCancel: () => controller.abort(STREAM_CANCELLED),
-            signal: options.signal,
-            phase: options.phase ?? "stream",
-          });
-          return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
-        }
+        if (options.stream) return streamedResponse(response, current, maxBytes, options);
         try {
           const body = await readAll(response, maxBytes);
           return new Response(response.status === 204 ? null : body, {
@@ -363,26 +405,27 @@ export class Core {
             // Cancelling the reader is not enough on every Node.js version:
             // the undici in Node.js 22.0 keeps reading a chunked body after
             // it. Aborting the request closes the connection.
-            controller.abort(STREAM_CANCELLED);
+            current.controller.abort(STREAM_CANCELLED);
             throw err;
           }
           if (options.signal?.aborted) throw new APIUserAbortError();
-          if (timedOut) throw new APITimeoutError(err);
+          if (current.timedOut) throw new APITimeoutError(err);
           if (canRetry && options.safe) {
-            done();
+            current.end();
             await pause(backoff(attempt));
             continue;
           }
           throw connectionError(err);
         } finally {
-          done();
+          current.end();
         }
       }
 
+      // 4. An error status: retried by the rules in retry.ts, else thrown.
       const text = await readErrorText(response);
-      done();
+      current.end();
       if (options.signal?.aborted) throw new APIUserAbortError();
-      if (timedOut) throw new APITimeoutError();
+      if (current.timedOut) throw new APITimeoutError();
       const body = parseBody(text);
       const code = errorCode(body);
       if (canRetry && retriesStatus(response.status, options.safe, code, response.headers.get("x-should-retry"))) {
@@ -415,11 +458,74 @@ export class Core {
     const headers = new Headers(base);
     for (const [key, value] of Object.entries(this.#headers)) headers.set(key, value);
     for (const [key, value] of Object.entries(options.headers ?? {})) headers.set(key, value);
-    if (!options.noCredential) headers.set("Authorization", `Bearer ${this.#apiKey}`);
+    if (!options.noCredential) headers.set("Authorization", `Bearer ${this.#credential}`);
     if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
     if (!headers.has("Accept")) headers.set("Accept", options.stream ? "text/event-stream" : "application/json");
     return headers;
   }
+}
+
+/** One send of a request: its abort controller, its deadline timer and the caller's abort listener. */
+interface AttemptState {
+  /** Aborts this attempt's `fetch` and body. */
+  readonly controller: AbortController;
+  /** True once the deadline timer fired. */
+  readonly timedOut: boolean;
+  /** Stops the deadline timer and leaves the caller's listener in place, for a streamed body. */
+  stopTimer(): void;
+  /** Stops the timer and removes the caller's listener. Safe to call more than once. */
+  end(): void;
+}
+
+/**
+ * Starts one attempt: a controller that the caller's `signal` and a timer of
+ * `timeLeft` milliseconds both abort.
+ */
+function startAttempt(timeLeft: number, signal: AbortSignal | undefined): AttemptState {
+  const controller = new AbortController();
+  const onUserAbort = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", onUserAbort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(TIMEOUT_REASON);
+  }, timeLeft);
+  let ended = false;
+  return {
+    controller,
+    get timedOut() {
+      return timedOut;
+    },
+    stopTimer: () => clearTimeout(timer),
+    end: () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onUserAbort);
+    },
+  };
+}
+
+/**
+ * A 2xx response whose body streams. The deadline ends here, once the headers
+ * arrived. The caller's signal stays connected while the body is read, so
+ * aborting it later still closes the body. The listener is removed when the
+ * body ends, fails or is cancelled.
+ */
+function streamedResponse(response: Response, attempt: AttemptState, maxBytes: number, options: SendOptions): Response {
+  attempt.stopTimer();
+  if (response.body === null) {
+    attempt.end();
+    return response;
+  }
+  const body = guardStream(response.body, {
+    limit: maxBytes,
+    onEnd: attempt.end,
+    onCancel: () => attempt.controller.abort(STREAM_CANCELLED),
+    signal: options.signal,
+    phase: options.phase ?? "stream",
+  });
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "[::1]"]);
@@ -433,7 +539,7 @@ function isLoopback(hostname: string): boolean {
  * The same rules apply to `MEADOW_BASE_URL`. The error never repeats the
  * value, which may hold a credential.
  */
-export function checkBaseURL(raw: string, allowInsecureHttp = false): string {
+function checkBaseURL(raw: string, allowInsecureHttp = false): string {
   let url: URL;
   try {
     url = new URL(raw);
@@ -472,6 +578,6 @@ function errorCode(body: unknown): string | undefined {
   return typeof err?.code === "string" ? err.code : undefined;
 }
 
-export function newIdempotencyKey(): string {
+function newIdempotencyKey(): string {
   return globalThis.crypto.randomUUID();
 }

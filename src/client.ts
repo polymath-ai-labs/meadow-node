@@ -14,30 +14,66 @@ import { Sandboxes } from "./resources/sandboxes.js";
 import { Usage } from "./resources/usage.js";
 
 /**
- * The Meadow API client. It reads `MEADOW_API_KEY`, and `MEADOW_BASE_URL`
- * when set (default `https://api.usemeadow.ai`). Pass `sessionToken` in
- * place of a key to call as a signed-in person.
+ * The Meadow API client. Each property is one group of operations, such as
+ * `client.sandboxes` or `client.keys`.
+ *
+ * With no options it reads `MEADOW_API_KEY`, and `MEADOW_BASE_URL` when set
+ * (default `https://api.usemeadow.ai`). Pass `sessionToken` in place of a key
+ * to call as a signed-in person, which the `members`, `invites` and `me`
+ * calls need.
  *
  * Model calls go through the official OpenAI and Anthropic SDKs with
  * Meadow's base URL. This client covers the rest: sandboxes, images,
  * projects, keys, provider keys, usage, budgets, the audit log, and the
  * people, invites and access requests.
+ *
+ * `console.log(client)` and `JSON.stringify(client)` show the credential as
+ * `[redacted]` and only the origin of the base URL.
+ *
+ * @example
+ * ```ts
+ * import Meadow from "meadow-node";
+ *
+ * const client = new Meadow(); // reads MEADOW_API_KEY
+ * for await (const sandbox of client.sandboxes.list({ status: "running" })) {
+ *   console.log(sandbox.id);
+ * }
+ * ```
  */
 export class Meadow {
+  /** Sandboxes: create, list, read, update and delete them, run commands, and move files. */
   readonly sandboxes: Sandboxes;
+  /** Images built from a registry image or a Dockerfile, and their build contexts. */
   readonly images: Images;
+  /** Projects and the people added to them. */
   readonly projects: Projects;
+  /** API keys: mint, list, read, update, rotate and revoke them. */
   readonly keys: Keys;
+  /** The vendor credentials Meadow stores for the account. */
   readonly providerKeys: ProviderKeys;
+  /** Usage totals, per-call records, list prices and retention. */
   readonly usage: Usage;
+  /** The spending limits of the account and of each project. */
   readonly budgets: Budgets;
+  /** The audit log of changes made through the API. */
   readonly auditLogs: AuditLogs;
+  /** The people in the account. Needs a session token. */
   readonly members: Members;
+  /** Invites to the account. Needs a session token, except `getLink`. */
   readonly invites: Invites;
+  /** The signed-in person and their preferences. Needs a session token. */
   readonly me: Me;
+  /** The public form to ask for access. Needs no credential. */
   readonly accessRequests: AccessRequests;
   readonly #core: Core;
 
+  /**
+   * @param options - The credential, base URL, timeout, retries, size limits,
+   *   `fetch` and default headers. All are optional.
+   * @throws {MeadowError} When no credential is found, both `apiKey` and
+   *   `sessionToken` are passed, the base URL breaks a rule (see
+   *   `ClientOptions.baseURL`), or `defaultHeaders` sets `Authorization`.
+   */
   constructor(options: ClientOptions = {}) {
     this.#core = new Core(options);
     this.sandboxes = new Sandboxes(this.#core);
@@ -63,14 +99,17 @@ export class Meadow {
     );
   }
 
+  /** The base URL every call goes to, without a trailing `/`. */
   get baseURL(): string {
     return this.#core.baseURL;
   }
 
+  /** Milliseconds a call may take in total, unless the call sets its own `timeout`. */
   get timeout(): number {
     return this.#core.timeout;
   }
 
+  /** Retries after the first send, unless the call sets its own `maxRetries`. */
   get maxRetries(): number {
     return this.#core.maxRetries;
   }

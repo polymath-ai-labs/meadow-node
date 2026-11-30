@@ -45,6 +45,18 @@ describe("session token", () => {
     assert.throws(() => new Meadow({ sessionToken: "" }), (e: unknown) => e instanceof MeadowError && /apiKey or sessionToken/.test(e.message));
   });
 
+  it("an empty sessionToken is named in the error", () => {
+    assert.throws(() => new Meadow({ sessionToken: "" }), (e: unknown) => e instanceof MeadowError && /^The sessionToken option is empty\./.test(e.message));
+  });
+
+  it("an empty apiKey is named in the error, even with MEADOW_API_KEY set", () => {
+    process.env["MEADOW_API_KEY"] = "mdw_env_0000000000000000";
+    assert.throws(
+      () => new Meadow({ apiKey: "" }),
+      (e: unknown) => e instanceof MeadowError && /^The apiKey option is empty\..*apiKey or sessionToken/.test(e.message),
+    );
+  });
+
   it("names both options when neither is set", () => {
     assert.throws(() => new Meadow(), (e: unknown) => e instanceof MeadowError && /apiKey or sessionToken/.test(e.message));
   });
