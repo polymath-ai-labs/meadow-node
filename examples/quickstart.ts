@@ -1,3 +1,9 @@
+// The README quickstart with the smallest sandbox size and a status check.
+// It creates one sandbox and deletes it at the end (`await using`).
+//
+//   npm ci && npm run build:examples
+//   MEADOW_API_KEY=mdw_... node dist-examples/examples/quickstart.js
+
 import Meadow from "meadow-node";
 
 const client = new Meadow(); // reads MEADOW_API_KEY, and MEADOW_BASE_URL when set

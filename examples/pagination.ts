@@ -1,3 +1,9 @@
+// Lists every running sandbox with `for await`, then the images one page at
+// a time. It creates nothing.
+//
+//   npm ci && npm run build:examples
+//   MEADOW_API_KEY=mdw_... node dist-examples/examples/pagination.js
+
 import Meadow from "meadow-node";
 
 const client = new Meadow();
