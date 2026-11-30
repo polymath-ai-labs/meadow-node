@@ -235,8 +235,8 @@ Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFil
 - Every response passes one boundary that protects it at any depth, sandbox labels and pages included. Fields that carry a credential are readable (`key.secret`) and left out of `JSON.stringify`, `console.log` and `util.inspect`, which show `[redacted]`:
   - `secret` on `keys.create` and `keys.rotate`, typed `CreatedKey` and `RotatedKey`
   - `webhook_secret` on projects
-  - `username` and `private_key` on `sandboxes.createSshAccess`
-  - `url` and `headers` on `sandboxes.getPort`
+  - `username` and `private_key` on `sandboxes.createSSHAccess`
+  - `url` and `headers` on `sandboxes.getPortAccess`
   - `secret`, `webhook_secret`, `private_key`, `password` and `credentials` at any depth of any response
   - `stdout` and `stderr` of a command, and the `data` of a streamed `stdout` or `stderr` event, which print as their length.
 
@@ -251,20 +251,20 @@ Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFil
 
 | Group | Methods |
 | --- | --- |
-| `client.sandboxes` | `create`, `route`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPort`, `createSshAccess`, `waitRunning` |
+| `client.sandboxes` | `create`, `previewRoute`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPortAccess`, `createSSHAccess`, `waitRunning` |
 | `client.images` | `create`, `list`, `get`, `delete`, `createBuildContext` |
 | `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
 | `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
-| `client.providerKeys` | `list`, `put`, `verify`, `delete` |
+| `client.providerKeys` | `list`, `set`, `verify`, `delete` |
 | `client.usage` | `get`, `listRequests`, `getPricing`, `getRetention` |
-| `client.budgets` | `get`, `put`, `delete` for the account budget; `getProject`, `putProject`, `deleteProject` for a project's |
+| `client.budgets` | `get`, `set`, `delete` for the account budget; `getProject`, `setProject`, `deleteProject` for a project's |
 | `client.auditLogs` | `list` |
 | `client.members` | `list`, `update`, `remove` (session token) |
 | `client.invites` | `list`, `create`, `revoke`, `accept` (session token); `getLink` (no key) |
-| `client.me` | `get`, `getPreferences`, `putPreferences` (session token) |
+| `client.me` | `get`, `getPreferences`, `setPreferences` (session token) |
 | `client.accessRequests` | `create` (no key) |
 
-Every method has TSDoc, which your editor shows. `sandboxes.route(body)` takes the body of `create` and shows the vendors a create would try, in order, without creating anything or calling a vendor. `providerKeys.verify(provider)` checks a stored vendor credential again. The method names are the same in the Python and Go SDKs, in each language's casing: `client.sandboxes.createSshAccess` here is `client.sandboxes.create_ssh_access` in Python and `client.Sandboxes.CreateSSHAccess` in Go.
+Every method has TSDoc, which your editor shows. `sandboxes.previewRoute(body)` takes the body of `create` and shows the vendors a create would try, in order, without creating anything or calling a vendor. `providerKeys.verify(provider)` checks a stored vendor credential again. The method names are the same in the Python and Go SDKs, in each language's casing: `client.sandboxes.createSSHAccess` here is `client.sandboxes.create_ssh_access` in Python and `client.Sandboxes.CreateSSHAccess` in Go.
 
 Request and response objects use the API's field names, such as `timeout_seconds` and `exit_code`. Their types come from the OpenAPI spec and are exported: `SandboxData`, `SandboxCreate`, `ExecResult`, `Image`, `Key` and the rest. The full set is the `components` type.
 

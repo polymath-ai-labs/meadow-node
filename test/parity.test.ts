@@ -66,7 +66,7 @@ describe("one name per operation", () => {
     const c = client(async () => reply(200, {}));
     const has = (o: object, name: string) => typeof (o as Record<string, unknown>)[name] === "function";
     assert.ok(has(c.sandboxes, "update"));
-    assert.ok(has(c.sandboxes, "createSshAccess"));
+    assert.ok(has(c.sandboxes, "createSSHAccess"));
     assert.ok(!has(c.sandboxes, "createSsh"));
     assert.ok(!has(c.sandboxes, "retrieve"));
     assert.ok(has(c.sandboxes, "waitRunning"));
@@ -74,7 +74,35 @@ describe("one name per operation", () => {
     assert.ok(!has(c.images, "uploadBuildContext"));
     assert.ok(has(c.keys, "getCurrent"));
     assert.ok(!has(c.keys, "current"));
-    for (const name of ["get", "put", "delete", "getProject", "putProject", "deleteProject"]) assert.ok(has(c.budgets, name), name);
+    for (const name of ["get", "set", "delete", "getProject", "setProject", "deleteProject"]) assert.ok(has(c.budgets, name), name);
+  });
+
+  it("uses the release names, the same in every Meadow SDK, and not the old ones", () => {
+    const c = client(async () => reply(200, {}));
+    const has = (o: object, name: string) => typeof (o as Record<string, unknown>)[name] === "function";
+    const renamed: [object, string, string][] = [
+      [c.sandboxes, "getPortAccess", "getPort"],
+      [c.sandboxes, "previewRoute", "route"],
+      [c.sandboxes, "createSSHAccess", "createSshAccess"],
+      [c.budgets, "set", "put"],
+      [c.budgets, "setProject", "putProject"],
+      [c.me, "setPreferences", "putPreferences"],
+      [c.providerKeys, "set", "put"],
+    ];
+    for (const [group, name, old] of renamed) {
+      assert.ok(has(group, name), name);
+      assert.ok(!has(group, old), old);
+    }
+  });
+
+  it("names no method put: a write that replaces a resource is set", () => {
+    const c = client(async () => reply(200, {})) as unknown as Record<string, object>;
+    const groups = Object.entries(c).filter(([, resource]) => typeof resource === "object" && resource !== null);
+    assert.equal(groups.length, 12);
+    for (const [group, resource] of groups) {
+      const methods = Object.getOwnPropertyNames(Object.getPrototypeOf(resource));
+      assert.deepEqual(methods.filter((m) => /^put/.test(m)), [], group);
+    }
   });
 
   it("exports the error classes and not the internal helpers", () => {

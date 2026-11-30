@@ -1,5 +1,5 @@
 import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
-import type { MeData, UserPreferences, UserPreferencesWrite } from "../types.js";
+import type { CurrentUser, UserPreferences, UserPreferencesWrite } from "../types.js";
 
 /**
  * `/v1/me`: the signed-in person. Reach it as `client.me`.
@@ -16,7 +16,7 @@ export class Me {
   }
 
   /** Reads the signed-in person, their memberships and the invites they can accept. */
-  async get(options: RequestOptions = {}): Promise<WithRequestID<MeData>> {
+  async get(options: RequestOptions = {}): Promise<WithRequestID<CurrentUser>> {
     const { data } = await this.#core.api.GET("/v1/me", { fetch: this.#core.fetchFor({ ...options, safe: true }) });
     return withRequestID(data!);
   }
@@ -33,7 +33,7 @@ export class Me {
    * @param body - The new document. Fields left out are cleared.
    * @returns The preferences as stored.
    */
-  async putPreferences(body: UserPreferencesWrite, options: RequestOptions = {}): Promise<WithRequestID<UserPreferences>> {
+  async setPreferences(body: UserPreferencesWrite, options: RequestOptions = {}): Promise<WithRequestID<UserPreferences>> {
     const { data } = await this.#core.api.PUT("/v1/me/preferences", {
       body,
       fetch: this.#core.fetchFor({ ...options, safe: true }),

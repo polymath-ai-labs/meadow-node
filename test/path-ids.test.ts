@@ -49,8 +49,8 @@ const METHODS: Method[] = [
   { name: "sandboxes.uploadFile", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.uploadFile(a!, "/tmp/x", "x") },
   { name: "sandboxes.downloadFile", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFile(a!, "/tmp/x") },
   { name: "sandboxes.downloadFileStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFileStream(a!, "/tmp/x") },
-  { name: "sandboxes.getPort", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getPort(a!, 8080) },
-  { name: "sandboxes.createSshAccess", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.createSshAccess(a!) },
+  { name: "sandboxes.getPortAccess", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getPortAccess(a!, 8080) },
+  { name: "sandboxes.createSSHAccess", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.createSSHAccess(a!) },
   { name: "sandboxes.waitRunning", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.waitRunning(a!) },
   { name: "images.get", params: ["imageId"], call: (c, [a]) => c.images.get(a!) },
   { name: "images.delete", params: ["imageId"], call: (c, [a]) => c.images.delete(a!) },
@@ -61,10 +61,10 @@ const METHODS: Method[] = [
   { name: "keys.update", params: ["keyId"], call: (c, [a]) => c.keys.update(a!, {} as never) },
   { name: "keys.rotate", params: ["keyId"], call: (c, [a]) => c.keys.rotate(a!) },
   { name: "keys.revoke", params: ["keyId"], call: (c, [a]) => c.keys.revoke(a!) },
-  { name: "providerKeys.put", params: ["provider"], call: (c, [a]) => c.providerKeys.put(a as never, { credentials: {} } as never) },
+  { name: "providerKeys.set", params: ["provider"], call: (c, [a]) => c.providerKeys.set(a as never, { credentials: {} } as never) },
   { name: "providerKeys.delete", params: ["provider"], call: (c, [a]) => c.providerKeys.delete(a as never) },
   { name: "budgets.getProject", params: ["projectId"], call: (c, [a]) => c.budgets.getProject(a!) },
-  { name: "budgets.putProject", params: ["projectId"], call: (c, [a]) => c.budgets.putProject(a!, {} as never) },
+  { name: "budgets.setProject", params: ["projectId"], call: (c, [a]) => c.budgets.setProject(a!, {} as never) },
   { name: "budgets.deleteProject", params: ["projectId"], call: (c, [a]) => c.budgets.deleteProject(a!) },
   { name: "providerKeys.verify", params: ["provider"], call: (c, [a]) => c.providerKeys.verify(a as never) },
   { name: "projects.listMembers", params: ["projectId"], call: (c, [a]) => Promise.resolve(c.projects.listMembers(a!)) },
@@ -122,7 +122,7 @@ describe("path ids", () => {
   it("refuses a port outside 1 to 65535 before any request", async () => {
     const { c, seen } = recording();
     for (const port of [0, -1, 65536, 1.5, Number.NaN]) {
-      await assert.rejects(c.sandboxes.getPort(GOOD, port), MeadowError);
+      await assert.rejects(c.sandboxes.getPortAccess(GOOD, port), MeadowError);
     }
     assert.equal(seen.length, 0);
   });

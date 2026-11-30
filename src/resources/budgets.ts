@@ -3,8 +3,8 @@ import { pathId } from "../ids.js";
 import type { Budget, BudgetWrite } from "../types.js";
 
 /**
- * Spending limits. `get`, `put` and `delete` act on the account budget
- * (`/v1/budget`); `getProject`, `putProject` and `deleteProject` act on one
+ * Spending limits. `get`, `set` and `delete` act on the account budget
+ * (`/v1/budget`); `getProject`, `setProject` and `deleteProject` act on one
  * project's (`/v1/projects/{project_id}/budget`). Reach it as `client.budgets`.
  *
  * Every call here is safe to repeat, so a 5xx or a lost connection is retried.
@@ -33,7 +33,7 @@ export class Budgets {
    * @param body - `limit_usd`, `reset_interval`, and the alert and limit settings.
    * @returns The budget as stored.
    */
-  async put(body: BudgetWrite, options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
+  async set(body: BudgetWrite, options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
     const { data } = await this.#core.api.PUT("/v1/budget", { body, fetch: this.#core.fetchFor({ ...options, safe: true }) });
     return withRequestID(data!);
   }
@@ -64,7 +64,7 @@ export class Budgets {
    * @param body - `limit_usd`, `reset_interval`, and the alert and limit settings.
    * @returns The budget as stored.
    */
-  async putProject(projectId: string, body: BudgetWrite, options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
+  async setProject(projectId: string, body: BudgetWrite, options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
     const { data } = await this.#core.api.PUT("/v1/projects/{project_id}/budget", {
       params: { path: { project_id: pathId(projectId, "projectId") } },
       body,

@@ -59,7 +59,7 @@ describe("server errors redact what the request sent", () => {
       reply(400, { error: { type: "invalid_request", code: "credential_rejected", message: `Daytona refused ${VENDOR_TOKEN}`, param: VENDOR_TOKEN } }),
     );
     const err = await client(fetch)
-      .providerKeys.put("daytona", { credentials: { api_key: VENDOR_TOKEN } })
+      .providerKeys.set("daytona", { credentials: { api_key: VENDOR_TOKEN } })
       .catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError, String(err));
     assert.equal(err.message, "Daytona refused [redacted]");
