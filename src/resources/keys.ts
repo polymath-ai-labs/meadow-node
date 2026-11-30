@@ -1,4 +1,4 @@
-import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, withRequestID } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { pathId } from "../ids.js";
 import { CursorPage, PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
@@ -19,7 +19,7 @@ export class Keys {
   async create(body: KeyCreate, options: RequestOptions = {}): Promise<WithRequestID<CreatedKey>> {
     const { data } = await this.#core.api.POST("/v1/keys", {
       body,
-      fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: options.idempotencyKey ?? newIdempotencyKey() }),
+      fetch: this.#core.fetchFor({ ...options, safe: false, idempotencyKey: this.#core.idempotencyKeyFor(options) }),
     });
     return withRequestID(protect(data as CreatedKey));
   }

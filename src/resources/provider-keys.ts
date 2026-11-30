@@ -31,6 +31,20 @@ export class ProviderKeys {
     return withRequestID(protect(data!));
   }
 
+  /**
+   * Checks the stored credential with the vendor again. When the vendor
+   * accepts it, `verified_at` becomes now. When it refuses, the call is 400
+   * `provider_credentials_rejected` and the stored credential is left as it
+   * was. Needs the `admin` scope.
+   */
+  async verify(provider: ProviderSlug, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
+    const { data } = await this.#core.api.POST("/v1/provider-keys/{provider}/verify", {
+      params: { path: { provider: pathId(provider, "provider") as ProviderSlug } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(protect(data!));
+  }
+
   async delete(provider: ProviderSlug, options: RequestOptions = {}): Promise<void> {
     await this.#core.api.DELETE("/v1/provider-keys/{provider}", {
       params: { path: { provider: pathId(provider, "provider") as ProviderSlug } },

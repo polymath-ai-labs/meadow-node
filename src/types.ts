@@ -44,6 +44,24 @@ export type BudgetWrite = Schemas["BudgetWrite"];
 export type BudgetEvent = Schemas["BudgetEvent"];
 export type AuditLog = Schemas["AuditLog"];
 export type KeyRotate = Schemas["KeyRotate"];
+export type SandboxRoute = Schemas["SandboxRoute"];
+export type PricingTable = Schemas["PricingTable"];
+export type Retention = Schemas["Retention"];
+export type ProjectMember = Schemas["ProjectMember"];
+export type Role = Schemas["Role"];
+export type Member = Schemas["Member"];
+export type MemberUpdate = Schemas["MemberUpdate"];
+export type Invite = Schemas["Invite"];
+export type InviteCreate = Schemas["InviteCreate"];
+export type InviteLink = Schemas["InviteLink"];
+export type OpenInvite = Schemas["OpenInvite"];
+/** `me.get()`: the signed-in person. Named like `SandboxData`, since `Me` is the resource class. */
+export type MeData = Schemas["Me"];
+export type Membership = Schemas["Membership"];
+export type UserPreferences = Schemas["UserPreferences"];
+export type UserPreferencesWrite = Schemas["UserPreferencesWrite"];
+export type AccessRequestCreate = Schemas["AccessRequestCreate"];
+export type AccessRequestReceived = Schemas["AccessRequestReceived"];
 /** `keys.create`: the key with its `secret`, shown once. */
 export type CreatedKey = operations["createKey"]["responses"][201]["content"]["application/json"];
 /** `keys.rotate`: the key with its new `secret`, shown once. */

@@ -9,6 +9,8 @@ import {
   ResponseTooLargeError,
   STREAM_CANCELLED,
   TIMEOUT_REASON,
+  type HeaderOption,
+  authorizationHeaderError,
   errorFor,
   redirectError,
 } from "./errors.js";
@@ -29,8 +31,18 @@ export { MAX_ERROR_BODY_BYTES } from "./body.js";
 export type Fetch = (input: Request) => Promise<Response>;
 
 export interface ClientOptions {
-  /** Defaults to `process.env.MEADOW_API_KEY`. Required. */
+  /**
+   * Defaults to `process.env.MEADOW_API_KEY`. The client needs this or
+   * `sessionToken`, not both.
+   */
   apiKey?: string | undefined;
+  /**
+   * A signed-in person's session token, sent as `Authorization: Bearer` in
+   * place of an API key. The People calls (`members`, `invites`, `me`) need
+   * one: an API key gets 403 `scope_missing` there. With it set,
+   * `MEADOW_API_KEY` is not read. No environment variable sets it.
+   */
+  sessionToken?: string | undefined;
   /**
    * Defaults to `process.env.MEADOW_BASE_URL`, then `https://api.usemeadow.ai`.
    * It must use `https`. Plain `http` is allowed for a loopback host
@@ -51,7 +63,11 @@ export interface ClientOptions {
   maxDownloadBytes?: number | undefined;
   /** A `fetch` to send requests with, such as one with a proxy. Defaults to the global `fetch`. */
   fetch?: Fetch | undefined;
-  /** Headers sent on every request. */
+  /**
+   * Headers sent on every request. They replace the SDK's own `User-Agent`
+   * and `Accept`, and a call's `headers` replace them. They cannot set
+   * `Authorization`: the client throws when they do.
+   */
   defaultHeaders?: Record<string, string> | undefined;
 }
 
@@ -64,7 +80,12 @@ export interface RequestOptions {
   idempotencyKey?: string | undefined;
   /** Aborts the call. */
   signal?: AbortSignal | undefined;
-  /** Extra headers for this call. */
+  /**
+   * Extra headers for this call. They replace the client's `defaultHeaders`
+   * and the SDK's own. They cannot set `Authorization`: the call throws
+   * before it sends anything. `idempotencyKey` wins over an
+   * `Idempotency-Key` header.
+   */
   headers?: Record<string, string> | undefined;
 }
 
@@ -77,6 +98,8 @@ export interface SendOptions extends RequestOptions {
   maxBytes?: number;
   /** For a stream: what the body is, which picks the fixed message a read failure gets. */
   phase?: "stream" | "download";
+  /** The operation needs no credential: the call sends no `Authorization` header. */
+  noCredential?: boolean;
 }
 
 type Method = "GET" | "PUT" | "POST" | "DELETE" | "PATCH";
@@ -160,8 +183,19 @@ export function userAgent(): string {
   return `meadow-node/${VERSION} (${runtime}${platform})`;
 }
 
+/** A header name the client sets itself and no option may set. */
+function refuseAuthorization(headers: Record<string, string> | undefined, where: HeaderOption): void {
+  for (const name of Object.keys(headers ?? {})) {
+    if (name.trim().toLowerCase() === "authorization") {
+      throw authorizationHeaderError(where);
+    }
+  }
+}
+
 export class Core {
   readonly #apiKey: string;
+  /** True when the credential is a session token, not an API key. */
+  readonly session: boolean;
   readonly baseURL: string;
   readonly timeout: number;
   readonly maxRetries: number;
@@ -173,13 +207,18 @@ export class Core {
 
   constructor(options: ClientOptions = {}) {
     const env = typeof process !== "undefined" ? process.env : {};
-    const apiKey = options.apiKey ?? env["MEADOW_API_KEY"];
-    if (!apiKey) {
+    if (options.apiKey && options.sessionToken) {
+      throw new MeadowError("Pass apiKey or sessionToken to the client, not both.");
+    }
+    const credential = options.sessionToken || (options.apiKey ?? env["MEADOW_API_KEY"]);
+    if (!credential) {
       throw new MeadowError(
-        "The MEADOW_API_KEY environment variable is missing or empty. Set it, or pass apiKey to the client.",
+        "The MEADOW_API_KEY environment variable is missing or empty. Set it, or pass apiKey or sessionToken to the client.",
       );
     }
-    this.#apiKey = apiKey;
+    refuseAuthorization(options.defaultHeaders, "defaultHeaders");
+    this.#apiKey = credential;
+    this.session = Boolean(options.sessionToken);
     this.baseURL = checkBaseURL(options.baseURL ?? (env["MEADOW_BASE_URL"] || DEFAULT_BASE_URL), options.allowInsecureHttp ?? false);
     this.timeout = options.timeout ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
@@ -187,9 +226,8 @@ export class Core {
     this.maxDownloadBytes = options.maxDownloadBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
     this.#fetch = options.fetch ?? ((req) => globalThis.fetch(req));
     this.#headers = {
-      ...options.defaultHeaders,
-      Authorization: `Bearer ${apiKey}`,
       "User-Agent": userAgent(),
+      ...options.defaultHeaders,
     };
     this.api = protectedClient(createClient<paths>({ baseUrl: this.baseURL, fetch: (req) => this.#fetch(req) }));
   }
@@ -355,10 +393,21 @@ export class Core {
     }
   }
 
-  #headersFor(base: Headers, options: RequestOptions & { stream?: boolean }): Headers {
+  /**
+   * The `Idempotency-Key` a create sends: the caller's, else a new UUID. A
+   * session token gets none of its own, because the API refuses the header
+   * on a session (400 `header_invalid`).
+   */
+  idempotencyKeyFor(options: RequestOptions): string | undefined {
+    return options.idempotencyKey ?? (this.session ? undefined : newIdempotencyKey());
+  }
+
+  #headersFor(base: Headers, options: RequestOptions & { stream?: boolean; noCredential?: boolean }): Headers {
+    refuseAuthorization(options.headers, "headers");
     const headers = new Headers(base);
     for (const [key, value] of Object.entries(this.#headers)) headers.set(key, value);
     for (const [key, value] of Object.entries(options.headers ?? {})) headers.set(key, value);
+    if (!options.noCredential) headers.set("Authorization", `Bearer ${this.#apiKey}`);
     if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
     if (!headers.has("Accept")) headers.set("Accept", options.stream ? "text/event-stream" : "application/json");
     return headers;

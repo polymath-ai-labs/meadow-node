@@ -351,7 +351,7 @@ export const TIMEOUT_REASON = new MeadowError("The call's deadline passed.");
 export const STREAM_CANCELLED = new MeadowError("The stream was cancelled.");
 
 /** The path parameters an id is checked for. */
-export type IdParam = "sandboxId" | "execId" | "imageId" | "projectId" | "keyId" | "provider";
+export type IdParam = "sandboxId" | "execId" | "imageId" | "projectId" | "keyId" | "provider" | "userId" | "inviteId" | "token";
 
 /** An id failed the path check. The message names the parameter and never the value. */
 export function invalidIdError(param: IdParam): MeadowError {
@@ -373,6 +373,14 @@ export function sandboxStateError(status: unknown, reason: unknown): MeadowError
 /** A wait for a sandbox to run ended while it was still creating. */
 export function sandboxWaitTimeoutError(): MeadowError {
   return new MeadowError("The sandbox was still creating when the wait ended.");
+}
+
+/** The options that add headers to a request. */
+export type HeaderOption = "defaultHeaders" | "headers";
+
+/** `defaultHeaders` or a call's `headers` tried to set `Authorization`. Nothing was sent. */
+export function authorizationHeaderError(option: HeaderOption): MeadowError {
+  return new MeadowError(`The ${option} option cannot set Authorization: the client sends its own key or session token.`);
 }
 
 /** `getNextPage` was called on the last page. */

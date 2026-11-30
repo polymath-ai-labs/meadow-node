@@ -1,4 +1,4 @@
-import { type Core, type RequestOptions, newIdempotencyKey, type WithRequestID, withRequestID } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { bufferedJSON } from "../body.js";
 import { pathId } from "../ids.js";
 import { protect } from "../protect.js";
@@ -25,7 +25,7 @@ export class Images {
     const { data } = await this.#core.api.POST("/v1/images", {
       params: { query: { wait, wait_timeout_seconds } },
       body,
-      fetch: this.#core.fetchFor({ ...options, timeout, safe: false, idempotencyKey: options.idempotencyKey ?? newIdempotencyKey() }),
+      fetch: this.#core.fetchFor({ ...options, timeout, safe: false, idempotencyKey: this.#core.idempotencyKeyFor(options) }),
     });
     return withRequestID(data as Image);
   }
