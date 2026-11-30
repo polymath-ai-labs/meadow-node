@@ -145,9 +145,10 @@ export function tinyBuildContext(): Uint8Array {
     assert.ok(err instanceof NotFoundError, String(err));
     assert.ok(err.requestID, "the 404 has no request id");
     const head = err.code ? `404 ${err.code}: ` : "404: ";
-    assert.ok(err.message.startsWith(head), err.message);
-    assert.ok(err.message.endsWith(` (request_id: ${err.requestID})`), err.message);
-    console.log(`404 text: ${err.message}`);
+    const text = String(err);
+    assert.ok(text.startsWith(`NotFoundError: ${head}${err.message}`), text);
+    assert.ok(text.endsWith(` (request_id: ${err.requestID})`), text);
+    console.log(`404 text: ${text}`);
   });
 
   it("projects create and update, and a project budget put, getProject, deleteProject", async () => {
@@ -256,6 +257,6 @@ export function tinyBuildContext(): Uint8Array {
   it("errors from the live API are APIStatusError with the shared text", async () => {
     const err = await client.sandboxes.update(`sbx_${"0".repeat(24)}`, { network: {} }).catch((e: unknown) => e);
     assert.ok(err instanceof APIStatusError, String(err));
-    assert.match(err.message, /^\d{3}( [a-z_]+)?: .+ \(request_id: .+\)$/);
+    assert.match(String(err), /^[A-Za-z]+Error: \d{3}( [a-z_]+)?: .+ \(request_id: .+\)$/);
   });
 });

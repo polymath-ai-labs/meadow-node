@@ -62,7 +62,8 @@ describe("server errors redact what the request sent", () => {
       .providerKeys.put("daytona", { credentials: { api_key: VENDOR_TOKEN } })
       .catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError, String(err));
-    assert.equal(err.message, "400 credential_rejected: Daytona refused [redacted]");
+    assert.equal(err.message, "Daytona refused [redacted]");
+    assert.equal(String(err), "BadRequestError: 400 credential_rejected: Daytona refused [redacted]");
     assert.equal(err.param, "[redacted]");
     assertHidden(err, VENDOR_TOKEN, true);
   });
@@ -73,7 +74,7 @@ describe("server errors redact what the request sent", () => {
       .images.create({ dockerfile: "FROM private.example/base", registry_auth: { username: "bob", password: REGISTRY_PASSWORD } })
       .catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError, String(err));
-    assert.equal(err.message, "400: login failed for user bob with [redacted]");
+    assert.equal(String(err), "BadRequestError: 400: login failed for user bob with [redacted]");
   });
 
   it("a header value and a query value echoed in an error are redacted", async () => {
@@ -84,10 +85,10 @@ describe("server errors redact what the request sent", () => {
     const c = client(fetch, { defaultHeaders: { "X-Proxy-Auth": HEADER_VALUE }, maxRetries: 0 });
     const denied = await c.sandboxes.get(SANDBOX).catch((e: unknown) => e);
     assert.ok(denied instanceof PermissionDeniedError, String(denied));
-    assert.equal(denied.message, "403: proxy header [redacted] refused");
+    assert.equal(String(denied), "PermissionDeniedError: 403: proxy header [redacted] refused");
     const missing = await c.sandboxes.downloadFile(SANDBOX, "/tmp/opaque-file-name").catch((e: unknown) => e);
     assert.ok(missing instanceof NotFoundError, String(missing));
-    assert.equal(missing.message, "404: no file at [redacted]");
+    assert.equal(String(missing), "NotFoundError: 404: no file at [redacted]");
   });
 
   it("a command echoed in a stream's error event is redacted", async () => {
@@ -106,7 +107,7 @@ describe("server errors redact what the request sent", () => {
     const { fetch } = scripted(reply(400, { error: { type: "invalid_request", message: "name abc is taken" } }));
     const err = await client(fetch).projects.create({ name: "abc" }).catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError, String(err));
-    assert.equal(err.message, "400: name abc is taken");
+    assert.equal(err.message, "name abc is taken");
   });
 });
 

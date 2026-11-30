@@ -152,7 +152,8 @@ describe("error fields are sanitized", () => {
     const { fetch } = scripted(reply(400, { error: { type: "invalid_request", message: { nested: true } } }));
     const err = await client(fetch).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError);
-    assert.equal(err.message, "400: (no message)");
+    assert.equal(err.message, "");
+    assert.equal(String(err), "BadRequestError: 400: (no message)");
   });
 
   it("keeps body, headers and attempts readable but out of printed output", async () => {
