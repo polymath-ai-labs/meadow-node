@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BadRequestError, type ModelRouting, NotFoundError } from "../src/index.js";
+import { BadRequestError, ConflictError, type ModelRouting, NotFoundError } from "../src/index.js";
 import { client, reply, scripted, type Seen } from "./helpers.js";
 
 const PROJECT = "prj_0000000000000000000000p1";
@@ -75,6 +75,71 @@ describe("project model routing", () => {
     await client(fetch).projects.update(PROJECT, { routing: { models: routing } });
     assert.equal(line(seen[0]!), `PATCH /v1/projects/${PROJECT}`);
     assert.deepEqual(JSON.parse(seen[0]!.body), { routing: { models: routing } });
+  });
+});
+
+describe("named provider keys", () => {
+  const key = { provider: "anthropic", id: "pk_1", name: "batch", position: 1, disabled: false, allowed_models: null, last4: "0000", project_ids: null };
+
+  it("setKey puts the credential and settings at the key's name", async () => {
+    const { fetch, seen } = scripted(reply(200, key, { "x-request-id": "req_k1" }));
+    const body = { credentials: { api_key: "vendor-credential-placeholder" }, allowed_models: ["claude-haiku-4-5"], position: 1 };
+    const got = await client(fetch).providerKeys.setKey("anthropic", "batch", body);
+    assert.equal(got.name, "batch");
+    assert.equal(got._request_id, "req_k1");
+    assert.equal(line(seen[0]!), "PUT /v1/provider-keys/anthropic/keys/batch");
+    assert.deepEqual(JSON.parse(seen[0]!.body), body);
+  });
+
+  it("updateKey patches the key without a credential", async () => {
+    const { fetch, seen } = scripted(reply(200, { ...key, name: "team-a", disabled: true }));
+    const got = await client(fetch).providerKeys.updateKey("anthropic", "batch", { name: "team-a", disabled: true });
+    assert.equal(got.name, "team-a");
+    assert.equal(line(seen[0]!), "PATCH /v1/provider-keys/anthropic/keys/batch");
+    assert.deepEqual(JSON.parse(seen[0]!.body), { name: "team-a", disabled: true });
+  });
+
+  it("verifyKey posts to the key's verify path with no body", async () => {
+    const { fetch, seen } = scripted(reply(200, key));
+    await client(fetch).providerKeys.verifyKey("anthropic", "batch");
+    assert.equal(line(seen[0]!), "POST /v1/provider-keys/anthropic/keys/batch/verify");
+    assert.equal(seen[0]!.body, "");
+  });
+
+  it("deleteKey deletes the key by name", async () => {
+    const { fetch, seen } = scripted(reply(204));
+    await client(fetch).providerKeys.deleteKey("anthropic", "batch");
+    assert.equal(line(seen[0]!), "DELETE /v1/provider-keys/anthropic/keys/batch");
+  });
+
+  it("reorder sends the names as order and returns the keys in the new order", async () => {
+    const keys = [key, { ...key, id: "pk_2", name: "default", position: 2 }];
+    const { fetch, seen } = scripted(reply(200, { object: "list", has_more: false, data: keys }));
+    const page = await client(fetch).providerKeys.reorder("anthropic", ["batch", "default"]);
+    assert.deepEqual(page.data.map((k) => k.name), ["batch", "default"]);
+    assert.equal(line(seen[0]!), "PUT /v1/provider-keys/anthropic/order");
+    assert.deepEqual(JSON.parse(seen[0]!.body), { order: ["batch", "default"] });
+  });
+
+  it("a taken name is a ConflictError with its code", async () => {
+    const { fetch } = scripted(reply(409, { error: { type: "conflict", code: "provider_key_name_taken", message: "name taken" } }));
+    const err = await client(fetch).providerKeys.updateKey("anthropic", "batch", { name: "default" }).catch((e: unknown) => e);
+    assert.ok(err instanceof ConflictError);
+    assert.equal(err.code, "provider_key_name_taken");
+  });
+
+  it("each is retried on a 5xx, as each is safe to repeat", async () => {
+    for (const call of [
+      (c: ReturnType<typeof client>) => c.providerKeys.setKey("anthropic", "batch", { credentials: {} }),
+      (c: ReturnType<typeof client>) => c.providerKeys.updateKey("anthropic", "batch", {}),
+      (c: ReturnType<typeof client>) => c.providerKeys.verifyKey("anthropic", "batch"),
+      (c: ReturnType<typeof client>) => c.providerKeys.deleteKey("anthropic", "batch"),
+      (c: ReturnType<typeof client>) => Promise.resolve(c.providerKeys.reorder("anthropic", ["batch"])),
+    ]) {
+      const { fetch, seen } = scripted(server500(), reply(200, { ...key, object: "list", has_more: false, data: [key] }));
+      await call(client(fetch));
+      assert.equal(seen.length, 2);
+    }
   });
 });
 

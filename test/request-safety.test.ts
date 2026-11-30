@@ -68,6 +68,16 @@ describe("server errors redact what the request sent", () => {
     assertHidden(err, VENDOR_TOKEN, true);
   });
 
+  it("a vendor token sent to setKey and echoed in a 4xx message is redacted", async () => {
+    const { fetch } = scripted(reply(400, { error: { type: "invalid_request", message: `refused ${VENDOR_TOKEN}` } }));
+    const err = await client(fetch)
+      .providerKeys.setKey("anthropic", "batch", { credentials: { api_key: VENDOR_TOKEN } })
+      .catch((e: unknown) => e);
+    assert.ok(err instanceof BadRequestError, String(err));
+    assert.equal(err.message, "refused [redacted]");
+    assertHidden(err, VENDOR_TOKEN, true);
+  });
+
   it("a registry password echoed in an error is redacted", async () => {
     const { fetch } = scripted(reply(400, { error: { type: "invalid_request", message: `login failed for user bob with ${REGISTRY_PASSWORD}` } }));
     const err = await client(fetch)

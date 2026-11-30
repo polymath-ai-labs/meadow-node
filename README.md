@@ -143,6 +143,25 @@ for await (const event of stream) {
 
 The last event is `exit`, with `exit_code` and `timed_out`. A stream that ends with an `error` event, or without `exit`, throws `ExecStreamError`. A stream is never sent again once it started. Leaving the loop early, `stream.abort()` and your own `signal` close the connection.
 
+## Provider keys
+
+Meadow calls vendors with credentials you store. A model provider holds up to 10 named keys, tried in `position` order. `daytona` and `modal` hold one. `providerKeys.list()` returns one entry per key, sorted by provider and then by `position`, without the credentials.
+
+- `set`, `verify` and `delete` act on a vendor's first key (position 1). `set` names the key `default` when it creates it.
+- `setKey(provider, name, body)` adds a key or replaces its credential. Meadow checks the credential with the vendor first.
+- `updateKey(provider, name, body)` renames a key, switches it off with `disabled`, or changes `project_ids`, `allowed_models` or `position`. The credential stays.
+- `verifyKey(provider, name)` checks one key with the vendor again. `deleteKey(provider, name)` removes it, and the keys after it move up.
+- `reorder(provider, names)` takes every key name of the vendor, once each, in the order to try them.
+
+```ts
+await client.providerKeys.setKey("anthropic", "batch", {
+  credentials: { api_key: process.env.ANTHROPIC_BATCH_KEY! },
+  allowed_models: ["claude-haiku-4-5"],
+});
+await client.providerKeys.reorder("anthropic", ["batch", "default"]);
+for await (const key of client.providerKeys.list()) console.log(key.provider, key.name, key.position);
+```
+
 ## Pagination
 
 A `list` method returns a `PagePromise`. Iterate it with `for await` to get every item: the next page is fetched when needed.
@@ -253,7 +272,7 @@ Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFil
 | `client.images` | `create`, `list`, `get`, `delete`, `createBuildContext` |
 | `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
 | `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
-| `client.providerKeys` | `list`, `set`, `verify`, `delete` |
+| `client.providerKeys` | `list`, `set`, `verify`, `delete` for a vendor's first key; `setKey`, `updateKey`, `verifyKey`, `deleteKey` for one key by name; `reorder` |
 | `client.usage` | `get`, `listRequests`, `getGeneration`, `getPricing`, `getRetention` |
 | `client.budgets` | `get`, `set`, `delete` for the account budget; `getProject`, `setProject`, `deleteProject` for a project's |
 | `client.auditLogs` | `list` |

@@ -235,6 +235,24 @@ export function tinyBuildContext(): Uint8Array {
     requestID(`verifyProviderKey ${missing} (404 ${err.code ?? ""})`, err.requestID);
   });
 
+  it("providerKeys.list names each key, and verifyKey and deleteKey on a vendor with no stored key are 404s", async () => {
+    const keys = (await client.providerKeys.list()).data;
+    for (const key of keys) {
+      assert.equal(typeof key.name, "string", `${key.provider} has no name`);
+      assert.equal(typeof key.position, "number", `${key.provider} has no position`);
+    }
+    const stored = new Set(keys.map((k) => k.provider));
+    const all: ProviderSlug[] = ["deepseek", "fireworks", "xai", "azure", "bedrock", "vertex", "openrouter", "google", "openai", "anthropic", "modal", "daytona"];
+    const missing = all.find((p) => !stored.has(p));
+    assert.ok(missing, "every vendor has a stored key: nothing safe to call");
+    const verifyErr = await client.providerKeys.verifyKey(missing, NAME).catch((e: unknown) => e);
+    assert.ok(verifyErr instanceof NotFoundError, String(verifyErr));
+    requestID(`verifyNamedProviderKey ${missing} (404 ${verifyErr.code ?? ""})`, verifyErr.requestID);
+    const deleteErr = await client.providerKeys.deleteKey(missing, NAME).catch((e: unknown) => e);
+    assert.ok(deleteErr instanceof NotFoundError, String(deleteErr));
+    requestID(`deleteNamedProviderKey ${missing} (404 ${deleteErr.code ?? ""})`, deleteErr.requestID);
+  });
+
   it("projects.listMembers, addMember and removeMember on the test project", async () => {
     assert.ok(state.projectId, "no project");
     const members = await client.projects.listMembers(state.projectId);

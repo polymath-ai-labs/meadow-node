@@ -468,7 +468,7 @@ export const TIMEOUT_REASON = new MeadowError("The call's deadline passed.");
 export const STREAM_CANCELLED = new MeadowError("The stream was cancelled.");
 
 /** The path parameters an id is checked for. */
-export type IdParam = "sandboxId" | "execId" | "imageId" | "projectId" | "keyId" | "provider" | "userId" | "inviteId" | "token";
+export type IdParam = "sandboxId" | "execId" | "imageId" | "projectId" | "keyId" | "provider" | "name" | "userId" | "inviteId" | "token";
 
 /** An id failed the path check. The message names the parameter and never the value. */
 export function invalidIdError(param: IdParam): MeadowError {
