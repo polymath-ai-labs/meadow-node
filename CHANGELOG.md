@@ -22,12 +22,12 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [0.1.0] - 2026-11-29
 
-The first preview. Generated from the Meadow API spec at commit `dbceaeff887ccff0b3a421f200caecee9851d2a4`. It covers every operation of that spec outside the model calls, which keep the official OpenAI and Anthropic SDKs.
+The first preview. Generated from the Meadow API spec at commit `4cc9cb95fe3f051eea2bdeb4423167460018b93f`. It covers every operation of that spec outside the model calls, which keep the official OpenAI and Anthropic SDKs.
 
 ### Added
 
 - A `Meadow` client with these groups: `sandboxes`, `images`, `projects`, `keys`, `providerKeys`, `usage`, `budgets`, `auditLogs`, `members`, `invites`, `me` and `accessRequests`. The types come from the OpenAPI spec through openapi-typescript, and requests go through openapi-fetch.
-- The same method name for each operation as the Python and Go SDKs, in each language's casing, such as `sandboxes.createSSHAccess`, `sandboxes.getPortAccess`, `sandboxes.previewRoute`, `images.createBuildContext`, `keys.getCurrent`, `providerKeys.verify`, `usage.getPricing`, `projects.listMembers` and `invites.getLink`. A call that stores a whole resource is `set`, such as `budgets.set`, `providerKeys.set` and `me.setPreferences`. A project's budget has its own methods (`budgets.getProject`, `setProject`, `deleteProject`); `budgets.get`, `set` and `delete` act on the account.
+- The same method name for each operation as the Python and Go SDKs, in each language's casing, such as `sandboxes.createSSHAccess`, `sandboxes.getPortAccess`, `sandboxes.previewRoute`, `images.createBuildContext`, `keys.getCurrent`, `providerKeys.verify`, `usage.getPricing`, `projects.listMembers` and `invites.getLink`. A call that stores a whole resource is `set`, such as `budgets.set`, `providerKeys.set` and `me.setPreferences`. `usage.getGeneration(id)` reads one model call in OpenRouter's generation shape, by Meadow's request id or the provider's answer id. A project's budget has its own methods (`budgets.getProject`, `setProject`, `deleteProject`); `budgets.get`, `set` and `delete` act on the account.
 - An API key (`apiKey` or `MEADOW_API_KEY`) or a signed-in person's session token (`sessionToken`), not both. The People calls need a session token. `usage.getPricing`, `invites.getLink` and `accessRequests.create` send no credential.
 - `defaultHeaders` and per-call `headers`, which may not set `Authorization`.
 - ES module and CommonJS builds, each with its own type declarations. Source maps hold their sources.

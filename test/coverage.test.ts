@@ -56,6 +56,7 @@ const METHOD_FOR: Record<string, string> = {
   listAuditLogs: "auditLogs.list",
   getUsage: "usage.get",
   listUsageRequests: "usage.listRequests",
+  getGeneration: "usage.getGeneration",
   getPricing: "usage.getPricing",
   getRetention: "usage.getRetention",
   listMembers: "members.list",

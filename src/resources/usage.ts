@@ -1,8 +1,8 @@
 import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { cursorList, type PagePromise, withCursor } from "../pagination.js";
-import type { PricingTable, Retention, UsageParams, UsageReport, UsageRequest, UsageRequestListParams } from "../types.js";
+import type { GenerationResponse, PricingTable, Retention, UsageParams, UsageReport, UsageRequest, UsageRequestListParams } from "../types.js";
 
-/** `/v1/usage`, `/v1/pricing` and `/v1/retention`: what the account used and what it costs. Reach it as `client.usage`. */
+/** `/v1/usage`, `/v1/generation`, `/v1/pricing` and `/v1/retention`: what the account used and what it costs. Reach it as `client.usage`. */
 export class Usage {
   readonly #core: Core;
 
@@ -38,6 +38,38 @@ export class Usage {
       });
       return data!;
     });
+  }
+
+  /**
+   * Reads the record of one model call in OpenRouter's generation shape: the
+   * provider that answered, the model, why the answer ended, the tokens, the
+   * latency and the cost. Meadow stores no prompt and no answer, so neither
+   * comes back. The record is written when the call ends, so a lookup right
+   * after the answer can get a 404 for a moment. A key with the `admin` scope
+   * reads any call in the account, any other key only its own.
+   *
+   * @param id - Meadow's request id (`req_...`, the `x-request-id` of the
+   *   call) or the `id` in the provider's answer, such as `chatcmpl-...` or
+   *   `msg_...`. At most 128 characters. An id that matches several calls
+   *   returns the newest.
+   * @returns The call under `data`.
+   * @throws {NotFoundError} With `code` `generation_not_found` when no call
+   *   with that id is one this key or person may read.
+   *
+   * @example
+   * ```ts
+   * const { data } = await client.usage.getGeneration(completion.id);
+   * console.log(data.provider_name, data.total_cost);
+   * ```
+   */
+  async getGeneration(id: string, options: RequestOptions = {}): Promise<WithRequestID<GenerationResponse>> {
+    const { data } = await this.#core.api.GET("/v1/generation", {
+      params: { query: { id } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    // openapi-fetch's response type drops a field whose only type is null,
+    // such as `app_id`. The server sends every field of `Generation`.
+    return withRequestID(data as GenerationResponse);
   }
 
   /**

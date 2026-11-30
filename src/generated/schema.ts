@@ -260,6 +260,11 @@ export interface paths {
          *     **Stream.** The response is server-sent events. The same 60 second default
          *     timeout applies.
          *
+         *     A foreground or streamed command keeps running when the client disconnects,
+         *     until it exits or reaches `timeout_seconds`. It has no exec `id`, so it cannot be
+         *     killed, and sending the call again runs the command a second time. Run a
+         *     command you may need to stop with `background: true`.
+         *
          *     | Event | `data` | When |
          *     | --- | --- | --- |
          *     | `stdout` | A JSON string with a chunk of output | Zero or more times. |
@@ -958,11 +963,20 @@ export interface paths {
         post?: never;
         /**
          * Delete a project
-         * @description Deletes the project and every API key in it. This cannot be undone.
+         * @description Deletes the project and revokes every API key in it. This cannot be undone.
+         *     The project is gone for every route: reading, changing or deleting it again
+         *     returns 404, and no key can be minted into it. Its keys are kept as revoked
+         *     keys: `GET /v1/keys/{key_id}` and `GET /v1/keys` still return them, with
+         *     `revoked_at` set and `project_id` naming the deleted project, and their
+         *     secrets get 401 `api_key_revoked` like any revoked key. A key revoked before
+         *     keeps its first `revoked_at`. Each key that was not revoked gets an
+         *     `api_key.deleted` audit entry with `reason` `project.deleted`.
          *
          *     The call returns 409, with a message that names the reason, while any of these
          *     holds. A refused delete removes nothing.
          *
+         *     - The project is the account's last one: `error.code` is `last_project`. An
+         *       account keeps at least one project. Create another project first.
          *     - The project has sandboxes that are not `terminated` or `failed`, or sandboxes
          *       Meadow is still removing at the vendor. A sandbox whose create failed without
          *       a clear answer from the vendor can block the delete until that sandbox's own
@@ -1260,7 +1274,8 @@ export interface paths {
          * Get one API key
          * @description Returns one key of the account, from any project, with its limits and its usage
          *     in the current period. The secret is never returned. A revoked or expired key
-         *     is still returned.
+         *     is still returned, and so is a key of a deleted project: it is revoked and
+         *     its `project_id` names the deleted project.
          *
          *     Scope: `admin`.
          *
@@ -1280,6 +1295,14 @@ export interface paths {
          *     minted, the keys those minted, and so on. `parent_key_id` on a key shows the
          *     tree. Before 2026-11-24 the minted keys stayed alive. A minted key that was live
          *     under a key revoked before that date is still live: revoke it by its own id.
+         *
+         *     Sandboxes the key made keep running. A sandbox belongs to its project, so it
+         *     runs until its timeout or a delete, and any other key of the project with the
+         *     `sandboxes` scope can still run commands in it or delete it. After revoking a
+         *     leaked key, list the project's sandboxes with `GET /v1/sandboxes?status=running`
+         *     and delete the ones you do not expect. Switching a key off with `disabled` leaves
+         *     its sandboxes running too. Only `limit_action: stop_sandboxes` stops them, and
+         *     only when a limit is spent.
          *
          *     Returns 409 when the revoke would leave the account with no admin key that is
          *     neither revoked nor expired. That counts the admin keys below this one, which
@@ -1626,7 +1649,7 @@ export interface paths {
          * @description It needs no key and no session, and it is the only public write.
          *     The Meadow website calls it from its server when someone fills in the access
          *     form. It stores the request for Meadow's operators, who approve it with
-         *     `meadow access approve`. It grants nothing, sends no email, and writes no audit
+         *     `meadowd access approve`. It grants nothing, sends no email, and writes no audit
          *     entry. An approval is audited.
          *
          *     Every valid request gets the same answer, 202 `{"status":"received"}`, whether
@@ -2142,6 +2165,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/generation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one model call by id, in OpenRouter's generation shape
+         * @description Returns the record of one model call in the shape of OpenRouter's
+         *     `GET /api/v1/generation?id=`
+         *     (https://openrouter.ai/docs/api/api-reference/generations/get-request-%26-usage-metadata-for-a-generation.md):
+         *     the provider that answered, the model, why the answer ended, the tokens, the
+         *     latency and the cost. It is also served as `GET /api/v1/generation`.
+         *
+         *     `id` is either Meadow's request id (the `x-request-id` header of the call, `req_...`)
+         *     or the `id` in the provider's answer (`chatcmpl-...`, `resp_...`, `msg_...`, or
+         *     Gemini's `responseId`). So a client that reads `completion.id` from the body and
+         *     passes it here works as it does on OpenRouter. An id that matches several calls
+         *     returns the newest. A call that no provider answered has no provider id: look it up
+         *     by its request id.
+         *
+         *     Meadow stores no prompt and no answer, so this route returns neither. Fields
+         *     OpenRouter fills from data Meadow does not hold are `null`, or `""` for `origin`;
+         *     the schema says which. Every call through Meadow uses your own provider key, so
+         *     `is_byok` is always `true` and `usage` (what Meadow charged) is always 0. `total_cost`
+         *     and `upstream_inference_cost` are the provider's charge as Meadow measured or
+         *     estimated it (`cost_status` says which), and `null` when it is unknown. Meadow adds
+         *     the fields after `workspace_id`.
+         *
+         *     The record is written when the call ends, so a lookup right after the answer can
+         *     return 404 for a moment. A key with the `admin` scope reads any call in the account,
+         *     any other key its own calls only.
+         *
+         *     Scope: any. Calls of other keys need `admin`.
+         */
+        get: operations["getGeneration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export interface webhooks {
     sandboxEvent: {
@@ -2412,7 +2480,7 @@ export interface components {
              */
             gpu_seconds: number;
             /**
-             * @description What the vendors reported billing for the sandboxes that ended inside the range, each counted whole in the range that holds its end. Daytona reports dollars per sandbox. A Modal sandbox and a sandbox still running add nothing here. A create attempt the vendor reports no usage for costs 0.
+             * @description What the vendors reported billing for the sandboxes that ended inside the range, each counted whole in the range that holds its end. Daytona and Modal report dollars per sandbox. A sandbox still running adds nothing here. A create attempt the vendor reports no usage for costs 0.
              * @example 0.2
              */
             sandbox_cost: number;
@@ -2422,7 +2490,7 @@ export interface components {
              */
             cost: number;
             /**
-             * @description Records with no cost: served model calls with no price or no measured tokens, unmeasured attempts, and sandboxes that ended inside the range with no cost from the vendor (every Modal sandbox, and a Daytona sandbox whose figure Meadow has not read yet). When this is above 0, `cost` is lower than what you were billed.
+             * @description Records with no cost: served model calls with no price or no measured tokens, unmeasured attempts, and sandboxes that ended inside the range with no cost from the vendor (a sandbox whose figure Meadow has not read yet). When this is above 0, `cost` is lower than what you were billed.
              * @example 2
              */
             unknown_cost_records: number;
@@ -2629,6 +2697,244 @@ export interface components {
             by_key: components["schemas"]["UsageKeyTotals"][];
             sandboxes: components["schemas"]["UsageSandboxes"];
         };
+        /** @description One model call in OpenRouter's generation shape, under `data`. */
+        GenerationResponse: {
+            data: components["schemas"]["Generation"];
+        };
+        /**
+         * @description OpenRouter's generation fields, filled from Meadow's record of the call, then
+         *     Meadow's own fields. Each OpenRouter field keeps its name and type. A field Meadow
+         *     has no data for is `null`, and `origin` is `""`.
+         */
+        Generation: {
+            /**
+             * @description Meadow's request id for the call, the `x-request-id` it returned.
+             * @example req_000000000000000000000138
+             */
+            id: string;
+            /**
+             * @description The `id` in the provider's answer. `null` when no provider answered.
+             * @example msg_000000000000000000000139
+             */
+            upstream_id: string | null;
+            /**
+             * @description US dollars: what the call cost at the provider, the same as `upstream_inference_cost`, since Meadow adds no fee. `null` when the cost is unknown. OpenRouter never returns `null` here.
+             * @example 0.002
+             */
+            total_cost: number | null;
+            /**
+             * @description Always `null`. Meadow prices cache reads at their own rate in `total_cost`.
+             * @example null
+             */
+            cache_discount: number | null;
+            /**
+             * @description US dollars the provider charges for the call, as Meadow measured or estimated it: `cost_status` says which. `null` when unknown.
+             * @example 0.002
+             */
+            upstream_inference_cost: number | null;
+            /**
+             * Format: date-time
+             * @description When Meadow received the call.
+             * @example 2026-01-01T00:31:00Z
+             */
+            created_at: string;
+            /**
+             * @description The model the request named, as Meadow resolved it. `provider_model_id` is the id sent to the provider.
+             * @example claude-haiku-4-5-20251001
+             */
+            model: string;
+            /** @description Always `null`. Meadow has no apps. */
+            app_id: null;
+            /** @example true */
+            streamed: boolean | null;
+            /**
+             * @description True when the caller left before the answer ended (Meadow logged status 499).
+             * @example false
+             */
+            cancelled: boolean | null;
+            /**
+             * @description The Meadow provider that answered, or the last one tried: `anthropic`, `openai`, `google`, `bedrock` and so on. OpenRouter writes a display name here. `null` when no provider was reached.
+             * @example anthropic
+             */
+            provider_name: string | null;
+            /**
+             * @description Milliseconds from the call arriving to the last byte sent.
+             * @example 2000
+             */
+            latency: number | null;
+            /** @description Always `null`. Meadow does no moderation. */
+            moderation_latency: null;
+            /**
+             * @description Milliseconds from the first byte of the answer to the last. `null` when no answer came.
+             * @example 1000
+             */
+            generation_time: number | null;
+            /**
+             * @description Why the answer ended, in OpenRouter's set: `stop`, `length`, `tool_calls`, `content_filter` or `error`. A reason outside the set is passed on as the provider wrote it, as OpenRouter does. `null` when the provider gave none, such as on a failed call or a stream that was cut.
+             * @example stop
+             */
+            finish_reason: string | null;
+            /**
+             * @description The service tier the provider reported serving the call on.
+             * @example standard
+             */
+            service_tier: string | null;
+            /**
+             * @description Prompt tokens, cache reads and writes included. The same as `input_tokens` on `GET /v1/usage/requests`.
+             * @example 2000
+             */
+            tokens_prompt: number | null;
+            /**
+             * @description Tokens billed at the output price, reasoning included. The same as `output_tokens` on `GET /v1/usage/requests`.
+             * @example 200
+             */
+            tokens_completion: number | null;
+            /**
+             * @description The same as `tokens_prompt`. Meadow's counts are the provider's own.
+             * @example 2000
+             */
+            native_tokens_prompt: number | null;
+            /**
+             * @description The same as `tokens_completion`.
+             * @example 200
+             */
+            native_tokens_completion: number | null;
+            /** @description Always `null`. Meadow does not count image output tokens. */
+            native_tokens_completion_images: null;
+            /**
+             * @description The part of `tokens_completion` that was reasoning.
+             * @example null
+             */
+            native_tokens_reasoning: number | null;
+            /**
+             * @description The part of `tokens_prompt` read from a prompt cache.
+             * @example 1000
+             */
+            native_tokens_cached: number | null;
+            /** @description Always `null`. Meadow stores nothing about the prompt's content. */
+            num_media_prompt: null;
+            /** @description Always `null`. */
+            num_input_audio_prompt: null;
+            /** @description Always `null`. */
+            num_media_completion: null;
+            /**
+             * @description Web searches the provider ran for the call and reported. `null` when none were reported.
+             * @example null
+             */
+            num_search_results: number | null;
+            /** @description Always `null`. */
+            num_fetches: null;
+            /** @description Always `null`. Meadow runs no search of its own. */
+            web_search_engine: null;
+            /**
+             * @description Always `""`. Meadow does not store the `Origin` header.
+             * @example
+             */
+            origin: string;
+            /**
+             * @description US dollars Meadow charged for the call: always 0. Meadow does no billing. The provider bills you directly; see `upstream_inference_cost`.
+             * @example 0
+             */
+            usage: number;
+            /**
+             * @description Always `true`. Every call uses your own provider key.
+             * @example true
+             */
+            is_byok: boolean;
+            /**
+             * @description Why the answer ended, as the provider wrote it: `finish_reason` on Chat Completions, `stop_reason` on Messages, `status` or `incomplete_details.reason` on Responses, `finishReason` or `blockReason` on Gemini.
+             * @example end_turn
+             */
+            native_finish_reason: string | null;
+            /** @description Always `null`. Meadow does not store the request's `user`. */
+            external_user: null;
+            /**
+             * @description Always `completions`. Meadow serves model calls only.
+             * @example completions
+             * @enum {string}
+             */
+            api_type: "completions";
+            /** @description Always `null`. Meadow has no presets yet. */
+            preset_id: null;
+            /** @description Always `null`. */
+            router: null;
+            /** @description Always `null`. `attempts` and `fell_back` say whether a provider failed first. */
+            provider_responses: null;
+            /** @description Always `null`. Meadow does not store request headers. */
+            user_agent: null;
+            /** @description Always `null`. */
+            http_referer: null;
+            /**
+             * @description Always `global`. Meadow has no regional routing.
+             * @example global
+             * @enum {string}
+             */
+            data_region: "global";
+            /**
+             * @description The project of the key that made the call. A Meadow project is the closest thing to an OpenRouter workspace.
+             * @example prj_0000223e
+             */
+            workspace_id: string;
+            /**
+             * @description The same as `id`.
+             * @example req_000000000000000000000138
+             */
+            request_id: string;
+            /** @description Always `null`. */
+            session_id: null;
+            /** @description Always `null`. Meadow caches no responses. */
+            response_cache_source_id: null;
+            /**
+             * @description Meadow. The project of the key that made the call.
+             * @example prj_0000223e
+             */
+            project_id: string;
+            /**
+             * @description Meadow. The key that made the call.
+             * @example key_00009946
+             */
+            key_id: string;
+            /**
+             * @description Meadow. The model id Meadow sent to the provider.
+             * @example claude-haiku-4-5-20251001
+             */
+            provider_model_id: string;
+            /**
+             * @description Meadow. `chat_completions`, `messages`, `responses` or `generate_content`.
+             * @example messages
+             */
+            format: string;
+            /**
+             * @description Meadow. The HTTP status Meadow returned. 499 when the caller left first.
+             * @example 200
+             */
+            status: number | null;
+            /**
+             * @description Meadow. Providers tried for the call.
+             * @example 1
+             */
+            attempts: number;
+            /**
+             * @description Meadow. True when an earlier provider failed and this one answered.
+             * @example false
+             */
+            fell_back: boolean | null;
+            /**
+             * @description Meadow. Milliseconds from the call arriving to the first byte of the answer.
+             * @example 600
+             */
+            first_byte_ms: number | null;
+            /**
+             * @description Meadow. How the cost was found, as on `GET /v1/usage/requests`: `price_table`, `provider_reported`, `price_estimated`, `price_unknown` and so on.
+             * @example price_table
+             */
+            cost_status: string | null;
+            /**
+             * @description Meadow. Why the cost is unknown or an estimate, as on `GET /v1/usage/requests`.
+             * @example null
+             */
+            cost_reason: string | null;
+        };
         /** @description The record of one model call, or of one attempt at a provider that may have billed. */
         UsageRequest: {
             /**
@@ -2795,7 +3101,7 @@ export interface components {
             version: string;
             /** @enum {string} */
             currency: "USD";
-            /** @description The unit of the prices */
+            /** @description The unit of the prices, in words. */
             unit: string;
             /**
              * @description For each vendor, the day (`YYYY-MM-DD`) every one of its entries was last compared with its pricing page.
@@ -3179,13 +3485,23 @@ export interface components {
          *     field names follow OpenRouter's `provider` object. A field set on the request
          *     replaces the same field from the project. Fields the request leaves out keep
          *     the project's value. Every entry must be a model provider. An unknown field
-         *     returns 400.
+         *     returns 400 with `param` naming it, such as `provider.quantizations`: OpenRouter's
+         *     `require_parameters`, `data_collection`, `zdr`, `enforce_distillable_text`,
+         *     `quantizations`, `preferred_min_throughput`, `preferred_max_latency` and
+         *     `options` are not supported yet, and say why.
          * @example {
          *       "order": [
          *         "openrouter",
          *         "google"
          *       ],
          *       "allow_fallbacks": true
+         *     }
+         * @example {
+         *       "sort": "price",
+         *       "max_price": {
+         *         "prompt": 1,
+         *         "completion": 4
+         *       }
          *     }
          */
         ModelRouting: {
@@ -3206,6 +3522,60 @@ export interface components {
              * @default true
              */
             allow_fallbacks?: boolean;
+            /**
+             * @description Order the providers by list price, cheapest first, as OpenRouter's `sort`
+             *     does (https://openrouter.ai/docs/guides/routing/provider-selection.md). Send
+             *     `"price"`, or the object form `{"by": "price", "partition": "model"}`. The
+             *     price of a provider is the sum of its input and output list prices per million
+             *     tokens for the model, from `GET /v1/pricing`. A provider with no list price
+             *     goes last. Ties keep the default order.
+             *
+             *     `partition` `model` (the default) sorts each model's providers and keeps the
+             *     ids in `models` after the first model. `none` sorts the providers of every
+             *     model together, so a cheaper fallback model can go first.
+             *
+             *     As on OpenRouter, `sort` applies when `order` is not set. An `order` on the
+             *     request drops any `sort`. An `order` on the project drops the project's
+             *     `sort`, and a `sort` on the request still applies.
+             *
+             *     `throughput`, `latency` and `exacto` return 400 with `param`
+             *     `provider.sort`: Meadow holds no throughput, latency or tool-quality figures.
+             * @example price
+             */
+            sort?: ("price" | "throughput" | "latency" | "exacto") | {
+                /** @enum {string} */
+                by?: "price" | "throughput" | "latency" | "exacto";
+                /**
+                 * @default model
+                 * @enum {string}
+                 */
+                partition?: "model" | "none";
+            };
+            /**
+             * @description The highest list price a provider may charge for the model, in US dollars per
+             *     million tokens, as OpenRouter's `max_price` does
+             *     (https://openrouter.ai/docs/guides/routing/provider-selection.md#max-price).
+             *     A provider above either cap is skipped, and so is a provider with no list
+             *     price in `GET /v1/pricing` (OpenRouter's own provider among them), since
+             *     Meadow cannot tell it is under the cap. It filters by unit price and does not
+             *     cap what the whole call costs: use a key's `limit` for that.
+             *
+             *     When no provider is left, the call returns 404 `no_provider_under_max_price`
+             *     and no provider is called. OpenRouter's `request`, `image` and `audio` caps
+             *     return 400 naming the field: Meadow has no such prices.
+             */
+            max_price?: {
+                /**
+                 * @description Highest input price, US dollars per million tokens. A number, or a string holding one, as OpenRouter accepts both.
+                 * @example 1
+                 */
+                prompt?: number | string;
+                /**
+                 * @description Highest output price, US dollars per million tokens. A number, or a string holding one.
+                 * @example 2
+                 */
+                completion?: number | string;
+            };
         };
         /**
          * @description Which sandbox providers may host a sandbox, and in what order. Send it as
@@ -3665,17 +4035,17 @@ export interface components {
          *     for a sandbox: no list price times time, and nothing while the sandbox runs.
          *
          *     - `provider_reported`: `cost` is the sum of what the vendor billed, read from
-         *       the vendor after the sandbox ended. Daytona reports dollars per sandbox.
-         *       `cost_reason` is `vendor_never_started` when the vendor billed nothing
+         *       the vendor after the sandbox ended. Daytona and Modal report dollars per
+         *       sandbox. `cost_reason` is `vendor_never_started` when the vendor billed nothing
          *       because no sandbox started there.
          *     - `price_unknown`: `cost` is null. Unknown never means free. `cost_reason`
          *       says why: `running` (the sandbox has not ended), `awaiting_vendor` (it has
-         *       ended and Meadow has not yet read the vendor's figure: Daytona's is usually
-         *       readable within minutes), `vendor_window_unavailable` (it has ended and
+         *       ended and Meadow has not yet read the vendor's figure: Daytona's and
+         *       Modal's are usually readable within minutes), `vendor_window_unavailable` (it has ended and
          *       Meadow can no longer read the vendor's figure: the account stores no key for
          *       the vendor, or the sandbox ended more than 4 days ago),
          *       `vendor_reports_no_sandbox_cost` (the vendor bills per app and hour, not per
-         *       sandbox: Modal), or `not_recorded` (no usage
+         *       sandbox: no current vendor), or `not_recorded` (no usage
          *       record exists yet, or the create never reached a vendor). When one vendor
          *       sandbox of the create has no cost, `cost` is null for the whole sandbox.
          */
@@ -3866,7 +4236,7 @@ export interface components {
              * @example no_provider_key
              */
             reason: string;
-            /** @description What the vendor cannot meet */
+            /** @description What the vendor cannot meet, for `unsupported`. */
             detail?: string | null;
         };
         /** @description One provider that Meadow moved to the end of a sandbox create's route, and why. */
@@ -4118,7 +4488,7 @@ export interface components {
             sandbox: components["schemas"]["Sandbox"];
         };
         ProjectWrite: {
-            /** @description A name for people. Required on create. Must not be empty. It need not be unique. */
+            /** @description A name for people. Required on create. Must not be empty, and at most 128 characters after trimming. It need not be unique. */
             name?: string;
             /**
              * Format: uri
@@ -4206,7 +4576,7 @@ export interface components {
              * @description False, the default: the budget only alerts and never refuses a call. True
              *     makes `limit_usd` a ceiling for the window. The dollars counted are model
              *     spend as it happens, at list price, and sandbox spend once the vendor has
-             *     reported it after the sandbox ended (Daytona; Modal reports none). Once
+             *     reported it after the sandbox ended (Daytona and Modal). Once
              *     they reach it, model calls and sandbox creates in its scope are refused
              *     with 402 `budget_exceeded`, and a call whose reserved estimate does not fit
              *     what is left is refused the same way. A key in the scope of a hard budget is
@@ -4260,7 +4630,7 @@ export interface components {
              * @enum {string}
              */
             scope: "account" | "project";
-            /** @description The project */
+            /** @description The project, for a project budget. Null for the account budget. */
             project_id?: string | null;
             /**
              * Format: double
@@ -4341,7 +4711,7 @@ export interface components {
              *     | --- | --- |
              *     | `api_key.created` | A key was minted. |
              *     | `api_key.updated` | A key's name, limits, `limit_action` or `disabled` changed. |
-             *     | `api_key.deleted` | A key was revoked, with every key minted from it. When a person's removal, lower role or lost project access revoked it, `details` holds `reason` (`member.removed`, `member.updated`, `access.revoked`, `project_member.removed` or `project.updated`) and the `user_id` of the person who minted it. |
+             *     | `api_key.deleted` | A key was revoked, with every key minted from it. When a person's removal, lower role or lost project access revoked it, or its project was deleted, `details` holds `reason` (`member.removed`, `member.updated`, `access.revoked`, `project_member.removed`, `project.updated` or `project.deleted`) and the `user_id` of the person who minted it. |
              *     | `api_key.rotated` | A key's secret was replaced. `details` holds `grace_period_seconds` when the request sent it. Never a secret. |
              *     | `project.created` | A project was created. |
              *     | `project.updated` | A project's name, routing, webhook address or `restricted` changed, or its webhook secret was rotated. |
@@ -4383,7 +4753,7 @@ export interface components {
                     id: string;
                 };
             };
-            /** @description The project the change is about. Null for a change to the account */
+            /** @description The project the change is about. Null for a change to the account, such as a provider key or the account budget. */
             project_id: string | null;
             /** @description The id of what changed: a key id, a project id, a provider name, a budget id or a sandbox id. */
             resource_id: string | null;
@@ -4400,9 +4770,9 @@ export interface components {
             };
         };
         KeyCreate: {
-            /** @description The project the key belongs to. It can be any project of the account. */
+            /** @description The project the key belongs to. It can be any project of the account. A key read back after its project was deleted still names that project, and is revoked. */
             project_id: string;
-            /** @description A label for people. Absent from responses when not given. */
+            /** @description A label for people, at most 128 characters after trimming. Absent from responses when not given or only spaces. */
             name?: string;
             /**
              * @description What the key may do. `models` covers model calls. `sandboxes` covers
@@ -4500,7 +4870,11 @@ export interface components {
              *     cost (its estimated tokens at the model's highest price) and refuses the
              *     call with 402 `key_spend_limit_exceeded` when that does not fit. After the
              *     call it charges what the call cost. One call can end above the limit, and
-             *     every later call is refused until the limit resets or is raised.
+             *     every later call is refused until the limit resets or is raised. For
+             *     sandboxes the limit counts as spent from the first model call it refuses
+             *     with 402, also while `usage` is below `limit`: sandbox creates are then
+             *     refused until the limit resets or is raised above what it was at that
+             *     refusal.
              *
              *     A key with this limit, or under a key with one, must send an output cap on
              *     every model request. It can only call models Meadow holds a price for at
@@ -4519,7 +4893,10 @@ export interface components {
              *     or left out, the default, leaves them running: only new sandboxes and
              *     model calls are refused. `stop_sandboxes` also deletes every running
              *     sandbox made with this key or with a key minted from it, within about a
-             *     minute of model calls spending the limit. It is the same delete as
+             *     minute of the first model call this key's `limit` refuses with 402, also
+             *     while `usage` is below `limit`. One such refusal is enough, also one for a
+             *     single request with a large output cap. Stopped sandboxes are not
+             *     restarted when the limit resets or is raised. It is the same delete as
              *     `DELETE /v1/sandboxes/{sandbox_id}`: the sandbox ends as `terminated`, its
              *     `sandbox.terminated` webhook event is sent, and work in it is lost.
              *
@@ -4589,7 +4966,7 @@ export interface components {
          *     }
          */
         KeyUpdate: {
-            /** @description A label for people. Null clears it. */
+            /** @description A label for people, at most 128 characters after trimming. Null, or only spaces, clears it. */
             name?: string | null;
             /** @description True switches the key off: it and every key minted from it return 401 until it is set to false. Cannot be null. */
             disabled?: boolean;
@@ -4724,7 +5101,7 @@ export interface components {
             created_at: string;
             /**
              * Format: date-time
-             * @description When the key was revoked. Null while it is live.
+             * @description When the key was revoked, by a revoke or by the delete of its project. Null while it is live.
              */
             revoked_at?: string | null;
             /**
@@ -4795,7 +5172,7 @@ export interface components {
             invited_by: string | null;
             /**
              * Format: date-time
-             * @description The person's last request
+             * @description The person's last request, written at most every 5 minutes.
              */
             last_seen_at: string;
         };
@@ -4805,7 +5182,7 @@ export interface components {
         Invite: {
             /** @description The invite id (`inv_...`), 130 random bits. */
             id: string;
-            /** @description The invited address */
+            /** @description The invited address, lowercased. */
             email: string;
             role: components["schemas"]["Role"];
             /** @description The user id of the owner who sent it. Null when the Meadow team created it. */
@@ -4880,7 +5257,8 @@ export interface components {
              *     - `daytona`: `{api_key}`, and optionally `organization_id`.
              *     - `modal`: `{token_id, token_secret}`, and optionally `environment`.
              *
-             *     Any other field returns 400.
+             *     Any other field returns 400. A string field longer than 8192 bytes returns
+             *     400 `parameter_invalid` naming it, before any call to the vendor.
              *
              *     Each credential is checked when it is stored: one read call for the API key
              *     providers and Azure (its model list), STS `GetCallerIdentity` for `bedrock`,
@@ -4892,7 +5270,7 @@ export interface components {
             credentials: {
                 [key: string]: unknown;
             };
-            /** @description Limit the credential to these projects. Null or left out means every project. */
+            /** @description Limit the credential to these projects. Null or left out means every project. An empty list returns 400. */
             project_ids?: string[] | null;
         };
         /** @description A stored vendor credential, without its secret. */
@@ -4900,7 +5278,7 @@ export interface components {
             provider: components["schemas"]["ProviderSlug"];
             /** @description The last four characters of the stored key (for `modal`, of the token id). */
             last4?: string;
-            /** @description The projects that may use the credential. Null means every project. */
+            /** @description The projects that may use the credential. Null means every project. An empty list means no project may use it: every project it was limited to has been deleted. Store it again with `project_ids` or `null` to use it. */
             project_ids?: string[] | null;
             /**
              * Format: date-time
@@ -5023,7 +5401,9 @@ export interface components {
         };
         /**
          * @description A dollar `limit` stops the create: the key, or a key above it, has spent its
-         *     `limit`. Nothing was created and nothing was charged. There is no
+         *     `limit`. A limit counts as spent from the first model call it refused with
+         *     402, also while `usage` is below `limit`. Nothing was created and nothing
+         *     was charged. There is no
          *     `retry-after` header, because the wait is until the limit resets or is
          *     raised. Do not retry: raise the `limit` with `PATCH /v1/keys/{key_id}` or
          *     wait for `limit_reset_at`. The body is in Meadow's envelope.
@@ -5065,8 +5445,8 @@ export interface components {
             };
         };
         /**
-         * @description More than 20 failed authentications came from your address in one minute, and
-         *     this request also failed to authenticate: fix the key, wait for `retry-after`
+         * @description More than 20 failed authentications came from your address to one server
+         *     instance in one minute, and this request also failed to authenticate: fix the key, wait for `retry-after`
          *     seconds, then retry. Or the server instance was full and no slot came free for
          *     the account within 3 seconds (`error.code` `account_in_flight_limit_exceeded`): wait for
          *     `retry-after` seconds, then retry.
@@ -8211,6 +8591,48 @@ export interface operations {
             };
             400: components["responses"]["BadUsageQuery"];
             401: components["responses"]["Unauthorized"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getGeneration: {
+        parameters: {
+            query: {
+                /**
+                 * @description Meadow's request id (`req_...`) or the `id` of the provider's answer. At most 128 characters.
+                 * @example req_000000000000000000000138
+                 */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The call. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerationResponse"];
+                };
+            };
+            400: components["responses"]["BadUsageQuery"];
+            401: components["responses"]["Unauthorized"];
+            /** @description No call with that id that this key or person may read. `error.code` is `generation_not_found`. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
