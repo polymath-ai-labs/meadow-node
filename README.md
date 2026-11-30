@@ -12,8 +12,6 @@ Documentation: https://docs.usemeadow.ai. API reference: https://docs.usemeadow.
 npm install meadow-node
 ```
 
-Until the first release is out, install from GitHub with `npm install github:polymath-ai-labs/meadow-node`, which builds `dist/` on install and takes a minute.
-
 Needs Node.js 22 or newer. See [Supported versions](#supported-versions).
 
 ## Quickstart
