@@ -34,6 +34,9 @@
     "url": "git+https://github.com/polymath-ai-labs/meadow-node.git"
   },
   "homepage": "https://docs.usemeadow.ai",
+  "bugs": {
+    "url": "https://github.com/polymath-ai-labs/meadow-node/issues"
+  },
   "keywords": [
     "meadow",
     "sandbox",
