@@ -59,7 +59,7 @@ A release is a tag `v<version>` on a commit of `main`. `.github/workflows/releas
 
 To release:
 
-1. In one pull request, set the version in `package.json` and `src/version.ts` (a test fails when they differ), and move the `[Unreleased]` lines of `CHANGELOG.md` under the new version with the date.
+1. In one pull request, set the version in `package.json` and `src/version.ts` (a test fails when they differ), and move the `[Unreleased]` lines of `CHANGELOG.md` under the new version with the date. For 0.1.0, the `[0.1.0]` entry is written and its heading holds `YYYY-MM-DD` until the release sets the date.
 2. After it merges, tag the merge commit and push the tag: `git tag v0.1.1 <commit> && git push origin v0.1.1`.
 3. Watch the Release workflow. The publish job runs in the `npm` environment.
 
