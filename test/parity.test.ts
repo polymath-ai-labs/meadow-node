@@ -62,7 +62,7 @@ describe("status error text", () => {
 });
 
 describe("one name per operation", () => {
-  it("has the chosen names and not the old ones", () => {
+  it("has one name per operation, with no alias such as createSsh, retrieve or current", () => {
     const c = client(async () => reply(200, {}));
     const has = (o: object, name: string) => typeof (o as Record<string, unknown>)[name] === "function";
     assert.ok(has(c.sandboxes, "update"));

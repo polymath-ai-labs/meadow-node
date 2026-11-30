@@ -1,3 +1,9 @@
+// Streams a command's output as it is written, and reports a broken stream.
+// It creates one sandbox and deletes it at the end (`await using`).
+//
+//   npm ci && npm run build:examples
+//   MEADOW_API_KEY=mdw_... node dist-examples/examples/stream-exec.js
+
 import Meadow, { ExecStreamError } from "meadow-node";
 
 const client = new Meadow();
