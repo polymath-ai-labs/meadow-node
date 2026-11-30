@@ -4,7 +4,7 @@ The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): sandboxes, imag
 
 Model calls do not need this SDK. Meadow speaks the OpenAI and Anthropic formats, so keep the official `openai` and `@anthropic-ai/sdk` packages and set their base URL to Meadow. See [Use your existing tools](https://docs.usemeadow.ai/call-models/use-your-existing-tools).
 
-Documentation: https://docs.usemeadow.ai
+Documentation: https://docs.usemeadow.ai. API reference: https://docs.usemeadow.ai/reference/api-reference.
 
 ## Install
 
@@ -14,11 +14,11 @@ npm install meadow-node
 
 Until the first release is out, install from GitHub with `npm install github:polymath-ai-labs/meadow-node`, which builds `dist/` on install and takes a minute.
 
-Node.js 22 or newer. See [Supported versions](#supported-versions).
+Needs Node.js 22 or newer. See [Supported versions](#supported-versions).
 
 ## Quickstart
 
-Set your key. The client reads `MEADOW_API_KEY`, and `MEADOW_BASE_URL` when set (the default is `https://api.usemeadow.ai`). The account needs a sandbox vendor key stored first: see [Provider keys](https://docs.usemeadow.ai/set-up-your-account/provider-keys).
+Set your key. The account needs a sandbox vendor key stored first: see [Provider keys](https://docs.usemeadow.ai/set-up-your-account/provider-keys).
 
 ```bash
 export MEADOW_API_KEY="mdw_..."
@@ -29,28 +29,15 @@ Save this as `quickstart.mts` in the project where you installed `meadow-node`:
 ```ts
 import Meadow from "meadow-node";
 
-const client = new Meadow(); // reads MEADOW_API_KEY, and MEADOW_BASE_URL when set
+const client = new Meadow(); // reads MEADOW_API_KEY
 
-await using sandbox = await client.sandboxes.create({
-  name: "my-first-sandbox",
-  image: "python:3.12-slim",
-  resources: { cpu: 1, memory_mb: 1024 }, // the smallest size; the default is 2 CPU and 4096 MB
-  timeout_seconds: 600,
-  wait: true,
-});
-if (sandbox.status !== "running") {
-  throw new Error(`sandbox ${sandbox.id} is ${sandbox.status}: ${sandbox.failure_reason}`);
-}
-console.log("sandbox", sandbox.id, "running on", sandbox.provider);
-
+await using sandbox = await client.sandboxes.create({ name: "my-first-sandbox", image: "python:3.12-slim", wait: true });
 const result = await sandbox.exec("python --version && echo hello from the sandbox");
-console.log("exit code", result.exit_code);
-console.log(result.stdout);
+console.log(result.exit_code, result.stdout);
 
 await sandbox.uploadFile("/tmp/hello.txt", "hello from my machine\n");
-const file = await sandbox.downloadFile("/tmp/hello.txt");
-console.log(new TextDecoder().decode(file));
-// The sandbox is deleted when this module ends, because of `await using`.
+console.log(new TextDecoder().decode(await sandbox.downloadFile("/tmp/hello.txt")));
+// `await using` deletes the sandbox when this module ends.
 ```
 
 Run it:
@@ -60,11 +47,9 @@ node quickstart.mts                                # Node.js 24 or newer
 npx --yes tsx@4.23.15 quickstart.mts               # Node.js 22
 ```
 
-Node.js 24 runs TypeScript files and `await using` itself. Early Node.js 24 releases print an "experimental" warning for type stripping, which you can ignore. Node.js 22 needs a TypeScript runner such as `tsx`. It prints the sandbox id, `exit code 0`, the Python version, `hello from the sandbox` and `hello from my machine`, then deletes the sandbox.
+It prints `0`, the Python version and `hello from the sandbox`, then `hello from my machine`, then deletes the sandbox. When the sandbox fails to start, `exec` throws `ConflictError`, and `sandbox.status` and `sandbox.failure_reason` say why. Node.js 24 runs TypeScript files and `await using` itself; early 24 releases print an "experimental" warning for type stripping, which you can ignore. Node.js 22 needs a TypeScript runner such as `tsx`. Without `await using` (plain JavaScript on Node.js 22), call `await sandbox.delete()` in a `finally` block.
 
-Without `await using` (plain JavaScript on Node.js 22), call `await sandbox.delete()` in a `finally` block.
-
-### CommonJS
+From CommonJS:
 
 ```js
 const { Meadow } = require("meadow-node");
@@ -72,11 +57,38 @@ const { Meadow } = require("meadow-node");
 const client = new Meadow();
 ```
 
+`examples/quickstart.ts` is a longer version that sets the sandbox size and checks its status.
+
+## Authentication
+
+The client sends one credential as `Authorization: Bearer`, and never prints it.
+
+- An API key, from `MEADOW_API_KEY` or the `apiKey` option. See [Authentication](https://docs.usemeadow.ai/set-up-your-account/authentication).
+- A signed-in person's session token, from the `sessionToken` option. No environment variable sets it. With it set, `MEADOW_API_KEY` is not read.
+
+The client takes one of the two, not both, and throws `MeadowError` when it has neither.
+
+The `members`, `invites` (except `getLink`) and `me` calls act for a signed-in person, so they need a session token. An API key gets 403 `scope_missing` there.
+
+```ts
+import Meadow from "meadow-node";
+
+const people = new Meadow({ sessionToken });
+const me = await people.me.get();
+console.log(me);
+```
+
+A client with a session token sends no `Idempotency-Key` of its own, because the API refuses the header on a session. A server answers a session token only when its sign-in is turned on.
+
+`usage.getPricing`, `invites.getLink` and `accessRequests.create` need no credential, and the client sends no `Authorization` header on them. The client still needs a key or a session token to start.
+
 ## Configuration
 
 ```ts
+import Meadow from "meadow-node";
+
 const client = new Meadow({
-  apiKey: process.env.MEADOW_API_KEY, // the default; or sessionToken, not both
+  apiKey: process.env["MEADOW_API_KEY"], // the default; or sessionToken, not both
   baseURL: "https://api.usemeadow.ai", // the default, or MEADOW_BASE_URL
   timeout: 60_000, // milliseconds per call in total, retries, waits and body reads included, the default
   maxRetries: 2, // retries after the first send, the default
@@ -86,77 +98,41 @@ const client = new Meadow({
 });
 ```
 
-Every method also takes `RequestOptions` last: `timeout`, `maxRetries`, `idempotencyKey`, `signal` and `headers`.
-
-A call's `headers` replace `defaultHeaders`, which replace the SDK's own `User-Agent` and `Accept`. Neither may set `Authorization`: the client sends its own key or session token, and throws `MeadowError` before it sends anything when one of them tries. `idempotencyKey` wins over an `Idempotency-Key` header.
-
-### Signed-in people
-
-The `members`, `invites` (except `getLink`) and `me` calls act for a signed-in person, so they need that person's session token instead of an API key. An API key gets 403 `scope_missing` there. Pass the token as `sessionToken`:
+Every method also takes `RequestOptions` last: `timeout`, `maxRetries`, `idempotencyKey`, `signal` and `headers`. Each replaces the client's setting for that call.
 
 ```ts
-const client = new Meadow({ sessionToken }); // MEADOW_API_KEY is not read
-const me = await client.me.get();
+const sandboxes = await client.sandboxes.list({ limit: 10 }, { timeout: 5_000, maxRetries: 0 });
+console.log(sandboxes.data.length);
 ```
 
-The client takes an API key or a session token, not both. The token goes in the same `Authorization: Bearer` header, and the client hides and redacts it as it does a key. A session sends no `Idempotency-Key` of its own, because the API refuses the header on a session. A server answers a session token only when its sign-in is turned on.
-
-### Calls that need no key
-
-`usage.getPricing`, `invites.getLink` and `accessRequests.create` need no credential. The client still needs a key or a session token to start, and it sends no `Authorization` header on these three calls.
+A call's `headers` replace `defaultHeaders`, which replace the SDK's own `User-Agent` and `Accept`. Neither may set `Authorization`: the client throws `MeadowError` before it sends anything when one of them tries. `idempotencyKey` wins over an `Idempotency-Key` header.
 
 The base URL, from the option or `MEADOW_BASE_URL`, must use `https`. Plain `http` is allowed only for `localhost`, `127.0.0.0/8` and `::1`, or with `allowInsecureHttp: true`. It may have a path, and no user name, password, query or fragment. A rejected base URL is never repeated in the error, which names only the rule. A custom HTTPS base URL receives your key: set it only to a host you trust.
 
-## Security
-
-- Redirects are never followed, because every request carries your key. A 3xx answer throws `APIStatusError`. Its message names only the scheme, host and port of `Location`, or says the location is unreadable, and it is sanitized like the error fields below.
-- `console.log(client)`, `util.inspect(client)` and `JSON.stringify(client)` show the key or session token as `[redacted]` and only the origin (scheme, host and port) of the base URL. Stream objects hold no key.
-- Every response passes one boundary that protects it at any depth, sandbox labels and pages included. Fields that carry a credential are readable (`key.secret`) and left out of `JSON.stringify`, `console.log` and `util.inspect`, which show `[redacted]`:
-  - `secret` on `keys.create` and `keys.rotate`, typed `CreatedKey` and `RotatedKey`
-  - `webhook_secret` on projects
-  - `username` and `private_key` on `sandboxes.createSshAccess`
-  - `url` and `headers` on `sandboxes.getPort`
-  - `secret`, `webhook_secret`, `private_key`, `password` and `credentials` at any depth of any response
-  - `stdout` and `stderr` of a command, and the `data` of a streamed `stdout` or `stderr` event, which print as their length.
-
-  Copy a field out explicitly to store it. The response holds the secret: do not log what you copy.
-- An error's `message`, `type`, `code`, `param` and `requestID` are sanitized. Anything that is not a string is dropped. Your key or session token, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The server's message is cut at 500 characters before it goes into `message`, and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out.
-- A connection error or a timeout (`APIConnectionError`, `APITimeoutError`) has a fixed message by kind: "Connection failed.", "Connection reset." or "Request timed out." ("The stream connection failed." and "The download failed." for a body read). It never holds text from the failure. The error from `fetch`, which can carry request details, is not the standard `cause`: read it with `error.rawCause()`. A request body the SDK cannot read, such as a `Blob` whose file went away, throws `RequestBodyError` before anything is sent, with the raw failure behind `rawCause()`. Aborting your `signal`, also during `waitRunning`'s wait between polls, throws `APIUserAbortError`, never your signal's own reason. A body that is not valid JSON throws `InvalidResponseError`, which does not quote the body.
-- A JSON response larger than `maxResponseBytes` (32 MiB), counted after decompression while reading, and a file larger than `maxDownloadBytes` (2 GiB), throw `ResponseTooLargeError` and close the connection. `timeout` is one deadline for the whole call: the copy of the request body, every attempt, every wait between attempts and every body read, error bodies included. A download or stream read that fails is an `APIConnectionError`, with the raw failure behind `rawCause()`.
-- Ids that go into a URL path must be 1 to 256 characters of letters, digits, `.`, `_`, `:` and `-`, and not `.` or `..`, and a port must be an integer from 1 to 65535. Anything else throws `MeadowError` before a request is sent. The error names the parameter and never repeats the value, and a failed sandbox wait says "the sandbox" without its id. Each id is checked as given, then percent-encoded once.
-- A streamed command ends with `ExecStreamError` when the server sends a line over 1 MiB, an event over 4 MiB, or an `exit` event without an integer `exit_code` from 0 to 255. Leaving a `for await` loop early, `stream.abort()` and your own `signal` close the connection at any time. An error answer is read up to 1 MiB.
-- An image create, a key create or rotation, a project create, a project update with `rotate_webhook_secret: true`, a command, a stdin write, an invite create or accept and an access request are sent once on a 5xx, a timeout or a lost connection.
-
-| Group | Methods |
-| --- | --- |
-| `client.sandboxes` | `create`, `route`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPort`, `createSshAccess`, `waitRunning` |
-| `client.images` | `create`, `list`, `get`, `delete`, `createBuildContext` |
-| `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
-| `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
-| `client.providerKeys` | `list`, `put`, `verify`, `delete` |
-| `client.usage` | `get`, `listRequests`, `getPricing`, `getRetention` |
-| `client.budgets` | `get`, `put`, `delete` for the account budget; `getProject`, `putProject`, `deleteProject` for a project's |
-| `client.auditLogs` | `list` |
-| `client.members` | `list`, `update`, `remove` (session token) |
-| `client.invites` | `list`, `create`, `revoke`, `accept` (session token); `getLink` (no key) |
-| `client.me` | `get`, `getPreferences`, `putPreferences` (session token) |
-| `client.accessRequests` | `create` (no key) |
-
-`sandboxes.route(body)` takes the body of `create` and shows the vendors a create would try, in order, without creating anything or calling a vendor. `providerKeys.verify(provider)` checks a stored vendor credential again. The method names are the same in the Python and Go SDKs, in each language's casing: `client.sandboxes.createSshAccess` here is `client.sandboxes.create_ssh_access` in Python and `client.Sandboxes.CreateSSHAccess` in Go.
-
-Request and response objects use the API's field names, such as `timeout_seconds` and `exit_code`. Their types come from the OpenAPI spec and are exported: `SandboxData`, `SandboxCreate`, `ExecResult`, `Image`, `Key` and the rest. The full set is the `components` type.
+Pass `fetch` to send requests through your own `fetch`, such as one with a proxy.
 
 ## Sandboxes
 
-`client.sandboxes.create` returns a `Sandbox`: the API object's fields plus `exec`, `execBackground`, `execStream`, `uploadFile`, `downloadFile`, `downloadFileStream`, `refresh`, `waitRunning` and `delete`.
+`client.sandboxes.create` returns a `Sandbox`: the API object's fields plus `exec`, `execBackground`, `execStream`, `uploadFile`, `downloadFile`, `downloadFileStream`, `refresh`, `waitRunning` and `delete`. See [Sandboxes](https://docs.usemeadow.ai/run-sandboxes/sandboxes) and [Running commands](https://docs.usemeadow.ai/run-sandboxes/running-commands).
 
 - A string command runs through `sh -c`. An array runs as given: `sandbox.exec(["python", "/work/run.py"], { cwd: "/work" })`.
 - `exec` waits for the command to exit and gives it `timeout_seconds` (default 60) plus 30 seconds. A non-zero exit code is not an error.
 - `execBackground` returns at once with an exec id. Read the output with `client.sandboxes.getExec(sandbox.id, exec.id, { stdout_offset, stderr_offset, wait_seconds })`.
+- `create` without `wait: true` returns the sandbox in `creating`. `sandbox.waitRunning()` polls until it runs.
 - `delete` returns `null` when the sandbox is gone, or the sandbox in `terminating` when the vendor is slow.
-- `downloadFile` reads the whole file into memory. `downloadFileStream` returns a web `ReadableStream` that is not buffered: `await pipeline(Readable.fromWeb(stream), createWriteStream("out.tar"))`.
+- `downloadFile` reads the whole file into memory. `downloadFileStream` returns a web `ReadableStream` that is not buffered:
 
-### Streamed output
+```ts
+import { createWriteStream } from "node:fs";
+import { Writable } from "node:stream";
+
+const stream = await sandbox.downloadFileStream("/work", { archive: "tar" });
+await stream.pipeTo(Writable.toWeb(createWriteStream("work.tar")));
+```
+
+### Streaming
+
+`execStream` returns the output of a command as it is written:
 
 ```ts
 const stream = await sandbox.execStream("make test");
@@ -167,17 +143,30 @@ for await (const event of stream) {
 }
 ```
 
-The last event is `exit`. A stream that ends with an `error` event, or without `exit`, throws `ExecStreamError`. A stream is never sent again once it started.
+The last event is `exit`, with `exit_code` and `timed_out`. A stream that ends with an `error` event, or without `exit`, throws `ExecStreamError`. A stream is never sent again once it started. Leaving the loop early, `stream.abort()` and your own `signal` close the connection.
 
 ## Pagination
 
-`list` returns a `PagePromise`. Iterate it with `for await` to get every item: the next page is fetched when needed. Await it to get one `CursorPage` with `data`, `has_more`, `next_cursor`, `hasNextPage()` and `getNextPage()`.
+A `list` method returns a `PagePromise`. Iterate it with `for await` to get every item: the next page is fetched when needed.
 
 ```ts
 for await (const sandbox of client.sandboxes.list({ status: "running" })) {
   console.log(sandbox.id);
 }
 ```
+
+Await it to get one `CursorPage` with `data`, `has_more`, `next_cursor`, `hasNextPage()` and `getNextPage()`:
+
+```ts
+let page = await client.images.list({ limit: 20 });
+for (;;) {
+  for (const image of page.data) console.log(image.id, image.status);
+  if (!page.hasNextPage()) break;
+  page = await page.getNextPage();
+}
+```
+
+Lists the API returns in one page (`projects.list`, `providerKeys.list`, `members.list`, `invites.list`, `projects.listMembers`) work the same way.
 
 ## Errors
 
@@ -195,7 +184,7 @@ A status outside 2xx throws a subclass of `APIStatusError`, named as in the Open
 | 5xx | `InternalServerError` |
 | Any other, such as 402 | `APIStatusError` |
 
-Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `attempts`, `headers` and `body`. Branch on `status` and `code`. `message` is the server's message alone, as in the Python and Go SDKs. `String(err)` and `err.toString()` give the class, the status, the code, the server's message and the request id, the same text the Python and Go SDKs give after the class name: `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code or the request id is left out when the answer had none, and an empty message reads `(no message)`. The first line of `err.stack`, and so of `console.log(err)` and an uncaught error, shows the same text. When no response came back the error is `APIConnectionError`, or `APITimeoutError` for a timeout. Every error extends `MeadowError`.
+Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `attempts`, `headers` and `body`. Branch on `status` and `code`. `message` is the server's message alone. `String(err)` gives the class, the status, the code, the server's message and the request id, the same text the Python and Go SDKs give after the class name: `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code or the request id is left out when the answer had none, and an empty message reads `(no message)`. The first line of `err.stack`, and so of `console.log(err)` and an uncaught error, shows the same text. The codes are listed in [Errors](https://docs.usemeadow.ai/reference/errors).
 
 ```ts
 import { ConflictError } from "meadow-node";
@@ -211,7 +200,24 @@ try {
 }
 ```
 
-## Request ids
+When no response came back the error is `APIConnectionError`, or `APITimeoutError` for a timeout. Aborting your `signal` throws `APIUserAbortError`. A body that is not valid JSON throws `InvalidResponseError`, and a response over its size limit `ResponseTooLargeError`. Every error the SDK throws extends `MeadowError`.
+
+## Retries
+
+- Every call is sent at most 3 times: the first send and 2 retries. `maxRetries` changes it.
+- A 429 is retried for every call, after the `retry-after` the server sent, or with exponential backoff and jitter (0.5 seconds doubled per try, at most 60). A `retry-after` above 60 seconds is not waited for: the error is thrown.
+- A 5xx, a timeout or a lost connection is retried for calls that are safe to repeat. Running a command, writing stdin, creating an image, creating a project, rotating a project's webhook secret, minting a key, rotating a key, creating or accepting an invite and an access request are sent once.
+- A 503 with `error.code` `server_restarting` or `database_unavailable` and `x-should-retry: true` is retried for every call.
+- A connection that could not be opened is retried for every call.
+- Sandbox, image, project and key creates, key rotations and background commands carry an `Idempotency-Key`: a random UUID unless you pass `idempotencyKey`. The same value goes with each retry, so a retry cannot start a second sandbox. An `Idempotency-Key` in a call's `headers` counts as yours: no UUID replaces it, and the call is retried as with `idempotencyKey`. A client with a session token sends one only when you pass one.
+
+## Timeouts
+
+A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. A stream has no limit once its headers arrived. A call past its deadline throws `APITimeoutError`.
+
+`waitRunning({ timeout, interval, signal })` polls every `interval` (1 second) for at most `timeout` (5 minutes). Each poll may take only the time left, and the pause before the next poll is cut to the time left. When the time runs out it throws `MeadowError` "The sandbox was still creating when the wait ended.", and never reports a sandbox as running after that.
+
+## Request IDs
 
 Every object a call returns carries `_request_id`: Meadow's id for that request, from the `x-request-id` header, or `null` when the answer had none. A list page has it (`page._request_id`), and so does a `Sandbox`, updated by `refresh` and `waitRunning`. A streamed command has it too (`stream._request_id`). An error carries the same id as `requestID`. Quote the id to support. It is not enumerable, so `JSON.stringify` and `console.log` leave it out.
 
@@ -222,24 +228,49 @@ console.log(key._request_id); // "req_..."
 
 Calls that return nothing (`delete` on a key, `uploadFile`), bytes (`downloadFile`) or a stream (`downloadFileStream`) have no object to carry it.
 
-## Retries
+## Security
 
-- Every call is sent at most 3 times: the first send and 2 retries. `maxRetries` changes it.
-- A 429 is retried for every call, after the `retry-after` the server sent, or with exponential backoff and jitter (0.5 seconds doubled per try, at most 60). A `retry-after` above 60 seconds is not waited for: the error is thrown.
-- A 5xx, a timeout or a lost connection is retried for calls that are safe to repeat. Running a command, writing stdin, creating an image, creating a project, rotating a project's webhook secret, minting a key and rotating a key are sent once.
-- A 503 with `error.code` `server_restarting` or `database_unavailable` and `x-should-retry: true` is retried for every call.
-- A connection that could not be opened is retried for every call.
-- Sandbox, image, project and key creates, key rotations and background commands carry an `Idempotency-Key`: a random UUID unless you pass `idempotencyKey`. The same value goes with each retry, so a retry cannot start a second sandbox. An `Idempotency-Key` in a call's `headers` counts as yours: no UUID replaces it, and the call is retried as with `idempotencyKey`. A client with a session token sends one only when you pass one.
+- Redirects are never followed, because every request carries your key. A 3xx answer throws `APIStatusError`. Its message names only the scheme, host and port of `Location`, or says the location is unreadable, and it is sanitized like the error fields below.
+- `console.log(client)`, `util.inspect(client)` and `JSON.stringify(client)` show the key or session token as `[redacted]` and only the origin (scheme, host and port) of the base URL. Stream objects hold no key.
+- Every response passes one boundary that protects it at any depth, sandbox labels and pages included. Fields that carry a credential are readable (`key.secret`) and left out of `JSON.stringify`, `console.log` and `util.inspect`, which show `[redacted]`:
+  - `secret` on `keys.create` and `keys.rotate`, typed `CreatedKey` and `RotatedKey`
+  - `webhook_secret` on projects
+  - `username` and `private_key` on `sandboxes.createSshAccess`
+  - `url` and `headers` on `sandboxes.getPort`
+  - `secret`, `webhook_secret`, `private_key`, `password` and `credentials` at any depth of any response
+  - `stdout` and `stderr` of a command, and the `data` of a streamed `stdout` or `stderr` event, which print as their length.
 
-## Timeouts
+  Copy a field out explicitly to store it. The response holds the secret: do not log what you copy.
+- An error's `message`, `type`, `code`, `param` and `requestID` are sanitized. Anything that is not a string is dropped. Your key or session token, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The server's message is cut at 500 characters before it goes into `message`, and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out.
+- A connection error or a timeout (`APIConnectionError`, `APITimeoutError`) has a fixed message by kind: "Connection failed.", "Connection reset." or "Request timed out." ("The stream connection failed." and "The download failed." for a body read). It never holds text from the failure. The error from `fetch`, which can carry request details, is not the standard `cause`: read it with `error.rawCause()`. A request body the SDK cannot read, such as a `Blob` whose file went away, throws `RequestBodyError` before anything is sent, with the raw failure behind `rawCause()`. Aborting your `signal`, also during `waitRunning`'s wait between polls, throws `APIUserAbortError`, never your signal's own reason. A body that is not valid JSON throws `InvalidResponseError`, which does not quote the body.
+- A JSON response larger than `maxResponseBytes` (32 MiB), counted after decompression while reading, and a file larger than `maxDownloadBytes` (2 GiB), throw `ResponseTooLargeError` and close the connection. A download or stream read that fails is an `APIConnectionError`, with the raw failure behind `rawCause()`.
+- Ids that go into a URL path must be 1 to 256 characters of letters, digits, `.`, `_`, `:` and `-`, and not `.` or `..`, and a port must be an integer from 1 to 65535. Anything else throws `MeadowError` before a request is sent. The error names the parameter and never repeats the value, and a failed sandbox wait says "the sandbox" without its id. Each id is checked as given, then percent-encoded once.
+- A streamed command ends with `ExecStreamError` when the server sends a line over 1 MiB, an event over 4 MiB, or an `exit` event without an integer `exit_code` from 0 to 255. An error answer is read up to 1 MiB.
 
-A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. A stream has no limit once its headers arrived.
+## API reference
 
-`waitRunning({ timeout, interval, signal })` polls every `interval` (1 second) for at most `timeout` (5 minutes). Each poll may take only the time left, and the pause before the next poll is cut to the time left. When the time runs out it throws `MeadowError` "The sandbox was still creating when the wait ended.", and never reports a sandbox as running after that.
+| Group | Methods |
+| --- | --- |
+| `client.sandboxes` | `create`, `route`, `list`, `get`, `update`, `delete`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPort`, `createSshAccess`, `waitRunning` |
+| `client.images` | `create`, `list`, `get`, `delete`, `createBuildContext` |
+| `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
+| `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
+| `client.providerKeys` | `list`, `put`, `verify`, `delete` |
+| `client.usage` | `get`, `listRequests`, `getPricing`, `getRetention` |
+| `client.budgets` | `get`, `put`, `delete` for the account budget; `getProject`, `putProject`, `deleteProject` for a project's |
+| `client.auditLogs` | `list` |
+| `client.members` | `list`, `update`, `remove` (session token) |
+| `client.invites` | `list`, `create`, `revoke`, `accept` (session token); `getLink` (no key) |
+| `client.me` | `get`, `getPreferences`, `putPreferences` (session token) |
+| `client.accessRequests` | `create` (no key) |
+
+Every method has TSDoc, which your editor shows. `sandboxes.route(body)` takes the body of `create` and shows the vendors a create would try, in order, without creating anything or calling a vendor. `providerKeys.verify(provider)` checks a stored vendor credential again. The method names are the same in the Python and Go SDKs, in each language's casing: `client.sandboxes.createSshAccess` here is `client.sandboxes.create_ssh_access` in Python and `client.Sandboxes.CreateSSHAccess` in Go.
+
+Request and response objects use the API's field names, such as `timeout_seconds` and `exit_code`. Their types come from the OpenAPI spec and are exported: `SandboxData`, `SandboxCreate`, `ExecResult`, `Image`, `Key` and the rest. The full set is the `components` type.
 
 ## Examples
 
-`examples/` holds the quickstart, a streamed command and pagination. From a clone of this repository, build them, then run one with your key set:
+`examples/` holds a longer quickstart, a streamed command and pagination. From a clone of this repository, build them, then run one with your key set:
 
 ```bash
 npm ci
@@ -250,7 +281,7 @@ node dist-examples/examples/quickstart.js
 ## Supported versions
 
 - Node.js 22 or newer. CI tests 22.0.0 (the lowest), and the latest 22, 24 and 26. Node.js 20 reached its end of life in April 2026 and is not supported.
-- ES modules (`import`) and CommonJS (`require`). The package ships both builds, with type declarations for each.
+- ES modules (`import`) and CommonJS (`require`). The package ships both builds, with type declarations for each, and its types resolve under `moduleResolution` `node16`, `nodenext` and `bundler`.
 - TypeScript 5.7 or newer to type check against the declarations with `skipLibCheck` off.
 - Deno, Bun and browsers are not tested.
 

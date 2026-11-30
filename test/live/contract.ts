@@ -8,6 +8,7 @@ import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { APIStatusError, Meadow, NotFoundError, PermissionDeniedError, type ExecEvent, type ProviderSlug, type Sandbox } from "../../src/index.js";
+import { quickstart } from "./quickstart.js";
 
 /**
  * Runs the README quickstart against a live Meadow. Run it with
@@ -18,7 +19,7 @@ import { APIStatusError, Meadow, NotFoundError, PermissionDeniedError, type Exec
  * deletes it with `await using`; this test then deletes every sandbox of that
  * name that is still alive, so a failure between create and exec leaves none.
  *
- * The second group calls every renamed operation once against the live API,
+ * The second group calls each operation once against the live API,
  * with one sandbox of the smallest size, one project and one key, all named
  * meadow-test-sdk-node and deleted at the end. It uploads one build context
  * to the key's default project: there is no call to delete it, and it expires
@@ -36,13 +37,6 @@ import { APIStatusError, Meadow, NotFoundError, PermissionDeniedError, type Exec
  */
 const NAME = "meadow-test-sdk-node";
 
-export function quickstart(readme: string): string {
-  const section = readme.split(/^## Quickstart$/m)[1];
-  if (section === undefined) throw new Error("README.md has no ## Quickstart section");
-  const match = /```ts\n([\s\S]*?)```/.exec(section);
-  if (match?.[1] === undefined) throw new Error("the Quickstart section has no ts code block");
-  return match[1];
-}
 
 async function deleteLeftovers(): Promise<string[]> {
   const client = new Meadow();
@@ -126,7 +120,7 @@ export function tinyBuildContext(): Uint8Array {
   return new Uint8Array(gzipSync(tar));
 }
 
-(enabled ? describe : describe.skip)("contract: every operation the SDK renamed, against a live Meadow", () => {
+(enabled ? describe : describe.skip)("contract: each operation against a live Meadow", () => {
   const client = new Meadow();
   const state: { sandbox?: Sandbox; projectId?: string; keyId?: string } = {};
 
