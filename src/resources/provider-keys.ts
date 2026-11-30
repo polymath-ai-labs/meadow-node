@@ -38,7 +38,7 @@ export class ProviderKeys {
    * @returns The stored provider key, without the credential.
    * @throws {BadRequestError} With `code` `provider_credentials_rejected` when the vendor refuses the credential.
    */
-  async put(provider: ProviderSlug, body: ProviderKeyWrite, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
+  async set(provider: ProviderSlug, body: ProviderKeyWrite, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
     const { data } = await this.#core.api.PUT("/v1/provider-keys/{provider}", {
       params: { path: { provider: pathId(provider, "provider") as ProviderSlug } },
       body,

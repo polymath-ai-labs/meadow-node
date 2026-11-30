@@ -72,7 +72,7 @@ describe("redirects are never followed", () => {
     const before = origin.seen.length;
     const c = new Meadow({ apiKey: KEY, baseURL: originURL });
     await assert.rejects(
-      c.providerKeys.put("daytona", { credentials: { api_key: "vendor-credential-placeholder" } } as never),
+      c.providerKeys.set("daytona", { credentials: { api_key: "vendor-credential-placeholder" } } as never),
       (e: unknown) => e instanceof APIStatusError && e.status === 308,
     );
     assert.equal(origin.seen.length, before + 1);

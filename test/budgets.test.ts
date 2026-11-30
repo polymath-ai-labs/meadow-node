@@ -11,7 +11,7 @@ describe("budgets", () => {
     const c = client(fetch);
     const got = await c.budgets.get();
     assert.equal(got.id, "bud_0000000000000000000000b1");
-    await c.budgets.put({ limit_usd: "100.00", reset_interval: "monthly" } as never);
+    await c.budgets.set({ limit_usd: "100.00", reset_interval: "monthly" } as never);
     await c.budgets.delete();
     assert.deepEqual(
       seen.map((s) => `${s.method} ${s.url.pathname}`),
@@ -20,11 +20,11 @@ describe("budgets", () => {
     assert.deepEqual(JSON.parse(seen[1]!.body), { limit_usd: "100.00", reset_interval: "monthly" });
   });
 
-  it("acts on a project budget with getProject, putProject and deleteProject", async () => {
+  it("acts on a project budget with getProject, setProject and deleteProject", async () => {
     const { fetch, seen } = scripted(reply(200, { ...budget, scope: "project" }), reply(200, budget), reply(204));
     const c = client(fetch);
     await c.budgets.getProject("prj_0000000000000000000000p1");
-    await c.budgets.putProject("prj_0000000000000000000000p1", { limit_usd: "5.00", reset_interval: "daily" } as never);
+    await c.budgets.setProject("prj_0000000000000000000000p1", { limit_usd: "5.00", reset_interval: "daily" } as never);
     await c.budgets.deleteProject("prj_0000000000000000000000p1");
     assert.deepEqual(
       seen.map((s) => `${s.method} ${s.url.pathname}`),
@@ -48,9 +48,9 @@ describe("budgets", () => {
     assert.equal(seen.length, 1);
   });
 
-  it("retries a put on a 5xx, as it is safe to repeat", async () => {
+  it("retries a set on a 5xx, as a PUT is safe to repeat", async () => {
     const { fetch, seen } = scripted(reply(500, { error: { type: "internal", message: "x" } }, { "retry-after": "0" }), reply(200, budget));
-    await client(fetch).budgets.put({ limit_usd: "1.00", reset_interval: "monthly" } as never);
+    await client(fetch).budgets.set({ limit_usd: "1.00", reset_interval: "monthly" } as never);
     assert.equal(seen.length, 2);
   });
 

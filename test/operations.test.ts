@@ -8,7 +8,7 @@ const USER = "usr_0000000000000000000000u1";
 const line = (s: Seen) => `${s.method} ${s.url.pathname}`;
 const server500 = () => reply(500, { error: { type: "api_error", message: "boom" } }, { "retry-after": "0" });
 
-describe("sandboxes.route", () => {
+describe("sandboxes.previewRoute", () => {
   const route = {
     object: "sandbox_route",
     route_source: "automatic",
@@ -21,7 +21,7 @@ describe("sandboxes.route", () => {
   it("sends the create body to the route preview and returns the route", async () => {
     const { fetch, seen } = scripted(reply(200, route, { "x-request-id": "req_r1" }));
     const body = { image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } };
-    const got = await client(fetch).sandboxes.route(body);
+    const got = await client(fetch).sandboxes.previewRoute(body);
     assert.equal(got.object, "sandbox_route");
     assert.equal(got.candidates[0]!.provider, "modal");
     assert.equal(got._request_id, "req_r1");
@@ -33,7 +33,7 @@ describe("sandboxes.route", () => {
 
   it("is retried on a 5xx, as it creates nothing", async () => {
     const { fetch, seen } = scripted(server500(), reply(200, route));
-    await client(fetch).sandboxes.route({ image: "python:3.12-slim" });
+    await client(fetch).sandboxes.previewRoute({ image: "python:3.12-slim" });
     assert.equal(seen.length, 2);
   });
 });

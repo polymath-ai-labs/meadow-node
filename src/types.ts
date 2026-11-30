@@ -15,7 +15,7 @@ export type { components, operations, paths } from "./generated/schema.js";
 export type SandboxData = Schemas["Sandbox"];
 /** Where a sandbox is in its life: `creating`, `running`, `terminating`, `terminated` or `failed`. */
 export type SandboxStatus = Schemas["SandboxStatus"];
-/** The body of `sandboxes.create` and `sandboxes.route`. */
+/** The body of `sandboxes.create` and `sandboxes.previewRoute`. */
 export type SandboxCreate = Schemas["SandboxCreate"];
 /** The body of `sandboxes.update`: new network rules. */
 export type SandboxUpdate = Schemas["SandboxUpdate"];
@@ -33,10 +33,10 @@ export type ExecRequest = Schemas["ExecRequest"];
 export type ExecResult = Schemas["ExecResult"];
 /** A background command: its `id`, `status` and the output read so far. */
 export type Exec = Schemas["Exec"];
-/** The public address of a sandbox port, from `sandboxes.getPort`. */
+/** The public address of a sandbox port, from `sandboxes.getPortAccess`. */
 export type PortAccess = Schemas["PortAccess"];
-/** SSH access to a sandbox, from `sandboxes.createSshAccess`. */
-export type SshAccess = Schemas["SshAccess"];
+/** SSH access to a sandbox, from `sandboxes.createSSHAccess`. */
+export type SSHAccess = Schemas["SshAccess"];
 /** An image built from a Dockerfile. */
 export type Image = Schemas["Image"];
 /** The body of `images.create`. */
@@ -63,7 +63,7 @@ export type KeyCreate = Schemas["KeyCreate"];
 export type KeyUpdate = Schemas["KeyUpdate"];
 /** A stored vendor credential, without the credential itself. */
 export type ProviderKey = Schemas["ProviderKey"];
-/** The body of `providerKeys.put`. */
+/** The body of `providerKeys.set`. */
 export type ProviderKeyWrite = Schemas["ProviderKeyWrite"];
 /** A vendor's name, such as `"modal"` or `"anthropic"`. */
 export type ProviderSlug = Schemas["ProviderSlug"];
@@ -75,7 +75,7 @@ export type UsageRequest = Schemas["UsageRequest"];
 export type SandboxEvent = Schemas["SandboxEvent"];
 /** A spending limit and its spend in the current window. */
 export type Budget = Schemas["Budget"];
-/** The body of `budgets.put` and `budgets.putProject`. */
+/** The body of `budgets.set` and `budgets.setProject`. */
 export type BudgetWrite = Schemas["BudgetWrite"];
 /** The webhook event sent when spend crosses a budget's alert threshold (`budget.threshold_crossed`). */
 export type BudgetEvent = Schemas["BudgetEvent"];
@@ -83,7 +83,7 @@ export type BudgetEvent = Schemas["BudgetEvent"];
 export type AuditLog = Schemas["AuditLog"];
 /** The body of `keys.rotate`. */
 export type KeyRotate = Schemas["KeyRotate"];
-/** Where a sandbox create would go, from `sandboxes.route`. */
+/** Where a sandbox create would go, from `sandboxes.previewRoute`. */
 export type SandboxRoute = Schemas["SandboxRoute"];
 /** The list prices, from `usage.getPricing`. */
 export type PricingTable = Schemas["PricingTable"];
@@ -106,12 +106,12 @@ export type InviteLink = Schemas["InviteLink"];
 /** An invite the signed-in person can accept, listed by `me.get`. */
 export type OpenInvite = Schemas["OpenInvite"];
 /** `me.get()`: the signed-in person. Named like `SandboxData`, since `Me` is the resource class. */
-export type MeData = Schemas["Me"];
+export type CurrentUser = Schemas["Me"];
 /** A person's membership of an account, with their role. */
 export type Membership = Schemas["Membership"];
 /** The signed-in person's saved dashboard layout. */
 export type UserPreferences = Schemas["UserPreferences"];
-/** The body of `me.putPreferences`. */
+/** The body of `me.setPreferences`. */
 export type UserPreferencesWrite = Schemas["UserPreferencesWrite"];
 /** The body of `accessRequests.create`. */
 export type AccessRequestCreate = Schemas["AccessRequestCreate"];

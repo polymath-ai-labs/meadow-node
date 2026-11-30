@@ -159,13 +159,13 @@ export function tinyBuildContext(): Uint8Array {
     console.log(`404 text: ${text}`);
   });
 
-  it("projects create and update, and a project budget put, getProject, deleteProject", async () => {
+  it("projects create and update, and a project budget setProject, getProject, deleteProject", async () => {
     const project = await client.projects.create({ name: NAME });
     state.projectId = project.id;
     ledger("project", project.id, "created");
     const renamed = await client.projects.update(project.id, { name: `${NAME}-renamed` });
     assert.equal(renamed.name, `${NAME}-renamed`);
-    const put = await client.budgets.putProject(project.id, { limit_usd: 1000, reset_interval: "monthly", alert_thresholds: [] });
+    const put = await client.budgets.setProject(project.id, { limit_usd: 1000, reset_interval: "monthly", alert_thresholds: [] });
     assert.equal(put.limit_usd, 1000);
     const got = await client.budgets.getProject(project.id);
     assert.equal(got.id, put.id);
@@ -200,8 +200,8 @@ export function tinyBuildContext(): Uint8Array {
     assert.ok(Array.isArray(images.data));
   });
 
-  it("sandboxes.route previews a create and creates nothing", async () => {
-    const route = await client.sandboxes.route({ name: NAME, image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } });
+  it("sandboxes.previewRoute previews a create and creates nothing", async () => {
+    const route = await client.sandboxes.previewRoute({ name: NAME, image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } });
     requestID("routeSandbox", route._request_id);
     assert.equal(route.object, "sandbox_route");
     assert.ok(Array.isArray(route.candidates));
@@ -269,7 +269,7 @@ export function tinyBuildContext(): Uint8Array {
     ledger("build_context", ctx.id, `created, expires ${ctx.expires_at} (no delete call)`);
   });
 
-  it("a sandbox: create, waitRunning, update, createSshAccess, getPort, exec, execStream, execBackground, getExec, delete", { timeout: 600_000 }, async () => {
+  it("a sandbox: create, waitRunning, update, createSSHAccess, getPortAccess, exec, execStream, execBackground, getExec, delete", { timeout: 600_000 }, async () => {
     const sandbox = await client.sandboxes.create({
       name: NAME,
       image: "python:3.12-slim",
@@ -289,11 +289,11 @@ export function tinyBuildContext(): Uint8Array {
     assert.deepEqual(updated.network?.allow_domains, ["example.org"]);
     assert.deepEqual((await client.sandboxes.get(sandbox.id)).network?.allow_domains, ["example.org"]);
 
-    const ssh = await client.sandboxes.createSshAccess(sandbox.id);
+    const ssh = await client.sandboxes.createSSHAccess(sandbox.id);
     assert.ok(typeof ssh.username === "string" && ssh.username.length > 0);
     assert.ok(ssh.host);
 
-    const port = await client.sandboxes.getPort(sandbox.id, 8080);
+    const port = await client.sandboxes.getPortAccess(sandbox.id, 8080);
     assert.ok(port.url);
 
     const result = await running.exec("echo hello");

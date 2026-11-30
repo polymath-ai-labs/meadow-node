@@ -118,16 +118,16 @@ describe("me", () => {
     assert.equal(got.user.email_verified, true);
     assert.equal(got._request_id, "req_me");
     assert.equal((await c.me.getPreferences()).updated_at, null);
-    const saved = await c.me.putPreferences({ home_layout: { modules: ["usage"] } });
+    const saved = await c.me.setPreferences({ home_layout: { modules: ["usage"] } });
     assert.deepEqual(saved.home_layout, { modules: ["usage"] });
     assert.deepEqual(seen.map(line), ["GET /v1/me", "GET /v1/me/preferences", "PUT /v1/me/preferences"]);
     assert.deepEqual(JSON.parse(seen[2]!.body), { home_layout: { modules: ["usage"] } });
     for (const s of seen) assert.equal(s.headers.get("authorization"), `Bearer ${SESSION}`);
   });
 
-  it("retries a preferences put on a 5xx, as a PUT is safe to repeat", async () => {
+  it("retries setPreferences on a 5xx, as a PUT is safe to repeat", async () => {
     const { fetch, seen } = scripted(server500(), reply(200, { object: "user_preferences", home_layout: {}, updated_at: null }));
-    await session(fetch).me.putPreferences({ home_layout: {} });
+    await session(fetch).me.setPreferences({ home_layout: {} });
     assert.equal(seen.length, 2);
   });
 });

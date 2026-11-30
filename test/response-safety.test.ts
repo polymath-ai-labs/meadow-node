@@ -69,13 +69,13 @@ describe("responses never print a credential", () => {
       reply(200, { port: 8080, url: "https://port-000000.example.test", headers: { "x-token": "port-token-000000" } }),
     );
     const c = client(fetch);
-    const ssh = await c.sandboxes.createSshAccess("sbx_0000000000000000000000a1");
+    const ssh = await c.sandboxes.createSSHAccess("sbx_0000000000000000000000a1");
     assert.equal(ssh.username, "token-user-000000");
     for (const text of shows(ssh)) {
       assert.ok(!text.includes("token-user"), text);
       assert.ok(!text.includes("PRIVATE KEY"), text);
     }
-    const port = await c.sandboxes.getPort("sbx_0000000000000000000000a1", 8080);
+    const port = await c.sandboxes.getPortAccess("sbx_0000000000000000000000a1", 8080);
     assert.equal(port.url, "https://port-000000.example.test");
     for (const text of shows(port)) {
       assert.ok(!text.includes("port-000000"), text);

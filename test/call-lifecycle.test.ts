@@ -118,7 +118,7 @@ describe("only the base URL's origin is shown", () => {
     const err = await client(fetch).sandboxes.get(id).catch((e: unknown) => e);
     assert.ok(err instanceof MeadowError);
     assert.equal(err.message, 'sandboxId must be 1 to 256 characters of letters, digits, ".", "_", ":" and "-", and not "." or "..".');
-    const portErr = await client(fetch).sandboxes.getPort("sbx_0000000000000000000000a1", 70000).catch((e: unknown) => e);
+    const portErr = await client(fetch).sandboxes.getPortAccess("sbx_0000000000000000000000a1", 70000).catch((e: unknown) => e);
     assert.ok(portErr instanceof MeadowError);
     assert.ok(!portErr.message.includes("70000"));
   });

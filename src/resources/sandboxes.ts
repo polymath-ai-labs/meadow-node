@@ -20,7 +20,7 @@ import type {
   SandboxListParams,
   SandboxRoute,
   SandboxUpdate,
-  SshAccess,
+  SSHAccess,
 } from "../types.js";
 
 /** The server's default `wait_timeout_seconds` for a sandbox create with `wait: true`. */
@@ -31,9 +31,6 @@ const EXEC_TIMEOUT_SECONDS = 60;
 const WAIT_RUNNING_TIMEOUT_MS = 300_000;
 /** How often `waitRunning` polls unless `interval` is set: every second. */
 const WAIT_RUNNING_INTERVAL_MS = 1000;
-
-/** The result of a blocking command: `exit_code`, `stdout`, `stderr` and whether it timed out. */
-export type ExecOutput = ExecResult;
 
 /** Options of a file upload or download, on top of the per-call options. */
 export interface FileOptions extends RequestOptions {
@@ -125,11 +122,11 @@ export class Sandboxes {
    *
    * @example
    * ```ts
-   * const route = await client.sandboxes.route({ image: "python:3.12-slim" });
+   * const route = await client.sandboxes.previewRoute({ image: "python:3.12-slim" });
    * console.log(route);
    * ```
    */
-  async route(body: SandboxCreate, options: RequestOptions = {}): Promise<WithRequestID<SandboxRoute>> {
+  async previewRoute(body: SandboxCreate, options: RequestOptions = {}): Promise<WithRequestID<SandboxRoute>> {
     const { data } = await this.#core.api.POST("/v1/sandboxes/route", {
       body,
       fetch: this.#core.fetchFor({ ...options, safe: true }),
@@ -233,7 +230,7 @@ export class Sandboxes {
    * console.log(result.exit_code, result.stdout);
    * ```
    */
-  async exec(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<WithRequestID<ExecOutput>> {
+  async exec(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<WithRequestID<ExecResult>> {
     const timeout = options.timeout ?? serverWaitTimeout(params.timeout_seconds ?? EXEC_TIMEOUT_SECONDS);
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/exec", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
@@ -467,7 +464,7 @@ export class Sandboxes {
    * @param port - An integer from 1 to 65535. Anything else throws `MeadowError` before a request.
    * @returns The address. `url` and `headers` are readable fields that do not print.
    */
-  async getPort(sandboxId: string, port: number, options: RequestOptions = {}): Promise<WithRequestID<PortAccess>> {
+  async getPortAccess(sandboxId: string, port: number, options: RequestOptions = {}): Promise<WithRequestID<PortAccess>> {
     const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/ports/{port}", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), port: pathPort(port) } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
@@ -482,7 +479,7 @@ export class Sandboxes {
    * @returns The host, port, user name and private key. `username` and
    *   `private_key` are readable fields that do not print.
    */
-  async createSshAccess(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SshAccess>> {
+  async createSSHAccess(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<SSHAccess>> {
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/ssh", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
@@ -633,7 +630,7 @@ export class Sandbox implements AsyncDisposable {
   }
 
   /** Runs a command and waits for it to exit. See `Sandboxes.exec`. */
-  exec(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<WithRequestID<ExecOutput>> {
+  exec(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<WithRequestID<ExecResult>> {
     return this.#sandboxes.exec(this.id, command, params, options);
   }
 

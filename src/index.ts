@@ -30,7 +30,7 @@ export { ExecStream } from "./exec-stream.js";
 export { CursorPage, PagePromise } from "./pagination.js";
 export type { ListEnvelope } from "./pagination.js";
 export { Sandbox, Sandboxes } from "./resources/sandboxes.js";
-export type { ExecOutput, FileOptions, WaitOptions } from "./resources/sandboxes.js";
+export type { FileOptions, WaitOptions } from "./resources/sandboxes.js";
 export { Images } from "./resources/images.js";
 export { Projects } from "./resources/projects.js";
 export { Keys } from "./resources/keys.js";
