@@ -7,7 +7,7 @@ import { after, describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import { APIStatusError, Meadow, NotFoundError, type ExecEvent, type Sandbox } from "../../src/index.js";
+import { APIStatusError, Meadow, NotFoundError, PermissionDeniedError, type ExecEvent, type ProviderSlug, type Sandbox } from "../../src/index.js";
 
 /**
  * Runs the README quickstart against a live Meadow. Run it with
@@ -24,6 +24,15 @@ import { APIStatusError, Meadow, NotFoundError, type ExecEvent, type Sandbox } f
  * to the key's default project: there is no call to delete it, and it expires
  * 24 hours after its last use. Set MEADOW_CONTRACT_LEDGER to a file path to
  * append each id it creates to that file.
+ *
+ * The second group also calls the operations a key may call without side
+ * effects: a route preview (it creates nothing),
+ * pricing, retention, an invite link with a made-up token, a verify on a
+ * vendor with no stored key (never on a stored key), and the members of the
+ * test project. A person is added to and removed from that project only
+ * when MEADOW_CONTRACT_USER_ID names one. A People call with the key checks
+ * the wiring only: the server answers it 403 `scope_missing`. It never calls
+ * accessRequests.create or a People write.
  */
 const NAME = "meadow-test-sdk-node";
 
@@ -84,6 +93,11 @@ function ledger(kind: string, id: string, state: string): void {
   const file = process.env["MEADOW_CONTRACT_LEDGER"];
   if (file) appendFileSync(file, `${new Date().toISOString()} ${kind} ${id} ${state}\n`);
   console.log(`ledger: ${kind} ${id} ${state}`);
+}
+
+/** Logs the request id of a call the way the ledger logs ids. */
+function requestID(operation: string, id: string | null | undefined): void {
+  console.log(`request: ${operation} ${id ?? "(none)"}`);
 }
 
 /** A gzipped tar holding one file, `Dockerfile`, built by hand so the test needs no tar program. */
@@ -190,6 +204,69 @@ export function tinyBuildContext(): Uint8Array {
     assert.ok(Array.isArray(providers.data));
     const images = await client.images.list({ limit: 1 });
     assert.ok(Array.isArray(images.data));
+  });
+
+  it("sandboxes.route previews a create and creates nothing", async () => {
+    const route = await client.sandboxes.route({ name: NAME, image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } });
+    requestID("routeSandbox", route._request_id);
+    assert.equal(route.object, "sandbox_route");
+    assert.ok(Array.isArray(route.candidates));
+    assert.ok(Array.isArray(route.excluded));
+    for await (const sandbox of client.sandboxes.list({ status: "creating", limit: 50 })) assert.notEqual(sandbox.name, NAME);
+  });
+
+  it("usage.getPricing and usage.getRetention", async () => {
+    const pricing = await client.usage.getPricing();
+    requestID("getPricing", pricing._request_id);
+    assert.equal(typeof pricing.version, "string");
+    const retention = await client.usage.getRetention();
+    requestID("getRetention", retention._request_id);
+    assert.equal(retention.object, "retention");
+  });
+
+  it("invites.getLink with a made-up token is a 404 invite_not_found", async () => {
+    const err = await client.invites.getLink(`inv_${"0".repeat(26)}`).catch((e: unknown) => e);
+    assert.ok(err instanceof NotFoundError, String(err));
+    assert.equal(err.code, "invite_not_found");
+    requestID("getInviteLink (404)", err.requestID);
+  });
+
+  it("providerKeys.verify on a vendor with no stored key is a 404", async () => {
+    const stored = new Set((await client.providerKeys.list()).data.map((k) => k.provider));
+    const all: ProviderSlug[] = ["deepseek", "fireworks", "xai", "azure", "bedrock", "vertex", "openrouter", "google", "openai", "anthropic", "modal", "daytona"];
+    const missing = all.find((p) => !stored.has(p));
+    assert.ok(missing, "every vendor has a stored key: nothing safe to verify");
+    const err = await client.providerKeys.verify(missing).catch((e: unknown) => e);
+    assert.ok(err instanceof NotFoundError, String(err));
+    requestID(`verifyProviderKey ${missing} (404 ${err.code ?? ""})`, err.requestID);
+  });
+
+  it("projects.listMembers, addMember and removeMember on the test project", async () => {
+    assert.ok(state.projectId, "no project");
+    const members = await client.projects.listMembers(state.projectId);
+    requestID("listProjectMembers", members._request_id);
+    assert.deepEqual(members.data, []);
+    const userID = process.env["MEADOW_CONTRACT_USER_ID"];
+    if (userID) {
+      const added = await client.projects.addMember(state.projectId, userID);
+      requestID("addProjectMember", added._request_id);
+      assert.equal(added.user_id, userID);
+      await client.projects.removeMember(state.projectId, userID);
+      console.log("request: removeProjectMember (204, no body)");
+      assert.deepEqual((await client.projects.listMembers(state.projectId)).data, []);
+    } else {
+      const err = await client.projects.addMember(state.projectId, `usr_${"0".repeat(26)}`).catch((e: unknown) => e);
+      assert.ok(err instanceof NotFoundError, String(err));
+      assert.equal(err.code, "member_not_found");
+      requestID("addProjectMember (404)", err.requestID);
+    }
+  });
+
+  it("members.list with an API key is refused 403 scope_missing (wiring check)", async () => {
+    const err = await Promise.resolve(client.members.list()).catch((e: unknown) => e);
+    assert.ok(err instanceof PermissionDeniedError, String(err));
+    assert.equal(err.code, "scope_missing");
+    requestID("listMembers (403)", err.requestID);
   });
 
   it("images.createBuildContext uploads a tar.gz to the default project", async () => {
