@@ -1,78 +1,140 @@
+/**
+ * Names for the request and response types of the API. Each one is a type
+ * from the OpenAPI spec (`components["schemas"]`), so the fields keep the
+ * API's names, such as `timeout_seconds` and `exit_code`.
+ */
 import type { components, operations } from "./generated/schema.js";
 
 type Schemas = components["schemas"];
+/** The query parameters of an operation. */
 type Query<O extends keyof operations> = NonNullable<operations[O]["parameters"]["query"]>;
 
 export type { components, operations, paths } from "./generated/schema.js";
 
+/** A sandbox as the API returns it. `Sandbox` is this plus methods. */
 export type SandboxData = Schemas["Sandbox"];
+/** Where a sandbox is in its life: `creating`, `running`, `terminating`, `terminated` or `failed`. */
 export type SandboxStatus = Schemas["SandboxStatus"];
+/** The body of `sandboxes.create` and `sandboxes.route`. */
 export type SandboxCreate = Schemas["SandboxCreate"];
+/** The body of `sandboxes.update`: new network rules. */
 export type SandboxUpdate = Schemas["SandboxUpdate"];
+/** What a sandbox may reach on the network. */
 export type NetworkRules = Schemas["NetworkRules"];
+/** A sandbox's CPU, memory, disk and GPU. */
 export type Resources = Schemas["Resources"];
+/** How a sandbox create picks its vendor. */
 export type SandboxRouting = Schemas["SandboxRouting"];
+/** What a sandbox has cost so far. */
 export type SandboxCost = Schemas["SandboxCost"];
+/** The body of a command run: the command and its options. */
 export type ExecRequest = Schemas["ExecRequest"];
+/** The result of a blocking command: `exit_code`, `stdout`, `stderr` and `timed_out`. */
 export type ExecResult = Schemas["ExecResult"];
+/** A background command: its `id`, `status` and the output read so far. */
 export type Exec = Schemas["Exec"];
+/** The public address of a sandbox port, from `sandboxes.getPort`. */
 export type PortAccess = Schemas["PortAccess"];
+/** SSH access to a sandbox, from `sandboxes.createSshAccess`. */
 export type SshAccess = Schemas["SshAccess"];
+/** An image built from a Dockerfile. */
 export type Image = Schemas["Image"];
+/** The body of `images.create`. */
 export type ImageCreate = Schemas["ImageCreate"];
+/** An uploaded build directory, from `images.createBuildContext`. */
 export type BuildContext = Schemas["BuildContext"];
+/** A project. Its `webhook_secret` does not print. */
 export type Project = Schemas["Project"];
+/** The fields of a project that a create or an update can set. */
 export type ProjectWrite = Schemas["ProjectWrite"];
 /**
- * `projects.create`: the project fields, `name` required. The generated
- * `ProjectCreate` adds `name` to `required` with no property of its own, and
- * openapi-typescript renders that as a type no object fits.
+ * The body of `projects.create`: the project fields, `name` required. The
+ * generated `ProjectCreate` adds `name` to `required` with no property of
+ * its own, and openapi-typescript renders that as a type no object fits.
  */
 export type ProjectCreate = ProjectWrite & { name: string };
+/** The body of `projects.update`. */
 export type ProjectUpdate = Schemas["ProjectUpdate"];
+/** An API key, without its secret. */
 export type Key = Schemas["Key"];
+/** The body of `keys.create`. */
 export type KeyCreate = Schemas["KeyCreate"];
+/** The body of `keys.update`. */
 export type KeyUpdate = Schemas["KeyUpdate"];
+/** A stored vendor credential, without the credential itself. */
 export type ProviderKey = Schemas["ProviderKey"];
+/** The body of `providerKeys.put`. */
 export type ProviderKeyWrite = Schemas["ProviderKeyWrite"];
+/** A vendor's name, such as `"modal"` or `"anthropic"`. */
 export type ProviderSlug = Schemas["ProviderSlug"];
+/** The totals and time series from `usage.get`. */
 export type UsageReport = Schemas["UsageReport"];
+/** One model call, from `usage.listRequests`. */
 export type UsageRequest = Schemas["UsageRequest"];
+/** A webhook event about a sandbox, such as `sandbox.running` or `sandbox.failed`. */
 export type SandboxEvent = Schemas["SandboxEvent"];
+/** A spending limit and its spend in the current window. */
 export type Budget = Schemas["Budget"];
+/** The body of `budgets.put` and `budgets.putProject`. */
 export type BudgetWrite = Schemas["BudgetWrite"];
+/** The webhook event sent when spend crosses a budget's alert threshold (`budget.threshold_crossed`). */
 export type BudgetEvent = Schemas["BudgetEvent"];
+/** One audit log entry. */
 export type AuditLog = Schemas["AuditLog"];
+/** The body of `keys.rotate`. */
 export type KeyRotate = Schemas["KeyRotate"];
+/** Where a sandbox create would go, from `sandboxes.route`. */
 export type SandboxRoute = Schemas["SandboxRoute"];
+/** The list prices, from `usage.getPricing`. */
 export type PricingTable = Schemas["PricingTable"];
+/** How long records are kept, from `usage.getRetention`. */
 export type Retention = Schemas["Retention"];
+/** A person added to a project. */
 export type ProjectMember = Schemas["ProjectMember"];
+/** A person's role in the account: `owner`, `admin`, `member` or `viewer`. */
 export type Role = Schemas["Role"];
+/** A person in the account, with their role. */
 export type Member = Schemas["Member"];
+/** The body of `members.update`. */
 export type MemberUpdate = Schemas["MemberUpdate"];
+/** An invite to the account. */
 export type Invite = Schemas["Invite"];
+/** The body of `invites.create`. */
 export type InviteCreate = Schemas["InviteCreate"];
+/** An open invite as its link shows it, from `invites.getLink`. */
 export type InviteLink = Schemas["InviteLink"];
+/** An invite the signed-in person can accept, listed by `me.get`. */
 export type OpenInvite = Schemas["OpenInvite"];
 /** `me.get()`: the signed-in person. Named like `SandboxData`, since `Me` is the resource class. */
 export type MeData = Schemas["Me"];
+/** A person's membership of an account, with their role. */
 export type Membership = Schemas["Membership"];
+/** The signed-in person's saved dashboard layout. */
 export type UserPreferences = Schemas["UserPreferences"];
+/** The body of `me.putPreferences`. */
 export type UserPreferencesWrite = Schemas["UserPreferencesWrite"];
+/** The body of `accessRequests.create`. */
 export type AccessRequestCreate = Schemas["AccessRequestCreate"];
+/** The answer to `accessRequests.create`: `{ status: "received" }`. */
 export type AccessRequestReceived = Schemas["AccessRequestReceived"];
 /** `keys.create`: the key with its `secret`, shown once. */
 export type CreatedKey = operations["createKey"]["responses"][201]["content"]["application/json"];
 /** `keys.rotate`: the key with its new `secret`, shown once. */
 export type RotatedKey = operations["rotateKey"]["responses"][200]["content"]["application/json"];
 
+/** The filters of `sandboxes.list`. */
 export type SandboxListParams = Query<"listSandboxes">;
+/** The filters of `images.list`. */
 export type ImageListParams = Query<"listImages">;
+/** The filters of `keys.list`. */
 export type KeyListParams = Query<"listKeys">;
+/** The time range and filters of `usage.get`. */
 export type UsageParams = Query<"getUsage">;
+/** The filters of `usage.listRequests`. */
 export type UsageRequestListParams = Query<"listUsageRequests">;
+/** The offsets and the wait of `sandboxes.getExec`. */
 export type ExecGetParams = Query<"getExec">;
+/** The filters of `auditLogs.list`. */
 export type AuditLogListParams = Query<"listAuditLogs">;
 
 /** `POST /v1/sandboxes`: the body, plus `wait` and `wait_timeout_seconds`. */
@@ -85,7 +147,10 @@ export type Command = ExecRequest["command"];
 /** Everything of an exec request but the command and the mode. */
 export type ExecOptions = Omit<ExecRequest, "command" | "stream" | "background">;
 
-/** What a streamed command yields. */
+/**
+ * What a streamed command yields: output chunks, then one `exit` event.
+ * `data` is readable and prints as its length.
+ */
 export type ExecEvent =
   | { event: "stdout"; data: string }
   | { event: "stderr"; data: string }
