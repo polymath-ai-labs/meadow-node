@@ -1,3 +1,4 @@
+/** The output of a streamed command, read from the server-sent events of `sandboxes.execStream`. */
 import { APIConnectionError, APIUserAbortError, ExecStreamError, MeadowError } from "./errors.js";
 import { installView } from "./display.js";
 import { readEvents } from "./streaming.js";
@@ -23,6 +24,18 @@ function outputEvent(name: "stdout" | "stderr", data: string): ExecEvent {
  * with an `error` event, without `exit`, or with an `exit` event that has no
  * valid exit code throws `ExecStreamError`. Leaving the loop early, calling
  * `abort()` or aborting your signal closes the connection.
+ *
+ * A stream can be iterated once.
+ *
+ * @example
+ * ```ts
+ * const stream = await sandbox.execStream("make test");
+ * for await (const event of stream) {
+ *   if (event.event === "stdout") process.stdout.write(event.data);
+ *   else if (event.event === "stderr") process.stderr.write(event.data);
+ *   else console.log("exit code", event.exit_code, event.timed_out ? "(timed out)" : "");
+ * }
+ * ```
  */
 export class ExecStream implements AsyncIterable<ExecEvent> {
   readonly #response: Response;
@@ -30,6 +43,14 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
   readonly #signal: AbortSignal | undefined;
   readonly #secrets: readonly string[];
 
+  /**
+   * `sandboxes.execStream` builds streams; code that uses the SDK only reads them.
+   *
+   * @param response - The 2xx response whose body is the event stream.
+   * @param controller - Aborts the request; `abort()` and an early exit call it.
+   * @param secrets - The strings the request sent, redacted from an `ExecStreamError`.
+   * @param signal - The signal that aborts the request, the caller's included.
+   */
   constructor(response: Response, controller?: AbortController, secrets: readonly string[] = [], signal?: AbortSignal) {
     this.#response = response;
     this.#controller = controller;
@@ -37,7 +58,7 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
     this.#signal = signal ?? controller?.signal;
   }
 
-  /** The HTTP response, for its headers. */
+  /** The HTTP response, for its headers. Its body is the stream: read the events by iterating this object. */
   get response(): Response {
     return this.#response;
   }
@@ -92,6 +113,7 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
   }
 }
 
+/** The JSON in `text`, or `undefined` when it is not JSON. */
 function parseJSON(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -100,6 +122,7 @@ function parseJSON(text: string): unknown {
   }
 }
 
+/** The output in a `stdout` or `stderr` event, whose data is a JSON string. */
 function parseText(text: string): string {
   const value = parseJSON(text);
   if (typeof value !== "string") throw new ExecStreamError("The stream sent output that is not a JSON string.");

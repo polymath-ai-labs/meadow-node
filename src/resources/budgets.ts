@@ -3,35 +3,52 @@ import { pathId } from "../ids.js";
 import type { Budget, BudgetWrite } from "../types.js";
 
 /**
- * `/v1/budget` (the account: `get`, `put`, `delete`) and
- * `/v1/projects/{project_id}/budget` (one project: `getProject`, `putProject`,
- * `deleteProject`).
+ * Spending limits. `get`, `put` and `delete` act on the account budget
+ * (`/v1/budget`); `getProject`, `putProject` and `deleteProject` act on one
+ * project's (`/v1/projects/{project_id}/budget`). Reach it as `client.budgets`.
+ *
+ * Every call here is safe to repeat, so a 5xx or a lost connection is retried.
  */
 export class Budgets {
   readonly #core: Core;
 
+  /** The client builds this group. Use `client.budgets`. */
   constructor(core: Core) {
     this.#core = core;
   }
 
-  /** The account budget and its spend in the current window. A missing budget throws `NotFoundError`. */
+  /**
+   * Reads the account budget and its spend in the current window.
+   *
+   * @throws {NotFoundError} When the account has no budget.
+   */
   async get(options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
     const { data } = await this.#core.api.GET("/v1/budget", { fetch: this.#core.fetchFor({ ...options, safe: true }) });
     return withRequestID(data!);
   }
 
-  /** Sets or replaces the account budget. Safe to repeat. */
+  /**
+   * Sets or replaces the account budget.
+   *
+   * @param body - `limit_usd`, `reset_interval`, and the alert and limit settings.
+   * @returns The budget as stored.
+   */
   async put(body: BudgetWrite, options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
     const { data } = await this.#core.api.PUT("/v1/budget", { body, fetch: this.#core.fetchFor({ ...options, safe: true }) });
     return withRequestID(data!);
   }
 
-  /** Removes the account budget. Safe to repeat. */
+  /** Removes the account budget. */
   async delete(options: RequestOptions = {}): Promise<void> {
     await this.#core.api.DELETE("/v1/budget", { fetch: this.#core.fetchFor({ ...options, safe: true }) });
   }
 
-  /** A project's budget and its spend in the current window. A missing budget throws `NotFoundError`. */
+  /**
+   * Reads a project's budget and its spend in the current window.
+   *
+   * @param projectId - The project's `id`.
+   * @throws {NotFoundError} When the project has no budget.
+   */
   async getProject(projectId: string, options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
     const { data } = await this.#core.api.GET("/v1/projects/{project_id}/budget", {
       params: { path: { project_id: pathId(projectId, "projectId") } },
@@ -40,7 +57,13 @@ export class Budgets {
     return withRequestID(data!);
   }
 
-  /** Sets or replaces a project's budget. Safe to repeat. */
+  /**
+   * Sets or replaces a project's budget.
+   *
+   * @param projectId - The project's `id`.
+   * @param body - `limit_usd`, `reset_interval`, and the alert and limit settings.
+   * @returns The budget as stored.
+   */
   async putProject(projectId: string, body: BudgetWrite, options: RequestOptions = {}): Promise<WithRequestID<Budget>> {
     const { data } = await this.#core.api.PUT("/v1/projects/{project_id}/budget", {
       params: { path: { project_id: pathId(projectId, "projectId") } },
@@ -50,7 +73,11 @@ export class Budgets {
     return withRequestID(data!);
   }
 
-  /** Removes a project's budget. Safe to repeat. */
+  /**
+   * Removes a project's budget.
+   *
+   * @param projectId - The project's `id`.
+   */
   async deleteProject(projectId: string, options: RequestOptions = {}): Promise<void> {
     await this.#core.api.DELETE("/v1/projects/{project_id}/budget", {
       params: { path: { project_id: pathId(projectId, "projectId") } },
