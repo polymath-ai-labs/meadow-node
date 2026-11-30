@@ -1,6 +1,7 @@
-import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
+import { type Core, type RequestOptions, type WithRequestID, setRequestID, withRequestID } from "../core.js";
 import { cursorList, type PagePromise, withCursor } from "../pagination.js";
-import type { GenerationResponse, PricingTable, Retention, UsageParams, UsageReport, UsageRequest, UsageRequestListParams } from "../types.js";
+import type { components } from "../generated/schema.js";
+import type { Generation, PricingTable, Retention, UsageParams, UsageReport, UsageRequest, UsageRequestListParams } from "../types.js";
 
 /** `/v1/usage`, `/v1/generation`, `/v1/pricing` and `/v1/retention`: what the account used and what it costs. Reach it as `client.usage`. */
 export class Usage {
@@ -52,24 +53,28 @@ export class Usage {
    *   call) or the `id` in the provider's answer, such as `chatcmpl-...` or
    *   `msg_...`. At most 128 characters. An id that matches several calls
    *   returns the newest.
-   * @returns The call under `data`.
+   * @returns The call. The API sends it under `data`; this returns it unwrapped,
+   *   as the Python SDK does.
    * @throws {NotFoundError} With `code` `generation_not_found` when no call
    *   with that id is one this key or person may read.
    *
    * @example
    * ```ts
-   * const { data } = await client.usage.getGeneration(completion.id);
-   * console.log(data.provider_name, data.total_cost);
+   * const call = await client.usage.getGeneration(completion.id);
+   * console.log(call.provider_name, call.total_cost);
    * ```
    */
-  async getGeneration(id: string, options: RequestOptions = {}): Promise<WithRequestID<GenerationResponse>> {
-    const { data } = await this.#core.api.GET("/v1/generation", {
+  async getGeneration(id: string, options: RequestOptions = {}): Promise<WithRequestID<Generation>> {
+    const { data, response } = await this.#core.api.GET("/v1/generation", {
       params: { query: { id } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
     // openapi-fetch's response type drops a field whose only type is null,
     // such as `app_id`. The server sends every field of `Generation`.
-    return withRequestID(data as GenerationResponse);
+    const call = (data as components["schemas"]["GenerationResponse"]).data;
+    // The call is returned unwrapped, so it takes the request id itself.
+    setRequestID(call, response);
+    return withRequestID(call);
   }
 
   /**

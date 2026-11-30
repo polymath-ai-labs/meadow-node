@@ -41,11 +41,12 @@ describe("sandboxes.previewRoute", () => {
 describe("usage.getGeneration", () => {
   const generation = { id: "req_000000000000000000000138", upstream_id: "msg_000000000000000000000139", provider_name: "anthropic", total_cost: 0.002 };
 
-  it("sends the id as a query parameter and returns the call under data", async () => {
+  it("sends the id as a query parameter and returns the call, unwrapped from data", async () => {
     const { fetch, seen } = scripted(reply(200, { data: generation }, { "x-request-id": "req_g1" }));
     const got = await client(fetch).usage.getGeneration("chatcmpl-abc 1/2");
-    assert.equal(got.data.provider_name, "anthropic");
-    assert.equal(got.data.total_cost, 0.002);
+    assert.equal(got.provider_name, "anthropic");
+    assert.equal(got.total_cost, 0.002);
+    assert.equal("data" in got, false);
     assert.equal(got._request_id, "req_g1");
     assert.equal(line(seen[0]!), "GET /v1/generation");
     assert.equal(seen[0]!.url.searchParams.get("id"), "chatcmpl-abc 1/2");
