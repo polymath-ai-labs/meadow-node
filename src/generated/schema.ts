@@ -1528,9 +1528,12 @@ export interface paths {
          *     - `fireworks`: the check is `GET https://api.fireworks.ai/v1/accounts`.
          *       `deepseek`: the check is `GET https://api.deepseek.com/models`.
          *     - `anthropic`: a Claude Code login token is accepted as `api_key`.
-         *     - `project_ids` limits the credential to those projects. Left out or `null`
-         *       means every project. Always send it for a credential that should be scoped.
-         *       An id that does not exist returns 404.
+         *     - `project_ids` names the projects that may use the credential. A key serves
+         *       only the projects it names, and a new project starts with no provider key.
+         *       Left out on a new key, it is the calling API key's project, or the project
+         *       in `x-meadow-project` for a signed-in person; with neither it returns 400.
+         *       Left out on a replace, the key keeps its projects. `null` and `[]` return
+         *       400. An id that does not exist returns 404.
          *     - After a Modal credential is replaced or deleted, the old token can stay in use
          *       for up to 5 minutes.
          *
@@ -2078,13 +2081,13 @@ export interface paths {
          * Store or replace a named key of a provider
          * @description Stores a credential under a key name. When the provider has no key by that
          *     name, it is a new key, last in the order unless `position` says otherwise.
-         *     Otherwise it replaces that key's credential and `project_ids`, and the
-         *     settings the body sends. Meadow checks the credential with the vendor first,
+         *     Otherwise it replaces that key's credential, its `project_ids` when the body
+         *     sends them, and the settings the body sends. Meadow checks the credential with the vendor first,
          *     as `PUT /v1/provider-keys/{provider}` does.
          *
-         *     A model provider holds up to 10 keys: an 11th returns 400
-         *     `provider_key_limit_reached`. `daytona` and `modal` hold one key: a second
-         *     returns 400 `provider_single_key_only`.
+         *     Every provider, `daytona` and `modal` included, holds up to 10 keys: an 11th
+         *     returns 400 `provider_key_limit_reached`. A sandbox or image keeps the key
+         *     that made it for its whole life (see `SandboxRouting`).
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          *
@@ -2178,6 +2181,11 @@ export interface paths {
          * Set the order a provider's keys are tried in
          * @description Sets `position` for every key of the provider. `order` names each key once.
          *     The first key is the one the provider-level routes act on.
+         *
+         *     A name in `order` that is no key of the provider returns 404
+         *     `provider_key_not_found`, and the message names it. So does a provider
+         *     with no key. An `order` that leaves a key out or names one twice returns
+         *     400 `parameter_invalid`.
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          *
@@ -3572,6 +3580,31 @@ export interface components {
          */
         ProviderRef: string;
         /**
+         * @description A sandbox provider (`daytona`), or one stored key of it written
+         *     `provider:key` (`daytona:team-b`), where `key` is the key's name.
+         *
+         *     A provider alone uses its first key by `position` that is checked, not
+         *     disabled and enabled for the project (`project_ids`), as a model call
+         *     does. `provider:key` uses that key and no other: when the key is disabled,
+         *     not checked or not enabled for the project, the create skips the provider
+         *     with an attempt whose `reason` is `no_provider_key` and whose `detail` says
+         *     why. A route names at most one key of a provider, or the request returns
+         *     400. A create never moves from one key to another, because a sandbox and an
+         *     image live in the provider account of the key that made them.
+         *
+         *     A sandbox from `image_id` uses the key that built the image on that
+         *     provider. When that key can no longer be used, or the route names another
+         *     key of the provider, the create skips the provider with a `detail` that
+         *     says so: rebuild the image with `rebuild: true`.
+         *
+         *     In stored project routing Meadow keeps the key's id (`pk_...`), so renaming
+         *     a key does not change the route, and it shows the current name when you
+         *     read the project back.
+         * @example daytona
+         * @example daytona:team-b
+         */
+        SandboxProviderRef: string;
+        /**
          * @description One try at one vendor, for a model call or a sandbox create.
          * @example {
          *       "provider": "daytona",
@@ -3582,9 +3615,11 @@ export interface components {
         Attempt: {
             provider: components["schemas"]["ProviderSlug"];
             /**
-             * @description The name of the stored key this try used. Present on a model call when the
-             *     provider has more than one usable key, because each key is tried in turn
-             *     (`GET /v1/provider-keys`).
+             * @description The name of the stored key this try used, at the time of the try. Present on
+             *     a model call when the provider has more than one usable key, because each
+             *     key is tried in turn (`GET /v1/provider-keys`). Present on every sandbox
+             *     create try that reached the provider with a key, because the sandbox stays
+             *     on that key for its whole life.
              * @example batch
              */
             provider_key?: string;
@@ -3779,9 +3814,9 @@ export interface components {
          */
         SandboxRouting: {
             /** @description Providers to try, in this order. Default is the project's order, else `daytona` then `modal`. */
-            order?: ("daytona" | "modal")[];
+            order?: components["schemas"]["SandboxProviderRef"][];
             /** @description Use only these providers. */
-            only?: ("daytona" | "modal")[];
+            only?: components["schemas"]["SandboxProviderRef"][];
             /**
              * @description When false, only the first provider is tried.
              * @default true
@@ -5462,7 +5497,12 @@ export interface components {
             credentials: {
                 [key: string]: unknown;
             };
-            /** @description Limit the credential to these projects. Null or left out means every project. An empty list returns 400. */
+            /**
+             * @description The projects that may use the credential. A key serves only the projects it
+             *     names. Left out on a new key: the calling API key's project, or the project in
+             *     `x-meadow-project` for a signed-in person, else 400. Left out on a replace: the
+             *     key keeps its projects. Null and an empty list return 400.
+             */
             project_ids?: string[] | null;
         };
         /**
@@ -5490,7 +5530,7 @@ export interface components {
             allowed_models?: string[] | null;
             /** @description The last four characters of the stored key (for `modal`, of the token id). */
             last4?: string;
-            /** @description The projects that may use the credential. Null means every project. An empty list means no project may use it: every project it was limited to has been deleted. Store it again with `project_ids` or `null` to use it. */
+            /** @description The projects that may use the credential. A key serves only the projects it names, and a project made later is not added. An empty list means no project may use it: every project it named has been deleted. Add projects with `PATCH .../keys/{name}` to use it again. Null is a key stored before 2026-12-01 that every project may use; the next migration turns it into a list. */
             project_ids?: string[] | null;
             /**
              * Format: date-time
@@ -5514,7 +5554,7 @@ export interface components {
             credentials: {
                 [key: string]: unknown;
             };
-            /** @description Limit the key to these projects. Null or left out means every project. */
+            /** @description The projects that may use the key. Left out on a new key: the calling API key's project, or the project in `x-meadow-project`, else 400. Left out on a replace: the key keeps its projects. Null and an empty list return 400. */
             project_ids?: string[] | null;
             /** @description The models the key may serve. Null means every model. Left out keeps the value on a replace and means every model on a create. */
             allowed_models?: string[] | null;
@@ -5528,7 +5568,7 @@ export interface components {
             /** @description A new name. Routing keeps working, since projects store the key's id. */
             name?: string;
             disabled?: boolean;
-            /** @description Null lets every project use the key. */
+            /** @description The projects that may use the key, replacing the ones it has. Null and an empty list return 400. */
             project_ids?: string[] | null;
             /** @description Null lets the key serve every model. */
             allowed_models?: string[] | null;

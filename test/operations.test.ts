@@ -79,7 +79,7 @@ describe("project model routing", () => {
 });
 
 describe("named provider keys", () => {
-  const key = { provider: "anthropic", id: "pk_1", name: "batch", position: 1, disabled: false, allowed_models: null, last4: "0000", project_ids: null };
+  const key = { provider: "anthropic", id: "pk_1", name: "batch", position: 1, disabled: false, allowed_models: null, last4: "0000", project_ids: [PROJECT] };
 
   it("setKey puts the credential and settings at the key's name", async () => {
     const { fetch, seen } = scripted(reply(200, key, { "x-request-id": "req_k1" }));

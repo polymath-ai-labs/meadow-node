@@ -145,7 +145,7 @@ The last event is `exit`, with `exit_code` and `timed_out`. A stream that ends w
 
 ## Provider keys
 
-Meadow calls vendors with credentials you store. A model provider holds up to 10 named keys, tried in `position` order. `daytona` and `modal` hold one. `providerKeys.list()` returns one entry per key, sorted by provider and then by `position`, without the credentials.
+Meadow calls vendors with credentials you store. Every provider holds up to 10 named keys, tried in `position` order. A key serves only the projects in its `project_ids`, and a new project starts with no provider key. `project_ids` left out on a new key is the calling key's project; `null` or `[]` is refused with a 400. A sandbox or image keeps the key that made it. `providerKeys.list()` returns one entry per key, sorted by provider and then by `position`, without the credentials.
 
 - `set`, `verify` and `delete` act on a vendor's first key (position 1). `set` names the key `default` when it creates it.
 - `setKey(provider, name, body)` adds a key or replaces its credential. Meadow checks the credential with the vendor first.
@@ -157,6 +157,7 @@ Meadow calls vendors with credentials you store. A model provider holds up to 10
 await client.providerKeys.setKey("anthropic", "batch", {
   credentials: { api_key: process.env.ANTHROPIC_BATCH_KEY! },
   allowed_models: ["claude-haiku-4-5"],
+  project_ids: ["prj_0000000000000000000000p1"],
 });
 await client.providerKeys.reorder("anthropic", ["batch", "default"]);
 for await (const key of client.providerKeys.list()) console.log(key.provider, key.name, key.position);
