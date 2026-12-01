@@ -52,8 +52,8 @@ export class ProviderKeys {
    *
    * @param provider - The vendor, such as `"modal"`.
    * @param body - The vendor's `credentials`, and optionally `project_id`. A
-   *   new key belongs to the project in context; `project_id` may name that
-   *   same project, and must when there is none. Left out on a replace, the
+   *   new key belongs to the project in context. `project_id` is optional;
+   *   when sent, it must name that same project. Left out on a replace, the
    *   key stays in its project.
    * @returns The stored provider key, without the credential.
    * @throws {BadRequestError} With `code` `provider_credentials_rejected` when the vendor refuses the credential.
@@ -104,8 +104,8 @@ export class ProviderKeys {
    * Stores a credential under a key name in the project in context. A new
    * name adds a key, last in the order unless `position` says otherwise. An
    * existing name replaces that key's credential and the settings the body
-   * sends. `project_id` may name the project in context, and must when there
-   * is none. Meadow checks the credential with the vendor first, as `set` does.
+   * sends. `project_id` is optional; when sent, it must name the project in
+   * context. Meadow checks the credential with the vendor first, as `set` does.
    *
    * @param provider - The vendor, such as `"anthropic"`.
    * @param name - The key's name: 1 to 64 of `a-z`, `0-9`, `_` and `-`.
