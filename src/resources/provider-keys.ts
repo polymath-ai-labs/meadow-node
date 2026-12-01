@@ -9,8 +9,9 @@ import type { NamedProviderKeyWrite, ProviderKey, ProviderKeyUpdate, ProviderKey
  * Reach it as `client.providerKeys`. No call returns a stored credential.
  * Every call is safe to repeat.
  *
- * A model provider holds up to 10 named keys, tried in `position` order;
- * `daytona` and `modal` hold one. `set`, `verify` and `delete` act on a
+ * Every provider holds up to 10 named keys, tried in `position` order. A
+ * key serves only the projects in its `project_ids`, and a new project
+ * starts with no provider key. `set`, `verify` and `delete` act on a
  * provider's first key (position 1), named `default` when `set` makes it.
  * `setKey`, `updateKey`, `verifyKey` and `deleteKey` act on one key by name,
  * and `reorder` sets the order.
@@ -43,7 +44,9 @@ export class ProviderKeys {
    * with the vendor before it stores it.
    *
    * @param provider - The vendor, such as `"modal"`.
-   * @param body - The vendor's `credentials`, and the `project_ids` that may use them.
+   * @param body - The vendor's `credentials`, and the `project_ids` that may
+   *   use them. Left out on a new key, they are the calling key's project;
+   *   left out on a replace, the key keeps its projects. `null` or `[]` is a 400.
    * @returns The stored provider key, without the credential.
    * @throws {BadRequestError} With `code` `provider_credentials_rejected` when the vendor refuses the credential.
    */
@@ -89,7 +92,9 @@ export class ProviderKeys {
   /**
    * Stores a credential under a key name. A new name adds a key, last in the
    * order unless `position` says otherwise. An existing name replaces that
-   * key's credential, its `project_ids`, and the settings the body sends.
+   * key's credential and the settings the body sends, `project_ids` included.
+   * `project_ids` left out on a new key is the calling key's project; left
+   * out on a replace, the key keeps its projects. `null` or `[]` is a 400.
    * Meadow checks the credential with the vendor first, as `set` does.
    *
    * @param provider - The vendor, such as `"anthropic"`.
@@ -97,8 +102,7 @@ export class ProviderKeys {
    * @param body - `credentials`, and optionally `project_ids`, `allowed_models`, `disabled` and `position`.
    * @returns The stored key, without the credential.
    * @throws {BadRequestError} With `code` `provider_key_limit_reached` for an
-   *   11th key of a model provider, `provider_single_key_only` for a second
-   *   `daytona` or `modal` key, or `provider_credentials_rejected` when the
+   *   11th key of a provider, or `provider_credentials_rejected` when the
    *   vendor refuses the credential.
    *
    * @example
@@ -106,6 +110,7 @@ export class ProviderKeys {
    * await client.providerKeys.setKey("anthropic", "batch", {
    *   credentials: { api_key: process.env.ANTHROPIC_BATCH_KEY! },
    *   allowed_models: ["claude-haiku-4-5"],
+   *   project_ids: [projectId],
    *   position: 1,
    * });
    * ```
