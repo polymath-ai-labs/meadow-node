@@ -2,7 +2,7 @@
 
 All notable changes to this package are written here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - YYYY-MM-DD
+## [0.1.0] - 2026-12-01
 
 The first release. Generated from the Meadow API spec at commit `1dd391ad8189694d6c5b2b1a53199040f217a801`. It covers every operation of that spec outside the model calls, which keep the official OpenAI and Anthropic SDKs.
 
