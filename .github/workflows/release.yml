@@ -5,9 +5,12 @@
 # package.json. (npm test checks that src/version.ts says the same.)
 # build: no OIDC token. Installs, runs every check, packs the tarball and
 # uploads it.
+# registry: reads whether this exact version is already on npm. A version
+# published by hand (as 0.1.0 was) then gets its tag and release without a
+# second publish, which npm would refuse.
 # publish: the only job with id-token: write, in the `npm` environment. It
 # publishes the tarball that build made. It runs no install and no package
-# script.
+# script. It is skipped when registry found the version on npm.
 #
 # How publish authenticates, in the order npm tries:
 # 1. Trusted publishing (OIDC), once the package's trusted publisher on
@@ -73,8 +76,27 @@ jobs:
           path: meadow-node-*.tgz
           if-no-files-found: error
 
+  registry:
+    needs: verify-tag
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.check.outputs.published }}
+    steps:
+      - name: Is this version already on npm?
+        id: check
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          code="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/meadow-node/$version")"
+          case "$code" in
+            200) echo "published=true" >> "$GITHUB_OUTPUT"
+                 echo "::notice::meadow-node@$version is already on npm: the publish job is skipped." ;;
+            404) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "::error::the npm registry answered $code for meadow-node@$version"; exit 1 ;;
+          esac
+
   publish:
-    needs: build
+    needs: [build, registry]
+    if: needs.registry.outputs.published == 'false'
     runs-on: ubuntu-latest
     environment: npm
     permissions:
