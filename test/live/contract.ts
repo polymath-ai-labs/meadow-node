@@ -240,7 +240,8 @@ export function tinyBuildContext(): Uint8Array {
     for (const key of keys) {
       assert.equal(typeof key.name, "string", `${key.provider} has no name`);
       assert.equal(typeof key.position, "number", `${key.provider} has no position`);
-      assert.ok(Array.isArray(key.project_ids), `${key.provider}:${key.name} has no project list`);
+      // null is a key stored before per-project keys, until a migration gives it a list.
+      assert.ok(key.project_ids === null || Array.isArray(key.project_ids), `${key.provider}:${key.name} has no project list`);
     }
     const stored = new Set(keys.map((k) => k.provider));
     const all: ProviderSlug[] = ["deepseek", "fireworks", "xai", "azure", "bedrock", "vertex", "openrouter", "google", "openai", "anthropic", "modal", "daytona"];

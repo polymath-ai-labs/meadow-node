@@ -63,12 +63,17 @@ export type KeyCreate = Schemas["KeyCreate"];
 export type KeyUpdate = Schemas["KeyUpdate"];
 /** A stored vendor credential, without the credential itself. */
 export type ProviderKey = Schemas["ProviderKey"];
+/**
+ * `project_ids` of a provider key write: one or more project ids, or left
+ * out. The spec's schema still allows `null`, which the API refuses with 400.
+ */
+type ProjectIDs<T> = Omit<T, "project_ids"> & { project_ids?: string[] };
 /** The body of `providerKeys.set`. */
-export type ProviderKeyWrite = Schemas["ProviderKeyWrite"];
+export type ProviderKeyWrite = ProjectIDs<Schemas["ProviderKeyWrite"]>;
 /** The body of `providerKeys.setKey`: the credential and the key's settings. */
-export type NamedProviderKeyWrite = Schemas["NamedProviderKeyWrite"];
+export type NamedProviderKeyWrite = ProjectIDs<Schemas["NamedProviderKeyWrite"]>;
 /** The body of `providerKeys.updateKey`: a new name, `disabled`, `project_ids`, `allowed_models` or `position`. */
-export type ProviderKeyUpdate = Schemas["ProviderKeyUpdate"];
+export type ProviderKeyUpdate = ProjectIDs<Schemas["ProviderKeyUpdate"]>;
 /** A vendor's name, such as `"modal"` or `"anthropic"`. */
 export type ProviderSlug = Schemas["ProviderSlug"];
 /** The totals and time series from `usage.get`. */

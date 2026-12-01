@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BadRequestError, ConflictError, type ModelRouting, NotFoundError } from "../src/index.js";
+import { BadRequestError, ConflictError, type ModelRouting, NotFoundError, type ProviderKeyUpdate, type ProviderKeyWrite } from "../src/index.js";
 import { client, reply, scripted, type Seen } from "./helpers.js";
 
 const PROJECT = "prj_0000000000000000000000p1";
@@ -140,6 +140,17 @@ describe("named provider keys", () => {
       await call(client(fetch));
       assert.equal(seen.length, 2);
     }
+  });
+});
+
+describe("provider key writes", () => {
+  it("take project_ids as a list, and not null, which the API refuses", () => {
+    const ok: ProviderKeyWrite = { credentials: { api_key: "x" }, project_ids: [PROJECT] };
+    // @ts-expect-error null project_ids is a 400
+    const nullIds: ProviderKeyWrite = { credentials: { api_key: "x" }, project_ids: null };
+    // @ts-expect-error null project_ids is a 400
+    const nullUpdate: ProviderKeyUpdate = { project_ids: null };
+    assert.ok(ok && nullIds && nullUpdate);
   });
 });
 
