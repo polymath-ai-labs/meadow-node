@@ -80,8 +80,6 @@ export type ProviderKeyWrite = ProjectIDs<Schemas["ProviderKeyWrite"]>;
 export type NamedProviderKeyWrite = ProjectIDs<Schemas["NamedProviderKeyWrite"]>;
 /** The body of `providerKeys.updateKey`: a new name, `disabled`, `allowed_models` or `position`. */
 export type ProviderKeyUpdate = ProjectIDs<Schemas["ProviderKeyUpdate"]>;
-/** The body of `providerKeys.copy`: the `key_ids` to copy into a project. */
-export type ProviderKeyCopy = Schemas["ProviderKeyCopy"];
 /** A vendor's name, such as `"modal"` or `"anthropic"`. */
 export type ProviderSlug = Schemas["ProviderSlug"];
 /** The totals and time series from `usage.get`. */

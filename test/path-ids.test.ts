@@ -72,7 +72,6 @@ const METHODS: Method[] = [
   { name: "providerKeys.verifyKey", params: ["provider", "name"], call: (c, [a, b]) => c.providerKeys.verifyKey(a as never, b!) },
   { name: "providerKeys.deleteKey", params: ["provider", "name"], call: (c, [a, b]) => c.providerKeys.deleteKey(a as never, b!) },
   { name: "providerKeys.reorder", params: ["provider"], call: (c, [a]) => Promise.resolve(c.providerKeys.reorder(a as never, ["default"])) },
-  { name: "providerKeys.copy", params: ["projectId"], call: (c, [a]) => Promise.resolve(c.providerKeys.copy(a!, { key_ids: ["pk_1"] })) },
   { name: "projects.listMembers", params: ["projectId"], call: (c, [a]) => Promise.resolve(c.projects.listMembers(a!)) },
   { name: "projects.addMember", params: ["projectId", "userId"], call: (c, [a, b]) => c.projects.addMember(a!, b!) },
   { name: "projects.removeMember", params: ["projectId", "userId"], call: (c, [a, b]) => c.projects.removeMember(a!, b!) },

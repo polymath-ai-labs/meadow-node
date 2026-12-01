@@ -6,21 +6,19 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [0.2.0] - 2026-12-01
 
-Generated from the Meadow API spec at commit `cf878d5cc4f61e6dcbbc835722b8755e0f63724d`.
+Generated from the Meadow API spec at commit `c09b841c2bf696d9ddc374509170953de38dd6b2`.
 
 ### Added
 
-- `providerKeys.copy(projectId, { key_ids })` copies provider keys of other projects into a project, as new keys of that project, and returns the copies. It needs a session token of an `owner` or `admin`. It is sent once on a 5xx or a lost connection, since a repeat is refused.
 - `invites.resend(inviteId)` emails an open invite again and returns the invite. It is sent once on a 5xx or a lost connection.
 - `Invite` has `email_status`, `email_sent_at` and `email_error`: Meadow now emails an invite when it is made.
 - `ProviderKey` has `project_id`, the one project the key belongs to. `set` and `setKey` take `project_id`.
 - Project routing has `format_conversion` (`"on"` or `"off"`).
-- The `ProviderKeyCopy` type, the body of `providerKeys.copy`.
 
 ### Changed
 
 - A provider key belongs to one project. `set`, `setKey`, `updateKey`, `verify`, `verifyKey`, `delete`, `deleteKey` and `reorder` act on the keys of the project in context: the API key's own project, or for a session token the project in the `x-meadow-project` header, which a session token must now send on those calls (in `defaultHeaders` or a call's `headers`).
-- `updateKey` no longer changes a key's projects. A key cannot move to another project: copy it with `providerKeys.copy`.
+- `updateKey` no longer changes a key's projects. A key cannot move to another project: to use the same credential in another project, store it there with `setKey`.
 - `delete` and `deleteKey` throw `ConflictError` with `code` `provider_key_in_use` for a `daytona` or `modal` key that still has sandboxes on it.
 
 ### Deprecated

@@ -58,7 +58,6 @@ const METHOD_FOR: Record<string, string> = {
   deleteNamedProviderKey: "providerKeys.deleteKey",
   verifyNamedProviderKey: "providerKeys.verifyKey",
   reorderProviderKeys: "providerKeys.reorder",
-  copyProviderKeys: "providerKeys.copy",
   listAuditLogs: "auditLogs.list",
   getUsage: "usage.get",
   listUsageRequests: "usage.listRequests",
