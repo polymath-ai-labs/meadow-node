@@ -31,8 +31,9 @@ export class Invites {
   }
 
   /**
-   * Invites an email address with a role, for 7 days. Meadow sends no
-   * email: share the invite's link yourself. Needs a session token of an
+   * Invites an email address with a role, for 7 days. Meadow emails the
+   * invite after it is saved; `email_status` says what happened, and the
+   * email never makes the invite fail. Needs a session token of an
    * `owner`. Sent once on a 5xx or a lost connection: list the invites before
    * you send it again.
    *
@@ -57,6 +58,26 @@ export class Invites {
       params: { path: { invite_id: pathId(inviteId, "inviteId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
+  }
+
+  /**
+   * Emails an open invite to its address again. The link and the expiry stay
+   * the same. Needs a session token of an `owner`. Sent once on a 5xx or a
+   * lost connection: list the invites before you send it again.
+   *
+   * @param inviteId - The invite's `id`.
+   * @returns The invite with the new `email_status`.
+   * @throws {RateLimitError} With `code` `invite_email_rate_limited` when the
+   *   invite or the account has had too many emails.
+   * @throws {ConflictError} With `code` `invite_email_pending` while an email
+   *   for the invite is still being sent.
+   */
+  async resend(inviteId: string, options: RequestOptions = {}): Promise<WithRequestID<Invite>> {
+    const { data } = await this.#core.api.POST("/v1/invites/{invite_id}/resend", {
+      params: { path: { invite_id: pathId(inviteId, "inviteId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: false }),
+    });
+    return withRequestID(data!);
   }
 
   /**

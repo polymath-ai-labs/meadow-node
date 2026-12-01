@@ -920,7 +920,8 @@ export interface paths {
          *
          *     - `routing` sets defaults for every request made with this project's keys. See
          *       the `ProjectWrite` schema.
-         *     - `webhook_url` must be an `https` URL that resolves to a public address.
+         *     - `webhook_url` must be an `https` URL whose host resolves now, only to public
+         *       addresses.
          *     - Unknown fields return 400, also inside `routing`. A misspelled `lock` or
          *       `only` would otherwise be ignored.
          *     - Send `Idempotency-Key` so a retry cannot create a second project. A retry
@@ -969,8 +970,10 @@ export interface paths {
          *     keys: `GET /v1/keys/{key_id}` and `GET /v1/keys` still return them, with
          *     `revoked_at` set and `project_id` naming the deleted project, and their
          *     secrets get 401 `api_key_revoked` like any revoked key. A key revoked before
-         *     keeps its first `revoked_at`. Each key that was not revoked gets an
-         *     `api_key.deleted` audit entry with `reason` `project.deleted`.
+         *     keeps its first `revoked_at`. The keys minted from the project's keys are
+         *     revoked too, in every project, as `DELETE /v1/keys/{key_id}` revokes the keys
+         *     minted from a key. Each key that was not revoked gets an `api_key.deleted`
+         *     audit entry with `reason` `project.deleted` and the key's own `project_id`.
          *
          *     The call returns 409, with a message that names the reason, while any of these
          *     holds. A refused delete removes nothing.
@@ -985,8 +988,10 @@ export interface paths {
          *       vendor. Delete the images first.
          *     - The project has build contexts that have not expired. They expire 24 hours
          *       after their last use and cannot be deleted by hand.
-         *     - The project holds every admin key of the account that is neither revoked nor
-         *       expired. Mint an admin key in another project first.
+         *     - The project's keys and the keys minted from them hold every admin key of the
+         *       account that is neither revoked nor expired: `error.code` is
+         *       `last_admin_key`. An admin key that an API key mints is minted from that
+         *       key, so create the new admin key in another project from the dashboard.
          *     - A key in the project has a limit, and a live key in another project counts
          *       against it. Revoke those keys first.
          *
@@ -1094,6 +1099,55 @@ export interface paths {
         get: operations["listProjectMembers"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/provider-keys/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The project that gets the copies.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy provider keys into a project
+         * @description Copies provider keys of other projects into this project, as new keys that
+         *     belong to it alone. A provider key belongs to one project, so this is how a
+         *     project starts using a credential another project has. Each copy gets a new
+         *     `id` and the same credential, `last4`, `verified_at`, `disabled` and
+         *     `allowed_models`. It keeps its name when this project has no key of that
+         *     provider by it. Otherwise it takes the name a new key gets: `key-N`, the lowest
+         *     free N from the number of this project's keys of that provider plus one. It goes
+         *     last among this project's keys of its provider. The credential is never returned,
+         *     and a copy changes nothing in the project it came from. Later changes to one key
+         *     do not reach the other. Each copy writes a `provider_key.copied` audit entry.
+         *
+         *     All or nothing: a key that does not exist or that you may not see returns 404
+         *     `provider_key_not_found`, a key this project already has returns 400
+         *     `parameter_invalid`, and a provider that would pass 10 keys in this project
+         *     returns 400 `provider_key_limit_reached`. Nothing is copied then.
+         *
+         *     Scope: a signed-in person only. People: `owner` and `admin`.
+         *
+         *     ```bash
+         *     curl -sS -X POST "$MEADOW_BASE_URL/v1/projects/prj_000057e9/provider-keys/copy" \
+         *       -H "Authorization: Bearer $MEADOW_SESSION_TOKEN" \
+         *       -H "Content-Type: application/json" \
+         *       -d '{"key_ids":["pk_3f2a9c0d4b6e4f1a8c7d2e5b9a0c1d2e"]}'
+         *     ```
+         */
+        post: operations["copyProviderKeys"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1443,6 +1497,11 @@ export interface paths {
          *     `position`, in one response. Secrets are never returned. `last4` shows the last four
          *     characters of the key so you can tell which one is stored.
          *
+         *     An API key sees the keys of its own project. A signed-in person who sends
+         *     `x-meadow-project` sees that project's keys. A signed-in person who sends no
+         *     project sees every key of the projects they may see, each with its
+         *     `project_id`.
+         *
          *     A `daytona` or `modal` entry also carries `sandbox_health`: whether recent
          *     sandbox creates on that provider failed, and whether Meadow is trying it last
          *     for now. It is read-only.
@@ -1474,9 +1533,9 @@ export interface paths {
         get?: never;
         /**
          * Store or replace a vendor credential
-         * @description Stores the credential of the provider's first key (the key at position 1),
-         *     replacing the credential stored for it before. A provider with no key gets one
-         *     named `default`. A provider with several keys keeps the others: use
+         * @description Stores the credential of the provider's first key in the project in context (the
+         *     key at position 1), replacing the credential stored for it before. A provider with
+         *     no key there gets one named `default`. A provider with several keys keeps the others: use
          *     `PUT /v1/provider-keys/{provider}/keys/{name}` to add or replace one by name. Meadow first makes one cheap read call to the vendor to check the
          *     credential. A credential the vendor rejects is not saved and the call returns
          *     400. If the vendor cannot be reached the call returns 502, and you can retry.
@@ -1528,12 +1587,13 @@ export interface paths {
          *     - `fireworks`: the check is `GET https://api.fireworks.ai/v1/accounts`.
          *       `deepseek`: the check is `GET https://api.deepseek.com/models`.
          *     - `anthropic`: a Claude Code login token is accepted as `api_key`.
-         *     - `project_ids` names the projects that may use the credential. A key serves
-         *       only the projects it names, and a new project starts with no provider key.
-         *       Left out on a new key, it is the calling API key's project, or the project
-         *       in `x-meadow-project` for a signed-in person; with neither it returns 400.
-         *       Left out on a replace, the key keeps its projects. `null` and `[]` return
-         *       400. An id that does not exist returns 404.
+         *     - A key belongs to one project, and a new project starts with no provider key.
+         *       A new key belongs to the calling API key's project, or to the project in
+         *       `x-meadow-project` for a signed-in person. `project_id` may name that same
+         *       project, and must when neither is there; anything else returns 400.
+         *       `project_ids` is the older form of the same field, a list of one: send one
+         *       of the two. A list of more than one returns 400. An id that does not exist,
+         *       or a project hidden from you, returns 404.
          *     - After a Modal credential is replaced or deleted, the old token can stay in use
          *       for up to 5 minutes.
          *
@@ -1552,8 +1612,15 @@ export interface paths {
          * Delete a vendor credential
          * @description Removes the provider's first key (the key at position 1). The provider's other
          *     keys stay and move up. Model calls and new sandboxes stop using that key at
-         *     once. Sandboxes already running on it are not
-         *     stopped by this call.
+         *     once.
+         *
+         *     A `daytona` or `modal` key that still has sandboxes starting, running or
+         *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
+         *     the message says how many. Disable the key instead (`PATCH
+         *     /v1/provider-keys/{provider}/keys/{name}` with `{"disabled": true}`): no new
+         *     sandbox starts on it and the running ones stay reachable. Delete it once they
+         *     have ended. Images built with the key do not block the delete, and stop working
+         *     once the key is deleted.
          *
          *     Returns 404 when no credential is stored for the provider.
          *
@@ -1926,13 +1993,26 @@ export interface paths {
          * @description Invites an email address with a role. The invite lasts 7 days and is used once,
          *     when the person accepts it with `POST /v1/invites/{invite_id}/accept` from a
          *     session with that address, verified. No request joins an account by itself. A
-         *     person who already belongs to an account cannot accept a second one. Meadow
-         *     sends no email itself: Supabase sends the sign-in link when the person asks for
-         *     one, and the sign-up check lets an invited address in.
+         *     person who already belongs to an account cannot accept a second one. The
+         *     sign-up check lets an invited address in, and Supabase sends the sign-in link
+         *     when the person asks for one.
          *
-         *     One open invite per address: a second is 409 `invite_exists`. An address
-         *     already in the account is 409 `already_member`. An account may send 20 invites
-         *     an hour (429 `invite_rate_limited`).
+         *     Meadow emails the invite after it is saved: the subject names the inviter and
+         *     the account, and the one link opens the invite page. The email never makes the
+         *     invite fail: `email_status` says what happened. `sent` means the mail provider
+         *     took it; `pending` means it is tried again with backoff, up to 5 times; `failed`
+         *     and `not_sent` come with `email_error`. Read the invite again with
+         *     `GET /v1/invites` to see a later result. Send it again with
+         *     `POST /v1/invites/{invite_id}/resend`.
+         *
+         *     One address gets at most 5 invite emails a day from all accounts together, and
+         *     an account sends at most 100 a day. Past either, the invite is made and its
+         *     email is not sent (`email_error` `send_failed` or `account_limit`). An address on
+         *     a test domain, such as `example.com`, is never emailed (`send_failed`).
+         *
+         *     One open invite per address: a second is 409 `invite_exists`, and no email is
+         *     sent. An address already in the account is 409 `already_member`. An account may
+         *     send 20 invites an hour (429 `invite_rate_limited`).
          *
          *     People: `owner`.
          *
@@ -1974,6 +2054,47 @@ export interface paths {
          *     ```
          */
         delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{invite_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invite `id`. */
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email an open invite again
+         * @description Emails the invite to its address again and returns the invite with the new
+         *     `email_status`. The link and the expiry stay the same. It writes an
+         *     `invite.resent` audit entry.
+         *
+         *     One invite may be emailed again 3 times, at least 10 minutes after its last
+         *     email. An account may resend 10 times an hour. Past any of these, or past the
+         *     account's 100 invite emails a day, it is 429 `invite_email_rate_limited`. Past
+         *     the address's 5 emails a day from all accounts, the answer is 200 with
+         *     `email_status` `failed` and `email_error` `send_failed`. A repeat of this request
+         *     inside 10 minutes is 429 and sends nothing. While an email for the invite is
+         *     pending it is 409 `invite_email_pending`. A server that sends no email answers
+         *     409 `email_not_configured`. An invite that is not open in the account is 404
+         *     `invite_not_found`.
+         *
+         *     People: `owner`.
+         *
+         *     ```bash
+         *     curl -sS -X POST "$MEADOW_BASE_URL/v1/invites/$INVITE_ID/resend" -H "Authorization: Bearer $SESSION_TOKEN"
+         *     ```
+         */
+        post: operations["resendInvite"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2079,15 +2200,21 @@ export interface paths {
         get?: never;
         /**
          * Store or replace a named key of a provider
-         * @description Stores a credential under a key name. When the provider has no key by that
-         *     name, it is a new key, last in the order unless `position` says otherwise.
-         *     Otherwise it replaces that key's credential, its `project_ids` when the body
-         *     sends them, and the settings the body sends. Meadow checks the credential with the vendor first,
-         *     as `PUT /v1/provider-keys/{provider}` does.
+         * @description Stores a credential under a key name in the project in context: the calling API
+         *     key's project, or the project in `x-meadow-project` for a signed-in person. When
+         *     that project has no key of the provider by that name, it is a new key, last in the
+         *     order unless `position` says otherwise. Otherwise it replaces that key's
+         *     credential and the settings the body sends. Meadow checks the credential with the
+         *     vendor first, as `PUT /v1/provider-keys/{provider}` does.
          *
-         *     Every provider, `daytona` and `modal` included, holds up to 10 keys: an 11th
-         *     returns 400 `provider_key_limit_reached`. A sandbox or image keeps the key
-         *     that made it for its whole life (see `SandboxRouting`).
+         *     A project holds up to 10 keys of each provider, `daytona` and `modal` included:
+         *     an 11th returns 400 `provider_key_limit_reached`. Names are unique among a
+         *     provider's keys in one project. A sandbox or image keeps the key that made it
+         *     for its whole life (see `SandboxRouting`).
+         *
+         *     A signed-in person must send `x-meadow-project` on every provider key route
+         *     but `GET /v1/provider-keys`: without it these routes return 400
+         *     `parameter_missing` for `x-meadow-project`.
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          *
@@ -2102,8 +2229,16 @@ export interface paths {
         post?: never;
         /**
          * Delete a named key
-         * @description Deletes one key. The keys after it move up one position. Model calls stop
-         *     using it at once. Project routing that names it skips it.
+         * @description Deletes one key of the project in context. The keys after it move up one
+         *     position. Model calls stop using it at once. Project routing that names it
+         *     skips it.
+         *
+         *     A `daytona` or `modal` key that still has sandboxes starting, running or
+         *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
+         *     the message says how many and suggests disabling the key instead
+         *     (`PATCH` with `{"disabled": true}`), which stops new sandboxes and leaves the
+         *     running ones reachable. Images built with the key do not block the delete,
+         *     and stop working once the key is deleted.
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          */
@@ -2113,9 +2248,10 @@ export interface paths {
         /**
          * Rename, switch off, limit or move a named key
          * @description Changes a key without its credential: its `name`, `disabled`,
-         *     `project_ids`, `allowed_models` or `position`. A rename keeps the key's `id`,
-         *     so project routing that names the key keeps working. A name another key of
-         *     the provider has returns 409 `provider_key_name_taken`.
+         *     `allowed_models` or `position`. A rename keeps the key's `id`, so project
+         *     routing that names the key keeps working. A name another key of the provider
+         *     has in the same project returns 409 `provider_key_name_taken`. The key is
+         *     found in the project in context, as on `PUT`.
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          *
@@ -2179,8 +2315,9 @@ export interface paths {
         get?: never;
         /**
          * Set the order a provider's keys are tried in
-         * @description Sets `position` for every key of the provider. `order` names each key once.
-         *     The first key is the one the provider-level routes act on.
+         * @description Sets `position` for every key of the provider in the project in context.
+         *     `order` names each of them once. The first key is the one the provider-level
+         *     routes act on.
          *
          *     A name in `order` that is no key of the provider returns 404
          *     `provider_key_not_found`, and the message names it. So does a provider
@@ -3719,10 +3856,21 @@ export interface components {
             /**
              * @description Providers to try first, in this order. An entry `provider:key` puts that key
              *     of the provider first among its keys. Providers not named are still tried
-             *     afterwards, in the default order. When neither the request nor the project
-             *     sets it, Meadow uses the model's own vendor, then hosts (`azure`,
-             *     `bedrock`, `vertex`, `fireworks`), then `openrouter`. Providers the account
-             *     has no key for are skipped.
+             *     afterwards, in the default order, unless `allow_fallbacks` is false. When
+             *     neither the request nor the project sets it, Meadow uses the model's own
+             *     vendor, then hosts (`azure`, `bedrock`, `vertex`, `fireworks`), then
+             *     `openrouter`. Providers the account has no key for are skipped.
+             *
+             *     With `allow_fallbacks` false, only the providers named here may serve the
+             *     call, as on OpenRouter ("Setting `allow_fallbacks: false` with a
+             *     `provider.order` list normally limits a request to the providers in that
+             *     list", https://openrouter.ai/docs/guides/routing/private-endpoints.md).
+             *     The first named provider that can serve the call is tried, and an entry
+             *     `provider:key` keeps the call on that key. When none can, the call returns
+             *     422 `no_provider_key` with `param` `provider.order`, and the message names
+             *     each provider and why it cannot serve. A model id with a host prefix
+             *     (`openrouter/`, `azure/`, `bedrock/`, `vertex/`, `fireworks/`) is not
+             *     restricted.
              */
             order?: components["schemas"]["ProviderRef"][];
             /**
@@ -3734,7 +3882,10 @@ export interface components {
             /** @description Never use these providers. An entry `provider:key` skips that key alone. */
             ignore?: components["schemas"]["ProviderRef"][];
             /**
-             * @description When false, only the first provider is tried, and the ids in `models` are not tried.
+             * @description When false, one provider is tried and the ids in `models` are not tried.
+             *     With `order` set, that provider is the first one `order` names that can
+             *     serve the call, and no provider outside `order` is used. Without `order`,
+             *     it is the first provider of the route.
              * @default true
              */
             allow_fallbacks?: boolean;
@@ -3813,12 +3964,17 @@ export interface components {
          *     }
          */
         SandboxRouting: {
-            /** @description Providers to try, in this order. Default is the project's order, else `daytona` then `modal`. */
+            /**
+             * @description Providers to try, in this order. Default is the project's order, else
+             *     `daytona` then `modal`. Providers not named are never tried, with or without
+             *     `allow_fallbacks`. A named provider with no usable key is skipped. When no
+             *     named provider has one, the create returns 422 `no_provider_key`.
+             */
             order?: components["schemas"]["SandboxProviderRef"][];
             /** @description Use only these providers. */
             only?: components["schemas"]["SandboxProviderRef"][];
             /**
-             * @description When false, only the first provider is tried.
+             * @description When false, only the first provider in the route that has a usable key is tried.
              * @default true
              */
             allow_fallbacks?: boolean;
@@ -4239,7 +4395,7 @@ export interface components {
             };
             /**
              * Format: uri
-             * @description Where to send this sandbox's status events. Must be `https` and resolve to a public address. Left out, the project's `webhook_url` is used.
+             * @description Where to send this sandbox's status events. Must be `https`, and its host must resolve now, only to public addresses. Left out, the project's `webhook_url` is used.
              */
             webhook_url?: string;
         };
@@ -4708,7 +4864,7 @@ export interface components {
             name?: string;
             /**
              * Format: uri
-             * @description Where to send sandbox events for sandboxes that set no `webhook_url` of their own. Must be `https` and resolve to a public address. `null` removes it.
+             * @description Where to send sandbox events for sandboxes that set no `webhook_url` of their own. Must be `https`, and its host must resolve now, only to public addresses. `null` removes it.
              */
             webhook_url?: string | null;
             /**
@@ -4735,10 +4891,21 @@ export interface components {
                  * @description When true, requests cannot override these defaults. A model request that
                  *     sends `provider` or a prefixed model id, a sandbox create that sends
                  *     routing fields in `provider`, and an image create that sends `build_on`
-                 *     all return 403.
+                 *     all return 403. The `x-meadow-format-conversion` header is ignored.
                  * @default false
                  */
                 lock?: boolean;
+                /**
+                 * @description Format conversion for the project's model calls. Left out, which is the
+                 *     default, a provider that does not speak a call's format may serve it
+                 *     through a conversion, except `bedrock`, `vertex` and `azure`. `off` keeps
+                 *     every call in its own format. `on` also converts for `bedrock`, `vertex`
+                 *     and `azure`, whose converted calls have not been checked live. The
+                 *     `x-meadow-format-conversion` header overrides it per call, unless routing
+                 *     is locked. A GET leaves it out when it is not set.
+                 * @enum {string}
+                 */
+                format_conversion?: "on" | "off";
             };
         };
         /** @description The body of `createProject`. `name` is required here. On `updateProject` every field is optional. */
@@ -4929,20 +5096,28 @@ export interface components {
              *     | --- | --- |
              *     | `api_key.created` | A key was minted. |
              *     | `api_key.updated` | A key's name, limits, `limit_action` or `disabled` changed. |
-             *     | `api_key.deleted` | A key was revoked, with every key minted from it. When a person's removal, lower role or lost project access revoked it, or its project was deleted, `details` holds `reason` (`member.removed`, `member.updated`, `access.revoked`, `project_member.removed`, `project.updated` or `project.deleted`) and the `user_id` of the person who minted it. |
+             *     | `api_key.deleted` | A key was revoked, with every key minted from it. When a person's removal, lower role or lost project access revoked it, or its project or the project of a key above it was deleted, `details` holds `reason` (`member.removed`, `member.updated`, `access.revoked`, `project_member.removed`, `project.updated` or `project.deleted`) and the `user_id` of the person who minted it. `reason` `key.parent_revoked` marks a key that an earlier project delete had left live under a revoked key, revoked by Meadow on 2026-12-01. |
              *     | `api_key.rotated` | A key's secret was replaced. `details` holds `grace_period_seconds` when the request sent it. Never a secret. |
              *     | `project.created` | A project was created. |
              *     | `project.updated` | A project's name, routing, webhook address or `restricted` changed, or its webhook secret was rotated. |
              *     | `project_member.added` | A person was added to a project. `resource_id` is their user id. |
              *     | `project_member.removed` | A person was removed from a project. `resource_id` is their user id. |
              *     | `project.deleted` | A project was deleted. |
-             *     | `provider_key.updated` | A vendor credential was stored or replaced. |
-             *     | `provider_key.deleted` | A vendor credential was deleted. |
-             *     | `provider_key.verified` | A stored vendor credential was checked again and the vendor accepted it. |
+             *     | `provider_key.created` | A provider key was stored. `resource_id` is `provider:name` and `project_id` its project, as for every `provider_key` type. |
+             *     | `provider_key.replaced` | A provider key's credential was replaced. |
+             *     | `provider_key.renamed` | A provider key was renamed. `resource_id` has the new name. |
+             *     | `provider_key.enabled`, `provider_key.disabled` | A provider key was turned on or off. |
+             *     | `provider_key.models_changed` | A provider key's `allowed_models` was set or removed. `details.values` has the new list, or null. |
+             *     | `provider_key.reordered` | The order of a provider's keys changed. `resource_id` is the provider for `PUT /v1/provider-keys/{provider}/order`, and `provider:name` for a `PATCH` of `position`. |
+             *     | `provider_key.verified` | A stored provider credential was checked again and the provider accepted it. |
+             *     | `provider_key.copied` | A provider key was copied into the project in `project_id`. |
+             *     | `provider_key.deleted` | A provider key was deleted. |
+             *     | `provider_key.updated` | A `PATCH` of a provider key that changed nothing, or only its projects. Before 2026-12-01, every provider key change but a check and a delete, with a null `project_id`. |
              *     | `budget.updated` | A budget was set or replaced. |
              *     | `budget.deleted` | A budget was removed. |
              *     | `invite.created` | An owner invited an address. `details` holds `role`. |
              *     | `invite.revoked` | An owner revoked an open invite. |
+             *     | `invite.resent` | An owner asked Meadow to email an open invite again. |
              *     | `member.updated` | A person's role changed. `details` holds the new `role` and the `previous_role`. |
              *     | `member.removed` | A person was removed, or left. |
              *     | `access.approved` | Meadow's operators approved beta access for the account's first owner: the account was created, or its expired owner invite was renewed. `actor.type` is `system`. `details` holds `email`, `invite_id`, `invite_expires_at` and `renewed`. |
@@ -5338,8 +5513,8 @@ export interface components {
             previous_secret_expires_at?: string | null;
             /**
              * @description The signed-in person who minted this key in the dashboard. Null for a key
-             *     another key minted. A person with the `member` role sees only the keys
-             *     they minted.
+             *     another key minted. A person with the `member` role changes, rotates and
+             *     revokes only the keys they minted, and reads every key.
              */
             created_by_user_id?: string | null;
         };
@@ -5380,8 +5555,9 @@ export interface components {
         };
         /**
          * @description A person's role in the account. `owner`: everything, and people. `admin`:
-         *     everything except people. `member`: keys without the `admin` scope that they
-         *     minted, stopping sandboxes, deleting images, and every read. `viewer` (shown as
+         *     everything except people. `member`: changing keys without the `admin` scope that
+         *     they minted, stopping sandboxes, deleting images, and every read, every key
+         *     included. `viewer` (shown as
          *     Read-only): every read. The dashboard labels `viewer` "Read-only".
          * @enum {string}
          */
@@ -5421,6 +5597,29 @@ export interface components {
              * @description 7 days after `created_at`.
              */
             expires_at: string;
+            /**
+             * @description The invite email. `sent`: the mail provider took the latest one. `pending`: it
+             *     is being sent, or tried again soon after a failure. `failed`: it was not sent,
+             *     and `email_error` says why. `not_sent`: Meadow sent no email, because this
+             *     server sends none (`email_error` `not_configured`) or the Meadow team made the
+             *     invite (`email_error` null). Invites made before 2026-12-01 are `not_sent`.
+             * @enum {string}
+             */
+            email_status: "sent" | "pending" | "failed" | "not_sent";
+            /**
+             * Format: date-time
+             * @description When the mail provider last took an email for this invite. Null when never.
+             */
+            email_sent_at: string | null;
+            /**
+             * @description Why the email was not sent: `not_configured` (this server sends no email),
+             *     `account_limit` (the account sent 100 invite emails in 24 hours) or
+             *     `send_failed` (the mail provider refused it, it failed 5 times, the address
+             *     had all the invite emails it may get today, or it is on a test domain such as
+             *     `example.com`). Null otherwise. More values may
+             *     come: treat an unknown one as `send_failed`.
+             */
+            email_error: string | null;
         };
         InviteCreate: {
             email: string;
@@ -5498,17 +5697,25 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
-             * @description The projects that may use the credential. A key serves only the projects it
-             *     names. Left out on a new key: the calling API key's project, or the project in
-             *     `x-meadow-project` for a signed-in person, else 400. Left out on a replace: the
-             *     key keeps its projects. Null and an empty list return 400.
+             * @description The project the key belongs to. Left out, a new key belongs to the calling API
+             *     key's project, or to the project in `x-meadow-project` for a signed-in person.
+             *     When one of those is there, `project_id` must be that project. Left out on a
+             *     replace, the key stays in its project.
+             */
+            project_id?: string;
+            /**
+             * @deprecated
+             * @description The older form of `project_id`: a list of one project. Send `project_id`
+             *     instead, and not both. Null, an empty list and a list of more than one
+             *     return 400.
              */
             project_ids?: string[] | null;
         };
         /**
-         * @description A stored vendor credential, without its secret. A model provider holds up to
-         *     10 keys, each with a fixed `id` and a `name`. The keys of one provider are
-         *     tried in `position` order on a model call.
+         * @description A stored vendor credential, without its secret. A key belongs to one project. A
+         *     project holds up to 10 keys of each provider, each with a fixed `id` and a
+         *     `name`. A project's keys of one provider are tried in `position` order on a model
+         *     call.
          */
         ProviderKey: {
             provider: components["schemas"]["ProviderSlug"];
@@ -5518,11 +5725,11 @@ export interface components {
              */
             id?: string;
             /**
-             * @description The key's name, unique in its provider: 1 to 64 of `a-z`, `0-9`, `_` and `-`. The key every account had before keys were named is `default`. Name a key in routing as `provider:name`.
+             * @description The key's name, unique among its provider's keys in its project: 1 to 64 of `a-z`, `0-9`, `_` and `-`. Another project may have a key of the same name. The key every account had before keys were named is `default`. Name a key in routing as `provider:name`.
              * @example default
              */
             name?: string;
-            /** @description Where the key comes among its provider's keys, from 1. Keys are tried in this order. The provider-level routes (`PUT`, `DELETE` and `POST .../verify` on `/v1/provider-keys/{provider}`) act on the key at position 1. */
+            /** @description Where the key comes among its provider's keys in its project, from 1. Keys are tried in this order. The provider-level routes (`PUT`, `DELETE` and `POST .../verify` on `/v1/provider-keys/{provider}`) act on the key at position 1. */
             position?: number;
             /** @description A disabled key serves no call. */
             disabled?: boolean;
@@ -5530,7 +5737,15 @@ export interface components {
             allowed_models?: string[] | null;
             /** @description The last four characters of the stored key (for `modal`, of the token id). */
             last4?: string;
-            /** @description The projects that may use the credential. A key serves only the projects it names, and a project made later is not added. An empty list means no project may use it: every project it named has been deleted. Add projects with `PATCH .../keys/{name}` to use it again. Null is a key stored before 2026-12-01 that every project may use; the next migration turns it into a list. */
+            /**
+             * @description The project the key belongs to. Only that project's calls and sandboxes use it. Null for a key whose project was deleted, which nothing uses.
+             * @example prj_000057e9
+             */
+            project_id?: string | null;
+            /**
+             * @deprecated
+             * @description The older form of `project_id`, kept for one release: the key's project as a list of one. An empty list is a key whose project was deleted. Keys that served several projects before 2026-12-01 were split into one key per project, with the same credential.
+             */
             project_ids?: string[] | null;
             /**
              * Format: date-time
@@ -5554,7 +5769,12 @@ export interface components {
             credentials: {
                 [key: string]: unknown;
             };
-            /** @description The projects that may use the key. Left out on a new key: the calling API key's project, or the project in `x-meadow-project`, else 400. Left out on a replace: the key keeps its projects. Null and an empty list return 400. */
+            /** @description The project the key belongs to, as on `PUT /v1/provider-keys/{provider}`. */
+            project_id?: string;
+            /**
+             * @deprecated
+             * @description The older form of `project_id`, a list of one. Send one of the two.
+             */
             project_ids?: string[] | null;
             /** @description The models the key may serve. Null means every model. Left out keeps the value on a replace and means every model on a create. */
             allowed_models?: string[] | null;
@@ -5568,11 +5788,18 @@ export interface components {
             /** @description A new name. Routing keeps working, since projects store the key's id. */
             name?: string;
             disabled?: boolean;
-            /** @description The projects that may use the key, replacing the ones it has. Null and an empty list return 400. */
+            /**
+             * @deprecated
+             * @description Accepted only as the key's own project, for clients written before `project_id`. A key cannot move between projects: copy it with `POST /v1/projects/{project_id}/provider-keys/copy` instead. Null, an empty list, another project and more than one project return 400.
+             */
             project_ids?: string[] | null;
             /** @description Null lets the key serve every model. */
             allowed_models?: string[] | null;
             position?: number;
+        };
+        ProviderKeyCopy: {
+            /** @description The `id` of each provider key to copy, from `GET /v1/provider-keys`. Each must be a key of another project that you may see. */
+            key_ids: string[];
         };
         ProviderKeyOrder: {
             /** @description Every key name of the provider, once each, in the order to try them. */
@@ -7488,6 +7715,49 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    copyProviderKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The project that gets the copies.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderKeyCopy"];
+            };
+        };
+        responses: {
+            /** @description The copies, in the order asked. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        has_more: boolean;
+                        data: components["schemas"]["ProviderKey"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     addProjectMember: {
         parameters: {
             query?: never;
@@ -8139,6 +8409,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The key still has sandboxes starting, running or stopping on it (`provider_key_in_use`). */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -8635,6 +8915,37 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    resendInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invite `id`. */
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invite, with the result of the new email. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invite"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     acceptInvite: {
         parameters: {
             query?: never;
@@ -8779,6 +9090,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -8939,12 +9251,12 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Start of the range, included. A UTC date or an RFC 3339 time. Defaults to 7 days before `to`.
+                 * @description Start of the range, included. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to 7 days before `to`; when that falls before year 0000 the call returns 400 on `to`.
                  * @example 2026-11-18
                  */
                 from?: string;
                 /**
-                 * @description End of the range, excluded. A UTC date or an RFC 3339 time. Defaults to now.
+                 * @description End of the range, excluded. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to now.
                  * @example 2026-11-25
                  */
                 to?: string;
@@ -9006,12 +9318,12 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Start of the range, included. A UTC date or an RFC 3339 time. Defaults to 24 hours before `to`.
+                 * @description Start of the range, included. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to 24 hours before `to`; when that falls before year 0000 the call returns 400 on `to`.
                  * @example 2026-01-01T00:28:00Z
                  */
                 from?: string;
                 /**
-                 * @description End of the range, excluded. A UTC date or an RFC 3339 time. Defaults to now.
+                 * @description End of the range, excluded. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to now.
                  * @example 2026-01-01T00:34:00Z
                  */
                 to?: string;

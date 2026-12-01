@@ -64,16 +64,24 @@ export type KeyUpdate = Schemas["KeyUpdate"];
 /** A stored vendor credential, without the credential itself. */
 export type ProviderKey = Schemas["ProviderKey"];
 /**
- * `project_ids` of a provider key write: one or more project ids, or left
+ * `project_ids` of a provider key write: a list of one project id, or left
  * out. The spec's schema still allows `null`, which the API refuses with 400.
  */
-type ProjectIDs<T> = Omit<T, "project_ids"> & { project_ids?: string[] };
+type ProjectIDs<T> = Omit<T, "project_ids"> & {
+  /**
+   * @deprecated Send `project_id` instead. The older form of `project_id`: a
+   * list of one project. A list of more than one is a 400.
+   */
+  project_ids?: string[];
+};
 /** The body of `providerKeys.set`. */
 export type ProviderKeyWrite = ProjectIDs<Schemas["ProviderKeyWrite"]>;
 /** The body of `providerKeys.setKey`: the credential and the key's settings. */
 export type NamedProviderKeyWrite = ProjectIDs<Schemas["NamedProviderKeyWrite"]>;
-/** The body of `providerKeys.updateKey`: a new name, `disabled`, `project_ids`, `allowed_models` or `position`. */
+/** The body of `providerKeys.updateKey`: a new name, `disabled`, `allowed_models` or `position`. */
 export type ProviderKeyUpdate = ProjectIDs<Schemas["ProviderKeyUpdate"]>;
+/** The body of `providerKeys.copy`: the `key_ids` to copy into a project. */
+export type ProviderKeyCopy = Schemas["ProviderKeyCopy"];
 /** A vendor's name, such as `"modal"` or `"anthropic"`. */
 export type ProviderSlug = Schemas["ProviderSlug"];
 /** The totals and time series from `usage.get`. */
