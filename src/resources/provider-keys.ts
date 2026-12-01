@@ -2,7 +2,7 @@ import { type Core, type RequestOptions, type WithRequestID, withRequestID } fro
 import { pathId } from "../ids.js";
 import { onePageList, type PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
-import type { NamedProviderKeyWrite, ProviderKey, ProviderKeyCopy, ProviderKeyUpdate, ProviderKeyWrite, ProviderSlug } from "../types.js";
+import type { NamedProviderKeyWrite, ProviderKey, ProviderKeyUpdate, ProviderKeyWrite, ProviderSlug } from "../types.js";
 
 /**
  * `/v1/provider-keys`: the vendor credentials Meadow stores for the account.
@@ -200,33 +200,6 @@ export class ProviderKeys {
         params: { path: { provider: pathId(provider, "provider") as ProviderSlug } },
         body: { order: names },
         fetch: this.#core.fetchFor({ ...options, safe: true }),
-      });
-      return protect(data!);
-    });
-  }
-
-  /**
-   * Copies provider keys of other projects into a project, as new keys that
-   * belong to it alone. Each copy gets a new `id` and the same credential,
-   * `disabled` and `allowed_models`, and goes last among the project's keys
-   * of its provider. A copy keeps its name unless the project already has a
-   * key of that provider by it. All or nothing. Needs a session token of an
-   * `owner` or `admin`. Sent once on a 5xx or a lost connection: list the
-   * project's keys before you send it again.
-   *
-   * @param projectId - The project that gets the copies.
-   * @param body - `key_ids`: the `id` of each key to copy, from `list`.
-   * @returns The copies, in the order asked, in one page.
-   * @throws {NotFoundError} With `code` `provider_key_not_found` for a key that does not exist or that you may not see.
-   * @throws {BadRequestError} With `code` `provider_key_limit_reached` when a
-   *   provider would pass 10 keys in the project.
-   */
-  copy(projectId: string, body: ProviderKeyCopy, options: RequestOptions = {}): PagePromise<ProviderKey> {
-    return onePageList(async () => {
-      const { data } = await this.#core.api.POST("/v1/projects/{project_id}/provider-keys/copy", {
-        params: { path: { project_id: pathId(projectId, "projectId") } },
-        body,
-        fetch: this.#core.fetchFor({ ...options, safe: false }),
       });
       return protect(data!);
     });

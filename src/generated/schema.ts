@@ -1105,55 +1105,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{project_id}/provider-keys/copy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /**
-                 * @description The project that gets the copies.
-                 * @example prj_000057e9
-                 */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Copy provider keys into a project
-         * @description Copies provider keys of other projects into this project, as new keys that
-         *     belong to it alone. A provider key belongs to one project, so this is how a
-         *     project starts using a credential another project has. Each copy gets a new
-         *     `id` and the same credential, `last4`, `verified_at`, `disabled` and
-         *     `allowed_models`. It keeps its name when this project has no key of that
-         *     provider by it. Otherwise it takes the name a new key gets: `key-N`, the lowest
-         *     free N from the number of this project's keys of that provider plus one. It goes
-         *     last among this project's keys of its provider. The credential is never returned,
-         *     and a copy changes nothing in the project it came from. Later changes to one key
-         *     do not reach the other. Each copy writes a `provider_key.copied` audit entry.
-         *
-         *     All or nothing: a key that does not exist or that you may not see returns 404
-         *     `provider_key_not_found`, a key this project already has returns 400
-         *     `parameter_invalid`, and a provider that would pass 10 keys in this project
-         *     returns 400 `provider_key_limit_reached`. Nothing is copied then.
-         *
-         *     Scope: a signed-in person only. People: `owner` and `admin`.
-         *
-         *     ```bash
-         *     curl -sS -X POST "$MEADOW_BASE_URL/v1/projects/prj_000057e9/provider-keys/copy" \
-         *       -H "Authorization: Bearer $MEADOW_SESSION_TOKEN" \
-         *       -H "Content-Type: application/json" \
-         *       -d '{"key_ids":["pk_3f2a9c0d4b6e4f1a8c7d2e5b9a0c1d2e"]}'
-         *     ```
-         */
-        post: operations["copyProviderKeys"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/projects/{project_id}/members/{user_id}": {
         parameters: {
             query?: never;
@@ -5110,7 +5061,7 @@ export interface components {
              *     | `provider_key.models_changed` | A provider key's `allowed_models` was set or removed. `details.values` has the new list, or null. |
              *     | `provider_key.reordered` | The order of a provider's keys changed. `resource_id` is the provider for `PUT /v1/provider-keys/{provider}/order`, and `provider:name` for a `PATCH` of `position`. |
              *     | `provider_key.verified` | A stored provider credential was checked again and the provider accepted it. |
-             *     | `provider_key.copied` | A provider key was copied into the project in `project_id`. |
+             *     | `provider_key.copied` | A provider key was copied into the project in `project_id`. Written until 2026-12-01, when copying keys between projects was removed; older entries keep it. |
              *     | `provider_key.deleted` | A provider key was deleted. |
              *     | `provider_key.updated` | A `PATCH` of a provider key that changed nothing, or only its projects. Before 2026-12-01, every provider key change but a check and a delete, with a null `project_id`. |
              *     | `budget.updated` | A budget was set or replaced. |
@@ -5790,16 +5741,12 @@ export interface components {
             disabled?: boolean;
             /**
              * @deprecated
-             * @description Accepted only as the key's own project, for clients written before `project_id`. A key cannot move between projects: copy it with `POST /v1/projects/{project_id}/provider-keys/copy` instead. Null, an empty list, another project and more than one project return 400.
+             * @description Accepted only as the key's own project, for clients written before `project_id`. A key cannot move between projects: add a key in the other project instead. Null, an empty list, another project and more than one project return 400.
              */
             project_ids?: string[] | null;
             /** @description Null lets the key serve every model. */
             allowed_models?: string[] | null;
             position?: number;
-        };
-        ProviderKeyCopy: {
-            /** @description The `id` of each provider key to copy, from `GET /v1/provider-keys`. Each must be a key of another project that you may see. */
-            key_ids: string[];
         };
         ProviderKeyOrder: {
             /** @description Every key name of the provider, once each, in the order to try them. */
@@ -7710,49 +7657,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
             404: components["responses"]["ProjectNotFound"];
-            429: components["responses"]["RateLimited"];
-            500: components["responses"]["InternalError"];
-            default: components["responses"]["Error"];
-        };
-    };
-    copyProviderKeys: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /**
-                 * @description The project that gets the copies.
-                 * @example prj_000057e9
-                 */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProviderKeyCopy"];
-            };
-        };
-        responses: {
-            /** @description The copies, in the order asked. */
-            200: {
-                headers: {
-                    "x-request-id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        object: "list";
-                        has_more: boolean;
-                        data: components["schemas"]["ProviderKey"][];
-                    };
-                };
-            };
-            400: components["responses"]["Error"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenAdmin"];
-            404: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];

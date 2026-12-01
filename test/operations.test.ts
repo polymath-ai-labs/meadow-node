@@ -156,22 +156,6 @@ describe("named provider keys", () => {
     assert.equal(seen.length, 2);
   });
 
-  it("copy posts the key ids to the project and returns the copies", async () => {
-    const copy = { ...key, id: "pk_2", project_id: "prj_0000000000000000000000p2" };
-    const { fetch, seen } = scripted(reply(200, { object: "list", has_more: false, data: [copy] }, { "x-request-id": "req_c1" }));
-    const page = await client(fetch).providerKeys.copy("prj_0000000000000000000000p2", { key_ids: ["pk_1"] });
-    assert.deepEqual(page.data.map((k) => k.id), ["pk_2"]);
-    assert.equal(page._request_id, "req_c1");
-    assert.equal(line(seen[0]!), "POST /v1/projects/prj_0000000000000000000000p2/provider-keys/copy");
-    assert.deepEqual(JSON.parse(seen[0]!.body), { key_ids: ["pk_1"] });
-  });
-
-  it("copy is sent once on a 5xx, as a repeat is refused", async () => {
-    const { fetch, seen } = scripted(server500(), reply(200, { object: "list", has_more: false, data: [] }));
-    await assert.rejects(Promise.resolve(client(fetch).providerKeys.copy(PROJECT, { key_ids: ["pk_1"] })));
-    assert.equal(seen.length, 1);
-  });
-
   it("a taken name is a ConflictError with its code", async () => {
     const { fetch } = scripted(reply(409, { error: { type: "conflict", code: "provider_key_name_taken", message: "name taken" } }));
     const err = await client(fetch).providerKeys.updateKey("anthropic", "batch", { name: "default" }).catch((e: unknown) => e);
