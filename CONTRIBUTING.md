@@ -55,21 +55,22 @@ The API spec lives in the Meadow API repository, which is not public. Nothing pu
 
 ## Releases
 
-A release is a tag `v<version>` on a commit of `main`. `.github/workflows/release.yml` checks the tag, runs every check, packs the tarball and publishes it to npm with provenance. Nothing else publishes the package.
+A release is a tag `v<version>` on a commit of `main`. `.github/workflows/release.yml` checks the tag, runs every check, packs the tarball and publishes it to npm with provenance. When that exact version is already on npm, the workflow skips the publish job and still passes: 0.1.0 was published by hand, before the workflow could.
 
 To release:
 
-1. In one pull request, set the version in `package.json` and `src/version.ts` (a test fails when they differ), and move the `[Unreleased]` lines of `CHANGELOG.md` under the new version with the date. For 0.1.0, the `[0.1.0]` entry is written and its heading holds `YYYY-MM-DD` until the release sets the date.
+1. In one pull request, set the version in `package.json` and `src/version.ts` (a test fails when they differ), and move the `[Unreleased]` lines of `CHANGELOG.md` under the new version with the date.
 2. After it merges, tag the merge commit and push the tag: `git tag v0.1.1 <commit> && git push origin v0.1.1`.
 3. Watch the Release workflow. The publish job runs in the `npm` environment.
 
 ### Set up publishing once
 
-The package is not on npm yet. npm sets a trusted publisher in the settings of a package that exists, so the first publish uses a token and every later one uses trusted publishing (OIDC). These steps need an owner of the repository and of the npm package.
+The package is on npm, so the workflow can publish with trusted publishing (OIDC) and needs no token. These steps need an owner of the repository and of the npm package, before the first release the workflow publishes.
 
 1. In the repository settings, create the environment `npm`. Limit it to tags that match `v*`, and add required reviewers if a person should approve each publish.
-2. For the first publish only: on npmjs.com, create a granular access token that can publish new packages, and store it as the secret `NPM_TOKEN` of the `npm` environment. Then release as above. The workflow publishes with `--provenance`.
-3. On npmjs.com, open the package's Settings, then Trusted publishing, and add a GitHub Actions publisher: organization `polymath-ai-labs`, repository `meadow-node`, workflow `release.yml`, environment `npm`. Allow `npm publish`: a publisher made after 2026-09-03 allows only `npm stage publish` unless you choose more. A new publisher expires unless it publishes within 2 days, so add it just before the next release.
-4. After that release publishes, delete the `NPM_TOKEN` secret, revoke the token, and in the package's Publishing access settings choose "Require two-factor authentication and disallow tokens".
+2. On npmjs.com, open the package's Settings, then Trusted publishing, and add a GitHub Actions publisher: organization `polymath-ai-labs`, repository `meadow-node`, workflow `release.yml`, environment `npm`. Allow `npm publish`: a publisher made after 2026-09-03 allows only `npm stage publish` unless you choose more. A new publisher expires unless it publishes within 2 days, so add it just before the next release.
+3. In the package's Publishing access settings, choose "Require two-factor authentication and disallow tokens".
+
+The workflow also reads an `NPM_TOKEN` secret of the `npm` environment, for a publish without trusted publishing. Leave it unset.
 
 Trusted publishing needs npm 11.5.1 or newer and Node.js 22.14.0 or newer on the runner; the publish job checks the npm version. npm makes the provenance statement itself when it publishes through trusted publishing from a public repository.
