@@ -7,7 +7,17 @@ const SESSION = "eyJhbGciOiJFUzI1NiJ9.people-test-token.signature0000";
 const USER = "usr_0000000000000000000000u1";
 const INVITE = "inv_0000000000000000000000i1";
 const member = { user_id: USER, email: "ada@example.com", role: "admin", created_at: "2026-01-01T00:00:00Z", invited_by: null, last_seen_at: "2026-01-01T00:01:00Z" };
-const invite = { id: INVITE, email: "grace@example.com", role: "member", invited_by: USER, created_at: "2026-01-01T00:00:00Z", expires_at: "2026-01-08T00:00:00Z" };
+const invite = {
+  id: INVITE,
+  email: "grace@example.com",
+  role: "member",
+  invited_by: USER,
+  created_at: "2026-01-01T00:00:00Z",
+  expires_at: "2026-01-08T00:00:00Z",
+  email_status: "sent",
+  email_sent_at: "2026-01-01T00:00:01Z",
+  email_error: null,
+};
 const server500 = () => reply(500, { error: { type: "api_error", code: "internal_error", message: "boom" } }, { "retry-after": "0" });
 
 function session(fetch: (req: Request) => Promise<Response>, maxRetries = 2): Meadow {
@@ -99,6 +109,23 @@ describe("invites", () => {
     await assert.rejects(c.invites.create({ email: "grace@example.com", role: "member" }));
     await assert.rejects(c.invites.accept(INVITE));
     assert.equal(seen.length, 2);
+  });
+
+  it("resends an invite and returns its new email_status", async () => {
+    const { fetch, seen } = scripted(reply(200, { ...invite, email_status: "pending", email_sent_at: null }, { "x-request-id": "req_r1" }));
+    const got = await session(fetch).invites.resend(INVITE);
+    assert.equal(got.email_status, "pending");
+    assert.equal(got.email_error, null);
+    assert.equal(got._request_id, "req_r1");
+    assert.equal(line(seen[0]!), `POST /v1/invites/${INVITE}/resend`);
+    assert.equal(seen[0]!.body, "");
+    assert.equal(seen[0]!.headers.get("authorization"), `Bearer ${SESSION}`);
+  });
+
+  it("sends a resend once on a 5xx, as a repeat emails again", async () => {
+    const { fetch, seen } = scripted(server500(), reply(200, invite));
+    await assert.rejects(session(fetch).invites.resend(INVITE));
+    assert.equal(seen.length, 1);
   });
 
   it("retries a revoke on a 5xx", async () => {

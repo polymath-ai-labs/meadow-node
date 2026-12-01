@@ -72,6 +72,7 @@ const METHODS: Method[] = [
   { name: "providerKeys.verifyKey", params: ["provider", "name"], call: (c, [a, b]) => c.providerKeys.verifyKey(a as never, b!) },
   { name: "providerKeys.deleteKey", params: ["provider", "name"], call: (c, [a, b]) => c.providerKeys.deleteKey(a as never, b!) },
   { name: "providerKeys.reorder", params: ["provider"], call: (c, [a]) => Promise.resolve(c.providerKeys.reorder(a as never, ["default"])) },
+  { name: "providerKeys.copy", params: ["projectId"], call: (c, [a]) => Promise.resolve(c.providerKeys.copy(a!, { key_ids: ["pk_1"] })) },
   { name: "projects.listMembers", params: ["projectId"], call: (c, [a]) => Promise.resolve(c.projects.listMembers(a!)) },
   { name: "projects.addMember", params: ["projectId", "userId"], call: (c, [a, b]) => c.projects.addMember(a!, b!) },
   { name: "projects.removeMember", params: ["projectId", "userId"], call: (c, [a, b]) => c.projects.removeMember(a!, b!) },
@@ -79,6 +80,7 @@ const METHODS: Method[] = [
   { name: "members.remove", params: ["userId"], call: (c, [a]) => c.members.remove(a!) },
   { name: "invites.revoke", params: ["inviteId"], call: (c, [a]) => c.invites.revoke(a!) },
   { name: "invites.accept", params: ["inviteId"], call: (c, [a]) => c.invites.accept(a!) },
+  { name: "invites.resend", params: ["inviteId"], call: (c, [a]) => c.invites.resend(a!) },
   { name: "invites.getLink", params: ["token"], call: (c, [a]) => c.invites.getLink(a!) },
 ];
 
