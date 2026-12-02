@@ -26,7 +26,7 @@ import type {
 /** The server's default `wait_timeout_seconds` for a sandbox create with `wait: true`. */
 const CREATE_WAIT_SECONDS = 300;
 /** The server's default `timeout_seconds` for a blocking command. */
-const EXEC_TIMEOUT_SECONDS = 60;
+const EXEC_TIMEOUT_SECONDS = 600;
 /** How long `waitRunning` waits unless `timeout` is set: 5 minutes. */
 const WAIT_RUNNING_TIMEOUT_MS = 300_000;
 /** How often `waitRunning` polls unless `interval` is set: every second. */
@@ -212,7 +212,7 @@ export class Sandboxes {
   /**
    * Runs a command and waits for it to exit. A non-zero exit code is not an
    * error: read `exit_code`. The call's timeout is the command's
-   * `timeout_seconds` (60 by default) plus 30 seconds.
+   * `timeout_seconds` (600 by default) plus 30 seconds.
    *
    * Sent once on a 5xx, a timeout or a lost connection, because the command
    * may have run. A 429 and a connection that never opened are still retried.

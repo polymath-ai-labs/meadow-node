@@ -17,6 +17,7 @@ Generated from the Meadow API spec at commit `c09b841c2bf696d9ddc374509170953de3
 
 ### Changed
 
+- A blocking `exec` with no `timeout_seconds` now waits 630 seconds, and an `execStream` with none may pause 630 seconds between chunks. Both were 90. Since 2026-12-01 Meadow kills such a command after 600 seconds; it was 60.
 - A provider key belongs to one project. `set`, `setKey`, `updateKey`, `verify`, `verifyKey`, `delete`, `deleteKey` and `reorder` act on the keys of the project in context: the API key's own project, or for a session token the project in the `x-meadow-project` header, which a session token must now send on those calls (in `defaultHeaders` or a call's `headers`).
 - `updateKey` no longer changes a key's projects. A key cannot move to another project: to use the same credential in another project, store it there with `setKey`.
 - `delete` and `deleteKey` throw `ConflictError` with `code` `provider_key_in_use` for a `daytona` or `modal` key that still has sandboxes on it.
