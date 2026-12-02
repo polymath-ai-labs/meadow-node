@@ -114,7 +114,7 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 `client.sandboxes.create` returns a `Sandbox`: the API object's fields plus `exec`, `execBackground`, `execStream`, `uploadFile`, `downloadFile`, `downloadFileStream`, `refresh`, `waitRunning` and `delete`. See [Sandboxes](https://docs.usemeadow.ai/run-sandboxes/sandboxes) and [Running commands](https://docs.usemeadow.ai/run-sandboxes/running-commands).
 
 - A string command runs through `sh -c`. An array runs as given: `sandbox.exec(["python", "/work/run.py"], { cwd: "/work" })`.
-- `exec` waits for the command to exit and gives it `timeout_seconds` (default 60) plus 30 seconds. A non-zero exit code is not an error.
+- `exec` waits for the command to exit and gives it `timeout_seconds` (default 600) plus 30 seconds. A non-zero exit code is not an error.
 - `execBackground` returns at once with an exec id. Read the output with `client.sandboxes.getExec(sandbox.id, exec.id, { stdout_offset, stderr_offset, wait_seconds })`.
 - `create` without `wait: true` returns the sandbox in `creating`. `sandbox.waitRunning()` polls until it runs.
 - `delete` returns `null` when the sandbox is gone, or the sandbox in `terminating` when the vendor is slow.
@@ -231,7 +231,7 @@ When no response came back the error is `APIConnectionError`, or `APITimeoutErro
 
 ## Timeouts
 
-A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. Once a stream's headers arrived, its deadline ends: an `execStream` body may then pause for its `timeout_seconds` plus 30 seconds between chunks, and a download stream for the runtime's own limit, 300 seconds on Node.js. A call past its deadline throws `APITimeoutError`. A `timeout` must be from 1 to 2147483647 milliseconds (about 24.8 days), the longest a timer runs. Anything else, such as `0`, `Infinity` or a server wait that adds up to more, throws `MeadowError` before a request.
+A call may take 60 seconds unless you set `timeout`, on the client or on the call. One deadline covers the whole call: every attempt, the waits between them and the body read. A blocking `exec` waits its `timeout_seconds` (600 by default) plus 30 seconds, and a create with `wait` its `wait_timeout_seconds` plus 30. File transfers wait 10 minutes. Once a stream's headers arrived, its deadline ends: an `execStream` body may then pause for its `timeout_seconds` plus 30 seconds between chunks, and a download stream for the runtime's own limit, 300 seconds on Node.js. A call past its deadline throws `APITimeoutError`. A `timeout` must be from 1 to 2147483647 milliseconds (about 24.8 days), the longest a timer runs. Anything else, such as `0`, `Infinity` or a server wait that adds up to more, throws `MeadowError` before a request.
 
 `waitRunning({ timeout, interval, signal })` polls every `interval` (1 second) for at most `timeout` (5 minutes). Each poll may take only the time left, and the pause before the next poll is cut to the time left. When the time runs out it throws `MeadowError` "The sandbox was still creating when the wait ended.", and never reports a sandbox as running after that.
 

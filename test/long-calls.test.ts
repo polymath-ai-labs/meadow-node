@@ -128,6 +128,14 @@ describe("a global dispatcher the program installed", () => {
       assert.ok(typeof headersTimeout === "number" && headersTimeout > 5000 && headersTimeout <= 6000, String(headersTimeout));
       assert.equal(bodyTimeout, headersTimeout);
     });
+
+    it("gives a blocking exec with no timeout_seconds the server's 600 seconds plus 30", async () => {
+      server = await rawServer((socket) => json(socket, '{"exit_code":0,"stdout":"","stderr":"","timed_out":false}'));
+      await meadow(server.url).sandboxes.exec("sbx_0000000000000000000000a1", "true");
+      assert.equal(seen.length, 1);
+      const { headersTimeout } = seen[0]!;
+      assert.ok(typeof headersTimeout === "number" && headersTimeout > 630_000 && headersTimeout <= 631_000, String(headersTimeout));
+    });
   });
 
   describe("such as a ProxyAgent", () => {
