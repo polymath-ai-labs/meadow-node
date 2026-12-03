@@ -4,8 +4,6 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-01
-
 Generated from the Meadow API spec at commit `c09b841c2bf696d9ddc374509170953de38dd6b2`.
 
 ### Added
