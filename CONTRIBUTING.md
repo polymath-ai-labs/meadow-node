@@ -37,7 +37,11 @@ git status --porcelain     # prints nothing: the generated code matches openapi.
 
 ## Take a new API spec
 
-The API spec lives in the Meadow API repository, which is not public. Nothing pulls it automatically. When the API changes:
+The API spec lives in the Meadow API repository, which is not public. Nothing pulls it automatically.
+
+The "Sync with API" workflow (`.github/workflows/sync-with-api.yml`, started by hand from the Actions tab) does steps 1 and 2 and runs the tests, then opens a pull request that records the spec's source and commit and names the operations with no method. Give it a Meadow commit SHA: it reads `api/openapi.yaml` at that commit with the `MEADOW_SPEC_TOKEN` secret, a fine-grained token with Contents: read on `polymath-ai-labs/meadow` only. Without the secret, or with no SHA, it uses the public spec at `https://docs.usemeadow.ai/openapi.yaml`, which the docs service rebuilds with other operation ids and no commit, so the run stops and changes nothing (`scripts/fetch-api-spec`). Opening the pull request needs the repository setting "Allow GitHub Actions to create and approve pull requests"; with it off, the run pushes the branch and prints the link to open the pull request by hand. CI does not start on a pull request the workflow opens: close and reopen it, or push a commit. The hand-written steps that follow are still yours. The workflow never publishes, tags or releases.
+
+When the API changes:
 
 1. Get the API's full `openapi.yaml` at the commit you want, and note that commit.
 2. Run `scripts/update-spec PATH/TO/openapi.yaml COMMIT`. It writes `openapi.yaml` here with `scripts/import_spec.py` and runs `scripts/generate`.

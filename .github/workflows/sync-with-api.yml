@@ -1,0 +1,176 @@
+name: Sync with API
+
+# Takes a new Meadow API spec, regenerates the types with the pinned
+# generator, runs the tests and opens a pull request. Start it from the
+# Actions tab: "Sync with API", then "Run workflow". It never publishes, tags
+# or releases anything.
+#
+# Where the spec comes from (scripts/fetch-api-spec):
+#
+# - meadow_commit empty: the public spec, https://docs.usemeadow.ai/openapi.yaml.
+#   Today that copy is the docs service's rebuild of the spec, with renamed
+#   operationIds and no commit, so the run stops with an error and changes
+#   nothing.
+# - meadow_commit set: api/openapi.yaml of polymath-ai-labs/meadow at that
+#   commit, read through the GitHub API with the MEADOW_SPEC_TOKEN secret.
+#   The Meadow repository is private: the secret must be a fine-grained
+#   token with Contents: read on polymath-ai-labs/meadow only. Without it,
+#   or when the read fails, the run says so and falls back to the public spec.
+#
+# The pull request records the spec's source and commit. New operations
+# still need hand-written methods: the coverage test names the operations
+# with no method, and the pull request shows its output. A failing test does
+# not stop the pull request; the job fails after opening it.
+#
+# Opening the pull request needs the repository setting "Allow GitHub
+# Actions to create and approve pull requests" (Settings, Actions, General).
+# When it is off, the branch is still pushed and the job prints the link to
+# open the pull request by hand. A pull request opened with GITHUB_TOKEN does
+# not start CI: close and reopen it, or push a commit to it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      meadow_commit:
+        description: "Meadow commit to take api/openapi.yaml from, 7 to 40 hex digits (needs the MEADOW_SPEC_TOKEN secret). Empty: the public spec."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-with-api
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - name: PyYAML for the spec import
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml==6.0.3
+      - name: Fetch the API spec
+        id: spec
+        env:
+          MEADOW_COMMIT: ${{ inputs.meadow_commit }}
+          MEADOW_SPEC_TOKEN: ${{ secrets.MEADOW_SPEC_TOKEN }}
+        run: scripts/fetch-api-spec "$RUNNER_TEMP/meadow-openapi.yaml" >>"$GITHUB_OUTPUT"
+
+      - name: Take the spec and regenerate
+        env:
+          COMMIT: ${{ steps.spec.outputs.commit }}
+        run: PATH="$RUNNER_TEMP/venv/bin:$PATH" scripts/update-spec "$RUNNER_TEMP/meadow-openapi.yaml" "$COMMIT"
+
+      - name: Check for a change
+        id: diff
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "::notice::openapi.yaml and the generated code already match this spec. No pull request."
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+          else
+            git status --short
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the tests
+        id: tests
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          set +e
+          { npm ci && npm test; } >"$RUNNER_TEMP/tests.log" 2>&1
+          status=$?
+          node --test dist-test/test/coverage.test.js >"$RUNNER_TEMP/coverage.log" 2>&1
+          coverage=$?
+          set -e
+          tail -n 300 "$RUNNER_TEMP/tests.log"
+          echo "status=${status}" >>"$GITHUB_OUTPUT"
+          echo "coverage=${coverage}" >>"$GITHUB_OUTPUT"
+
+      - name: Commit, push and open the pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.spec.outputs.commit }}
+          SOURCE: ${{ steps.spec.outputs.source }}
+          TESTS: ${{ steps.tests.outputs.status }}
+          COVERAGE: ${{ steps.tests.outputs.coverage }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          short="${COMMIT:0:7}"
+          branch="sync/api-${short}-${GITHUB_RUN_ID}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
+          git switch -q -c "$branch"
+          git add -A
+          git commit -q -m "chore: sync the API spec at commit ${short}" -m "Source: ${SOURCE}."
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push -q origin "HEAD:refs/heads/${branch}"
+
+          if [ "$TESTS" = "0" ]; then
+            tests_line="\`npm ci && npm test\` passed."
+          else
+            tests_line="\`npm ci && npm test\` failed (exit ${TESTS}). The log is in the [workflow run](${run_url})."
+          fi
+          if [ "$COVERAGE" = "0" ]; then
+            coverage_text="None: every operation in the spec has a method."
+          else
+            coverage_text="The coverage test (\`node --test dist-test/test/coverage.test.js\`) failed. Operations in the spec with no method, or methods whose operation left the spec, are named in its output:"
+          fi
+          {
+            echo "Takes Meadow's API spec and regenerates the types with the pinned generator."
+            echo
+            echo "- Source: ${SOURCE}"
+            echo "- Meadow commit: \`${COMMIT}\`"
+            echo
+            echo "Opened by the \"Sync with API\" workflow, [run ${GITHUB_RUN_ID}](${run_url}). Nothing is published, tagged or released."
+            echo
+            echo "## Tests"
+            echo
+            echo "${tests_line}"
+            echo
+            echo "## Operations with no method"
+            echo
+            echo "${coverage_text}"
+            if [ "$COVERAGE" != "0" ]; then
+              echo
+              echo '```'
+              tail -n 60 "$RUNNER_TEMP/coverage.log"
+              echo '```'
+            fi
+            echo
+            echo "A new operation needs a hand-written method, a line in the coverage test's table and a README entry (see CONTRIBUTING.md)."
+            echo
+            echo "## Before merging"
+            echo
+            echo "- CI does not start on a pull request opened by the workflow's token. Close and reopen this pull request, or push a commit to it, to run CI."
+            echo "- Fix the hand-written layer for any added, removed or changed operation, and add a \`CHANGELOG.md\` entry for what callers can see."
+          } >"$RUNNER_TEMP/body.md"
+
+          if url="$(gh pr create --base "$BASE" --head "$branch" \
+              --title "chore: sync the API spec at commit ${short}" \
+              --body-file "$RUNNER_TEMP/body.md" 2>"$RUNNER_TEMP/pr.err")"; then
+            echo "::notice::Opened ${url}"
+          else
+            echo "::warning::Could not open the pull request: $(tr '\n' ' ' <"$RUNNER_TEMP/pr.err"). If the repository setting 'Allow GitHub Actions to create and approve pull requests' (Settings, Actions, General) is off, open it by hand: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${BASE}...${branch}?expand=1 and paste the body printed below."
+            cat "$RUNNER_TEMP/body.md"
+          fi
+          if [ "$TESTS" != "0" ]; then
+            echo "::error::The tests failed on the new spec. See the step above."
+            exit 1
+          fi
