@@ -44,18 +44,18 @@ export class ProviderKeys {
   }
 
   /**
-   * Stores or replaces the credential of a vendor's first key (position 1).
-   * A vendor with no key gets one named `default`; its other keys stay. Use
+   * Stores or replaces the credential of a provider's first key (position 1).
+   * A provider with no key gets one named `default`; its other keys stay. Use
    * `setKey` to add or replace a key by name. Meadow checks the credential
-   * with the vendor before it stores it.
+   * with the provider before it stores it.
    *
-   * @param provider - The vendor, such as `"modal"`.
-   * @param body - The vendor's `credentials`, and optionally `project_id`. A
+   * @param provider - The provider, such as `"modal"`.
+   * @param body - The provider's `credentials`, and optionally `project_id`. A
    *   new key belongs to the project in context. `project_id` is optional;
    *   when sent, it must name that same project. Left out on a replace, the
    *   key stays in its project.
    * @returns The stored provider key, without the credential.
-   * @throws {BadRequestError} With `code` `provider_credentials_rejected` when the vendor refuses the credential.
+   * @throws {BadRequestError} With `code` `provider_credentials_rejected` when the provider refuses the credential.
    */
   async set(provider: ProviderSlug, body: ProviderKeyWrite, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
     const { data } = await this.#core.api.PUT("/v1/provider-keys/{provider}", {
@@ -67,13 +67,13 @@ export class ProviderKeys {
   }
 
   /**
-   * Checks the stored credential with the vendor again. When the vendor
+   * Checks the stored credential with the provider again. When the provider
    * accepts it, `verified_at` becomes now. Needs the `admin` scope.
    *
-   * @param provider - The vendor.
+   * @param provider - The provider.
    * @returns The provider key with the new `verified_at`.
    * @throws {BadRequestError} With `code` `provider_credentials_rejected` when
-   *   the vendor refuses it. The stored credential is left as it was.
+   *   the provider refuses it. The stored credential is left as it was.
    */
   async verify(provider: ProviderSlug, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
     const { data } = await this.#core.api.POST("/v1/provider-keys/{provider}/verify", {
@@ -84,10 +84,10 @@ export class ProviderKeys {
   }
 
   /**
-   * Removes a vendor's first key (position 1). Its other keys stay and move up.
+   * Removes a provider's first key (position 1). Its other keys stay and move up.
    *
-   * @param provider - The vendor.
-   * @throws {NotFoundError} When the vendor has no stored key.
+   * @param provider - The provider.
+   * @throws {NotFoundError} When the provider has no stored key.
    * @throws {ConflictError} With `code` `provider_key_in_use` when a `daytona`
    *   or `modal` key still has sandboxes starting, running or stopping on it.
    *   Disable it with `updateKey` instead, and delete it once they have ended.
@@ -104,15 +104,15 @@ export class ProviderKeys {
    * name adds a key, last in the order unless `position` says otherwise. An
    * existing name replaces that key's credential and the settings the body
    * sends. `project_id` is optional; when sent, it must name the project in
-   * context. Meadow checks the credential with the vendor first, as `set` does.
+   * context. Meadow checks the credential with the provider first, as `set` does.
    *
-   * @param provider - The vendor, such as `"anthropic"`.
+   * @param provider - The provider, such as `"anthropic"`.
    * @param name - The key's name: 1 to 64 of `a-z`, `0-9`, `_` and `-`.
    * @param body - `credentials`, and optionally `project_id`, `allowed_models`, `disabled` and `position`.
    * @returns The stored key, without the credential.
    * @throws {BadRequestError} With `code` `provider_key_limit_reached` for an
    *   11th key of a provider, or `provider_credentials_rejected` when the
-   *   vendor refuses the credential.
+   *   provider refuses the credential.
    *
    * @example
    * ```ts
@@ -138,11 +138,11 @@ export class ProviderKeys {
    * routing that names the key keeps working. A key cannot move to another
    * project: store the same credential there with `setKey` instead.
    *
-   * @param provider - The vendor.
+   * @param provider - The provider.
    * @param name - The key's current name.
    * @param body - The fields to change. A field left out stays as it is.
    * @returns The changed key.
-   * @throws {ConflictError} With `code` `provider_key_name_taken` when another key of the vendor in the same project has the new name.
+   * @throws {ConflictError} With `code` `provider_key_name_taken` when another key of the provider in the same project has the new name.
    */
   async updateKey(provider: ProviderSlug, name: string, body: ProviderKeyUpdate, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
     const { data } = await this.#core.api.PATCH("/v1/provider-keys/{provider}/keys/{name}", {
@@ -154,10 +154,10 @@ export class ProviderKeys {
   }
 
   /**
-   * Checks one named key with the vendor again, as `verify` does for the
+   * Checks one named key with the provider again, as `verify` does for the
    * first key. It does not try the models in `allowed_models`.
    *
-   * @param provider - The vendor.
+   * @param provider - The provider.
    * @param name - The key's name.
    * @returns The key with the new `verified_at`.
    */
@@ -172,7 +172,7 @@ export class ProviderKeys {
   /**
    * Deletes one key. The keys after it move up one position.
    *
-   * @param provider - The vendor.
+   * @param provider - The provider.
    * @param name - The key's name.
    * @throws {ConflictError} With `code` `provider_key_in_use` when a `daytona`
    *   or `modal` key still has sandboxes starting, running or stopping on it.
@@ -186,12 +186,12 @@ export class ProviderKeys {
   }
 
   /**
-   * Sets the order a vendor's keys are tried in. The first key is the one
+   * Sets the order a provider's keys are tried in. The first key is the one
    * `set`, `verify` and `delete` act on.
    *
-   * @param provider - The vendor.
-   * @param names - Every key name of the vendor, once each, in the new order.
-   * @returns The vendor's keys in the new order, in one page.
+   * @param provider - The provider.
+   * @param names - Every key name of the provider, once each, in the new order.
+   * @returns The provider's keys in the new order, in one page.
    */
   reorder(provider: ProviderSlug, names: string[], options: RequestOptions = {}): PagePromise<ProviderKey> {
     return onePageList(async () => {
