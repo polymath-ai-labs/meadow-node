@@ -98,10 +98,13 @@ describe("one name per operation", () => {
   it("names no method put: a write that replaces a resource is set", () => {
     const c = client(async () => reply(200, {})) as unknown as Record<string, object>;
     const groups = Object.entries(c).filter(([, resource]) => typeof resource === "object" && resource !== null);
-    assert.equal(groups.length, 12);
+    assert.equal(groups.length, 16);
+    // The one exception: agentCredentials.put, the name the Python and Go
+    // SDKs use for the same call (agent_credentials.put, AgentCredentials.Put).
+    const sharedPut: Record<string, string[]> = { agentCredentials: ["put"] };
     for (const [group, resource] of groups) {
       const methods = Object.getOwnPropertyNames(Object.getPrototypeOf(resource));
-      assert.deepEqual(methods.filter((m) => /^put/.test(m)), [], group);
+      assert.deepEqual(methods.filter((m) => /^put/.test(m)), sharedPut[group] ?? [], group);
     }
   });
 

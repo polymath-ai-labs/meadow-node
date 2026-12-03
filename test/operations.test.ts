@@ -69,6 +69,12 @@ describe("usage.getGeneration", () => {
 });
 
 describe("project model routing", () => {
+  it("sends format_conversion in routing as given", async () => {
+    const { fetch, seen } = scripted(reply(200, { id: PROJECT }));
+    await client(fetch).projects.update(PROJECT, { routing: { format_conversion: "off" } });
+    assert.deepEqual(JSON.parse(seen[0]!.body), { routing: { format_conversion: "off" } });
+  });
+
   it("sends sort and max_price in routing.models as given", async () => {
     const routing: ModelRouting = { sort: { by: "price", partition: "none" }, max_price: { prompt: 1, completion: "2.50" } };
     const { fetch, seen } = scripted(reply(200, { id: PROJECT }));
@@ -79,7 +85,17 @@ describe("project model routing", () => {
 });
 
 describe("named provider keys", () => {
-  const key = { provider: "anthropic", id: "pk_1", name: "batch", position: 1, disabled: false, allowed_models: null, last4: "0000", project_ids: [PROJECT] };
+  const key = {
+    provider: "anthropic",
+    id: "pk_1",
+    name: "batch",
+    position: 1,
+    disabled: false,
+    allowed_models: null,
+    last4: "0000",
+    project_id: PROJECT,
+    project_ids: [PROJECT],
+  };
 
   it("setKey puts the credential and settings at the key's name", async () => {
     const { fetch, seen } = scripted(reply(200, key, { "x-request-id": "req_k1" }));
@@ -119,6 +135,25 @@ describe("named provider keys", () => {
     assert.deepEqual(page.data.map((k) => k.name), ["batch", "default"]);
     assert.equal(line(seen[0]!), "PUT /v1/provider-keys/anthropic/order");
     assert.deepEqual(JSON.parse(seen[0]!.body), { order: ["batch", "default"] });
+  });
+
+  it("setKey sends project_id as given", async () => {
+    const { fetch, seen } = scripted(reply(200, key));
+    const got = await client(fetch).providerKeys.setKey("anthropic", "batch", { credentials: { api_key: "x" }, project_id: PROJECT });
+    assert.equal(got.project_id, PROJECT);
+    assert.deepEqual(JSON.parse(seen[0]!.body), { credentials: { api_key: "x" }, project_id: PROJECT });
+  });
+
+  it("a key with sandboxes on it is a ConflictError with provider_key_in_use", async () => {
+    const inUse = () => reply(409, { error: { type: "conflict", code: "provider_key_in_use", message: "1 sandbox is still running on it" } });
+    const { fetch, seen } = scripted(inUse(), inUse());
+    const c = client(fetch);
+    for (const call of [() => c.providerKeys.deleteKey("daytona", "default"), () => c.providerKeys.delete("daytona")]) {
+      const err = await call().catch((e: unknown) => e);
+      assert.ok(err instanceof ConflictError);
+      assert.equal(err.code, "provider_key_in_use");
+    }
+    assert.equal(seen.length, 2);
   });
 
   it("a taken name is a ConflictError with its code", async () => {

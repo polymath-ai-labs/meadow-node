@@ -251,14 +251,17 @@ export interface paths {
          *     A command that exits with a code other than 0 is still a 200. Read `exit_code`.
          *
          *     **Foreground.** The response holds `exit_code`, `stdout`, and `stderr`. The
-         *     command is killed after `timeout_seconds` (default 60), and the response then
+         *     command is killed after `timeout_seconds` (default 600), and the response then
          *     has `timed_out: true`. Each of `stdout` and `stderr` is cut at 4 MiB: the call
          *     still returns 200, with `stdout_truncated` or `stderr_truncated` set and the
          *     response headers `X-Meadow-Stdout-Truncated: true` or
          *     `X-Meadow-Stderr-Truncated: true`. Write large output to a file and download it.
          *
-         *     **Stream.** The response is server-sent events. The same 60 second default
-         *     timeout applies.
+         *     **Stream.** The response is server-sent events. The same 600 second default
+         *     timeout applies. When the command writes nothing for 15 seconds, the stream
+         *     carries the comment line `: keepalive`, so a client can set a read timeout
+         *     that tells a quiet command from a dead connection. Skip lines that start
+         *     with `:`.
          *
          *     A foreground or streamed command keeps running when the client disconnects,
          *     until it exits or reaches `timeout_seconds`. It has no exec `id`, so it cannot be
@@ -703,6 +706,367 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{sandbox_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a sandbox
+         * @description Stops a `running` sandbox and keeps its files. Its processes end, and each running
+         *     command ends as `killed`. The sandbox becomes `paused` with `paused_at` set. A
+         *     paused sandbox still counts toward `max_sandboxes`, and its `expires_at` does not
+         *     move: it still ends at `expires_at`. Pausing a `paused` sandbox changes nothing
+         *     and returns it. Any status other than `running` or `paused` returns 409. The
+         *     request has no body.
+         *
+         *     Only a provider whose configuration has the `pause` capability can pause
+         *     (`GET /v1/providers`), and only a sandbox whose create sent
+         *     `capabilities: ["pause"]`: Daytona decides at create whether a stopped sandbox
+         *     is kept or deleted. Any other sandbox returns 400 with code `unsupported` and
+         *     `details.capability` `pause`.
+         *
+         *     Scope: `sandboxes`.
+         */
+        post: operations["pauseSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{sandbox_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused sandbox
+         * @description Starts a `paused` sandbox again on the same provider. The files are as they were,
+         *     and processes start again from the image. The sandbox becomes `running` and
+         *     `paused_at` becomes null. Resuming a `running` sandbox changes nothing and returns
+         *     it. Any other status returns 409, and so does a paused sandbox past its
+         *     `expires_at`, which Meadow is ending. The request has no body.
+         *
+         *     Scope: `sandboxes`.
+         */
+        post: operations["resumeSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{sandbox_id}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a snapshot of a sandbox
+         * @description Saves the sandbox's files, and its memory when `memory` is true. Start new
+         *     sandboxes from it with `snapshot_id` on `POST /v1/sandboxes`, also many at once
+         *     with `count`. A snapshot stays on the provider and key of its sandbox, so a
+         *     sandbox started from it runs there too.
+         *
+         *     - `memory: false` (default): files only. The source sandbox keeps running.
+         *       Needs the `snapshot` capability.
+         *     - `memory: true`: files, memory and processes. Needs the `memory_snapshot`
+         *       capability, and on Modal the sandbox must have been created with
+         *       `capabilities: ["memory_snapshot"]`. Modal ends the source sandbox when it takes
+         *       a memory snapshot, so on Modal send `end_sandbox: true` to allow that. Without
+         *       it the call returns 400 with code `unsupported`. The source sandbox then becomes
+         *       `terminated` and the snapshot reads `sandbox_ended: true`.
+         *
+         *     A sandbox that holds credentials Meadow put there, such as an agent sign-in
+         *     (`agent`), cannot be snapshotted yet: the call returns 400 with code
+         *     `unsupported`. A copy would carry those credentials to every sandbox started
+         *     from it.
+         *
+         *     Returns 201 when the snapshot is `ready` in the answer, and 202 with `status`
+         *     `creating` otherwise. Poll `GET /v1/snapshots/{snapshot_id}`, or add `?wait=true`.
+         *     A source sandbox that is not `running` returns 409.
+         *
+         *     Scope: `sandboxes`.
+         */
+        post: operations["createSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{sandbox_id}/desktop/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a picture of the sandbox's screen
+         * @description Returns a PNG of the sandbox's display. Meadow starts the display before the
+         *     picture when it is not running, which takes about 4 seconds the first time.
+         *
+         *     A sandbox on a provider without the `desktop` capability, such as Modal, returns
+         *     400 with code `unsupported` and `details.capability: desktop`. So does a Daytona
+         *     sandbox whose image lacks the desktop packages: `details.missing` lists them as
+         *     Debian package names. Daytona's default image `daytonaio/sandbox:0.11.0` has
+         *     them all. The sandbox desktop guide lists the packages.
+         *
+         *     Scope: `sandboxes`.
+         */
+        get: operations["getDesktopScreen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{sandbox_id}/desktop/input": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send one input to the sandbox's desktop
+         * @description Sends a click, a drag, a scroll, text or a key press. Meadow starts the display
+         *     first when it is not running. A `click` needs `x` and `y`; a `drag` also needs
+         *     `to_x` and `to_y`; a `scroll` needs `x`, `y` and `direction`, and scrolls
+         *     `amount` steps (default 1); `text` needs `text`; a `key` needs `keys`. A missing
+         *     field returns 400 `parameter_missing`. A negative position, an empty `text` or
+         *     key, or a key name the provider does not know returns 400 `parameter_invalid`.
+         *     A sandbox without a desktop returns 400 `unsupported`, as for
+         *     `GET .../desktop/screen`.
+         *
+         *     Scope: `sandboxes`.
+         */
+        post: operations["sendDesktopInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List snapshots
+         * @description Returns the snapshots of the key's project, newest first.
+         *
+         *     Scope: `sandboxes`.
+         */
+        get: operations["listSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/snapshots/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The snapshot `id` returned by `POST /v1/sandboxes/{sandbox_id}/snapshot`. */
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a snapshot
+         * @description Returns the snapshot. An unknown, expired or deleted snapshot returns 404, except
+         *     a deleted one with `vendor_copies_may_remain`.
+         *
+         *     Scope: `sandboxes`.
+         */
+        get: operations["getSnapshot"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a snapshot
+         * @description Deletes the snapshot at its provider. Sandboxes started from it keep running.
+         *     The answers follow `DELETE /v1/images/{image_id}`:
+         *
+         *     - 204: the provider copy is gone.
+         *     - 202: the provider delete is still under way. The body is the snapshot with
+         *       `status` `deleting`.
+         *     - 200: deleted in Meadow, and a copy may remain at the provider.
+         *       `vendor_copies_may_remain` names it. Modal has no delete for memory snapshots,
+         *       so one stays at Modal until its `expires_at`, 7 days after it was taken.
+         *
+         *     Scope: `sandboxes`.
+         */
+        delete: operations["deleteSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List volumes
+         * @description Returns the volumes of the key's project, newest first.
+         *
+         *     Scope: `sandboxes`.
+         */
+        get: operations["listVolumes"];
+        put?: never;
+        /**
+         * Create a volume
+         * @description Makes a named volume for files that outlive a sandbox. It belongs to no provider
+         *     at first (`status` `unbound`). The first create that mounts it, with `volumes` on
+         *     `POST /v1/sandboxes`, binds it to one provider and key before any sandbox
+         *     starts. From then on it mounts only there. Names are unique in the project among
+         *     volumes that are not deleted. A name in use returns 409.
+         *
+         *     Scope: `sandboxes`.
+         */
+        post: operations["createVolume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/volumes/{volume_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume `id` returned by `POST /v1/volumes`. */
+                volume_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a volume
+         * @description Returns the volume. An unknown or deleted volume returns 404, except a deleted
+         *     one with `vendor_copies_may_remain`.
+         *
+         *     Scope: `sandboxes`.
+         */
+        get: operations["getVolume"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a volume
+         * @description Deletes the volume and its files at the provider.
+         *
+         *     - 204: deleted, or it was never bound to a provider.
+         *     - 202: the provider delete is still under way. The body is the volume with
+         *       `status` `deleting`.
+         *     - 409: a sandbox that has not ended mounts it.
+         *
+         *     Scope: `sandboxes`.
+         */
+        delete: operations["deleteVolume"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List sandbox providers and what each can do
+         * @description Returns each sandbox provider with the ways it can run a sandbox
+         *     (`configurations`), and the meaning of each capability name. Send capability
+         *     names as `capabilities` on `POST /v1/sandboxes` to keep only providers that have
+         *     them.
+         *
+         *     A capability is listed for a configuration only after Meadow tested it live on
+         *     that provider. `access` is `direct` when the key's project stores a usable key for
+         *     the provider, and `unavailable` otherwise.
+         *
+         *     Scope: `sandboxes`.
+         */
+        get: operations["listProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one sandbox provider
+         * @description Returns one entry of `GET /v1/providers`. A name that is not a sandbox provider
+         *     returns 404 `not_found`.
+         *
+         *     Scope: `sandboxes`.
+         */
+        get: operations["getProvider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/images": {
         parameters: {
             query?: never;
@@ -720,9 +1084,10 @@ export interface paths {
         get: operations["listImages"];
         put?: never;
         /**
-         * Build an image from a Dockerfile
-         * @description Builds an image on each sandbox vendor from Dockerfile text, so that sandboxes
-         *     can start from it with `image_id`. The call returns at once. Each vendor's build
+         * Register or build an image
+         * @description Builds an image on each sandbox vendor from Dockerfile text, or registers an
+         *     image that already exists at a provider, so that sandboxes can start from it
+         *     with `image_id`, or with the image id in `image`. A build returns at once. Each vendor's build
          *     has its own status in `builds`. Poll `GET /v1/images/{image_id}`, or pass
          *     `?wait=true` to hold the request until every build is `ready` or `failed`.
          *
@@ -734,9 +1099,22 @@ export interface paths {
          *     If the Dockerfile copies local files (`COPY`, `ADD`), upload them first with
          *     `POST /v1/build-contexts` and pass the returned id as `build_context_id`.
          *
+         *     To register an image that already exists in your provider account, send
+         *     `builds` instead of `dockerfile`: one entry per provider, each with
+         *     `provider_image_ref`, a Daytona snapshot name or id, or a Modal image id
+         *     (`im-...`). Meadow checks each one with the provider key the project's sandbox
+         *     route uses for that provider, and answers 400 when the provider has no such
+         *     image or it is not ready. Registered builds are `ready` at once and carry
+         *     `registered: true`. The same references always give the same image `id` within
+         *     a project, and a repeated call returns it with 200. A sandbox from a registered
+         *     image runs only on the providers it names. Deleting it deletes only Meadow's
+         *     record: Meadow did not make the provider's image, so it never deletes it.
+         *
          *     Rules:
          *
-         *     - `dockerfile` is required and at most 512 KiB.
+         *     - Exactly one of `dockerfile` and `builds` is required. `dockerfile` is at most
+         *       512 KiB. `builds` cannot be combined with `build_context_id`,
+         *       `registry_auth`, `rebuild` or `build_on`.
          *     - `build_on` picks the vendors to build on now. Left out, Meadow builds on every
          *       vendor in the project's sandbox order that the account has a key for. A vendor
          *       that is not built here builds on first use by a sandbox, which counts toward
@@ -760,6 +1138,15 @@ export interface paths {
          *       -H "Authorization: Bearer $MEADOW_API_KEY" \
          *       -H "Content-Type: application/json" \
          *       -d '{"name":"tools-example","dockerfile":"FROM python:3.12-slim\nRUN pip install --no-cache-dir httpx==0.27.2\n"}'
+         *     ```
+         *
+         *     Register a Daytona snapshot and a Modal image that already exist:
+         *
+         *     ```bash
+         *     curl -sS -X POST "$MEADOW_BASE_URL/v1/images" \
+         *       -H "Authorization: Bearer $MEADOW_API_KEY" \
+         *       -H "Content-Type: application/json" \
+         *       -d '{"name":"ci-runner","builds":[{"provider":"daytona","provider_image_ref":"ci-runner-2026-12"},{"provider":"modal","provider_image_ref":"im-0000000000009F9F"}]}'
          *     ```
          */
         post: operations["createImage"];
@@ -796,7 +1183,11 @@ export interface paths {
         /**
          * Delete an image
          * @description Deletes the image and its built image on every vendor. Running sandboxes that
-         *     were created from it are not affected. The rule is the same as for
+         *     were created from it are not affected. A registered build (`registered: true`)
+         *     is never deleted at the provider: Meadow removes only its own record, and the
+         *     provider's image stays in your account. Neither are the per-size Daytona
+         *     snapshots Meadow made from a registered snapshot, named
+         *     `<snapshot name>-c<cpu>m<memory>d<disk>`; delete those at Daytona by hand. The rule is the same as for
          *     `DELETE /v1/sandboxes/{sandbox_id}`: Meadow waits a short time for each vendor.
          *
          *     - 204: every vendor image is gone.
@@ -920,7 +1311,8 @@ export interface paths {
          *
          *     - `routing` sets defaults for every request made with this project's keys. See
          *       the `ProjectWrite` schema.
-         *     - `webhook_url` must be an `https` URL that resolves to a public address.
+         *     - `webhook_url` must be an `https` URL whose host resolves now, only to public
+         *       addresses.
          *     - Unknown fields return 400, also inside `routing`. A misspelled `lock` or
          *       `only` would otherwise be ignored.
          *     - Send `Idempotency-Key` so a retry cannot create a second project. A retry
@@ -969,8 +1361,10 @@ export interface paths {
          *     keys: `GET /v1/keys/{key_id}` and `GET /v1/keys` still return them, with
          *     `revoked_at` set and `project_id` naming the deleted project, and their
          *     secrets get 401 `api_key_revoked` like any revoked key. A key revoked before
-         *     keeps its first `revoked_at`. Each key that was not revoked gets an
-         *     `api_key.deleted` audit entry with `reason` `project.deleted`.
+         *     keeps its first `revoked_at`. The keys minted from the project's keys are
+         *     revoked too, in every project, as `DELETE /v1/keys/{key_id}` revokes the keys
+         *     minted from a key. Each key that was not revoked gets an `api_key.deleted`
+         *     audit entry with `reason` `project.deleted` and the key's own `project_id`.
          *
          *     The call returns 409, with a message that names the reason, while any of these
          *     holds. A refused delete removes nothing.
@@ -985,8 +1379,10 @@ export interface paths {
          *       vendor. Delete the images first.
          *     - The project has build contexts that have not expired. They expire 24 hours
          *       after their last use and cannot be deleted by hand.
-         *     - The project holds every admin key of the account that is neither revoked nor
-         *       expired. Mint an admin key in another project first.
+         *     - The project's keys and the keys minted from them hold every admin key of the
+         *       account that is neither revoked nor expired: `error.code` is
+         *       `last_admin_key`. An admin key that an API key mints is minted from that
+         *       key, so create the new admin key in another project from the dashboard.
          *     - A key in the project has a limit, and a live key in another project counts
          *       against it. Revoke those keys first.
          *
@@ -1443,7 +1839,12 @@ export interface paths {
          *     `position`, in one response. Secrets are never returned. `last4` shows the last four
          *     characters of the key so you can tell which one is stored.
          *
-         *     A `daytona` or `modal` entry also carries `sandbox_health`: whether recent
+         *     An API key sees the keys of its own project. A signed-in person who sends
+         *     `x-meadow-project` sees that project's keys. A signed-in person who sends no
+         *     project sees every key of the projects they may see, each with its
+         *     `project_id`.
+         *
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` entry also carries `sandbox_health`: whether recent
          *     sandbox creates on that provider failed, and whether Meadow is trying it last
          *     for now. It is read-only.
          *
@@ -1474,9 +1875,9 @@ export interface paths {
         get?: never;
         /**
          * Store or replace a vendor credential
-         * @description Stores the credential of the provider's first key (the key at position 1),
-         *     replacing the credential stored for it before. A provider with no key gets one
-         *     named `default`. A provider with several keys keeps the others: use
+         * @description Stores the credential of the provider's first key in the project in context (the
+         *     key at position 1), replacing the credential stored for it before. A provider with
+         *     no key there gets one named `default`. A provider with several keys keeps the others: use
          *     `PUT /v1/provider-keys/{provider}/keys/{name}` to add or replace one by name. Meadow first makes one cheap read call to the vendor to check the
          *     credential. A credential the vendor rejects is not saved and the call returns
          *     400. If the vendor cannot be reached the call returns 502, and you can retry.
@@ -1491,6 +1892,9 @@ export interface paths {
          *     | `vertex` | `service_account_json`, `project`, `region` |
          *     | `daytona` | `api_key`, and optionally `organization_id` |
          *     | `modal` | `token_id`, `token_secret`, and optionally `environment` |
+         *     | `e2b` | `api_key` (an E2B project API key; the key selects the project) |
+         *     | `blaxel` | `api_key`, `workspace` (a Blaxel API key and the name of the workspace it reaches) |
+         *     | `vercel` | `token`, `team_id`, `project_id` (a Vercel access token with access to the team, and the project that holds the sandboxes) |
          *
          *     Rules:
          *
@@ -1528,12 +1932,13 @@ export interface paths {
          *     - `fireworks`: the check is `GET https://api.fireworks.ai/v1/accounts`.
          *       `deepseek`: the check is `GET https://api.deepseek.com/models`.
          *     - `anthropic`: a Claude Code login token is accepted as `api_key`.
-         *     - `project_ids` names the projects that may use the credential. A key serves
-         *       only the projects it names, and a new project starts with no provider key.
-         *       Left out on a new key, it is the calling API key's project, or the project
-         *       in `x-meadow-project` for a signed-in person; with neither it returns 400.
-         *       Left out on a replace, the key keeps its projects. `null` and `[]` return
-         *       400. An id that does not exist returns 404.
+         *     - A key belongs to one project, and a new project starts with no provider key.
+         *       A new key belongs to the calling API key's project, or to the project in
+         *       `x-meadow-project` for a signed-in person. `project_id` may name that same
+         *       project, and must when neither is there; anything else returns 400.
+         *       `project_ids` is the older form of the same field, a list of one: send one
+         *       of the two. A list of more than one returns 400. An id that does not exist,
+         *       or a project hidden from you, returns 404.
          *     - After a Modal credential is replaced or deleted, the old token can stay in use
          *       for up to 5 minutes.
          *
@@ -1552,14 +1957,168 @@ export interface paths {
          * Delete a vendor credential
          * @description Removes the provider's first key (the key at position 1). The provider's other
          *     keys stay and move up. Model calls and new sandboxes stop using that key at
-         *     once. Sandboxes already running on it are not
-         *     stopped by this call.
+         *     once.
+         *
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` key that still has sandboxes starting, running or
+         *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
+         *     the message says how many. Disable the key instead (`PATCH
+         *     /v1/provider-keys/{provider}/keys/{name}` with `{"disabled": true}`): no new
+         *     sandbox starts on it and the running ones stay reachable. Delete it once they
+         *     have ended. Images built with the key do not block the delete, and stop working
+         *     once the key is deleted.
          *
          *     Returns 404 when no credential is stored for the provider.
          *
          *     Scope: `admin`.
          */
         delete: operations["deleteProviderKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the project's stored agent sign-ins
+         * @description Returns one entry per stored sign-in in the project in context, sorted by agent
+         *     and then name. The sign-in itself is never returned: `last4` shows the last
+         *     four characters of the Codex refresh token or of the Claude Code token, so you
+         *     can tell which login is stored.
+         *
+         *     Scope: `admin`.
+         */
+        get: operations["listAgentCredentials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-credentials/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent the sign-in is for.
+                 * @example codex
+                 */
+                agent: components["schemas"]["Agent"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store or replace the project's sign-in for an agent
+         * @description Stores the sign-in, encrypted, in place of any earlier one. Meadow never
+         *     returns it. Sandboxes that already started keep the copy they were given.
+         *     For `claude-code` this acts on the sign-in named `default`; use
+         *     `PUT /v1/agent-credentials/{agent}/{name}` to store others.
+         *
+         *     For `claude-code`, run `claude setup-token` on your own machine, sign in
+         *     with the Claude account the sandboxes should use, and send the token it
+         *     prints as `credential`. Meadow checks that it starts with `sk-ant-oat` and
+         *     has the shape of such a token. It does not call Anthropic to check it.
+         *
+         *     For `codex`, sign in on your own machine with a fresh Codex home, so the login
+         *     Meadow holds is separate from the one on your laptop:
+         *
+         *     ```bash
+         *     CODEX_HOME="$HOME/.codex-meadow" codex login
+         *     ```
+         *
+         *     Choose Sign in with ChatGPT, then send the content of
+         *     `$HOME/.codex-meadow/auth.json` as `credential`. If Codex keeps your login in the
+         *     system keyring, no `auth.json` is written: set
+         *     `cli_auth_credentials_store = "file"` in that home's `config.toml` and sign in
+         *     again. Meadow checks that the file is JSON with a ChatGPT refresh token. It does
+         *     not call OpenAI to check it.
+         *
+         *     Scope: `admin`.
+         */
+        put: operations["putAgentCredential"];
+        post?: never;
+        /**
+         * Delete the project's sign-in for an agent
+         * @description Deletes the stored sign-in. For `claude-code` this acts on the sign-in named
+         *     `default`; use `DELETE /v1/agent-credentials/{agent}/{name}` for others. New
+         *     sandboxes with this `agent` are refused once the project stores none. A sandbox still starting fails its attempt with a detail
+         *     that says the sign-in is gone. Sandboxes that already started keep their copy
+         *     until they end. To end that login everywhere, sign out of it at the provider
+         *     too.
+         *
+         *     Returns 404 when the project stores no sign-in for the agent.
+         *
+         *     Scope: `admin`.
+         */
+        delete: operations["deleteAgentCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-credentials/{agent}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent the sign-in is for.
+                 * @example claude-code
+                 */
+                agent: components["schemas"]["Agent"];
+                /**
+                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`. A `codex` sign-in is
+                 *     always named `default`.
+                 * @example experts
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store or replace one named sign-in for an agent
+         * @description Stores the sign-in under `name`, encrypted, in place of any earlier one with
+         *     that name. Meadow never returns it. A project stores up to 20 `claude-code`
+         *     sign-ins; one more returns 400 `agent_sign_in_limit_reached`. A `claude-code`
+         *     sign-in belongs to the person who stores it: the signed-in person, or the
+         *     person who created the calling key. A key no person created, such as one
+         *     minted by another key, gets 403 `agent_sign_in_not_yours`, and so does a store
+         *     over a name another person's sign-in holds. A `codex`
+         *     sign-in takes only the name `default`, and this route then does the same as
+         *     `PUT /v1/agent-credentials/codex`.
+         *
+         *     Run `claude setup-token` on your own machine, sign in with the Claude account
+         *     this sign-in is for, and send the token it prints as `credential`. Meadow
+         *     checks its shape only. It does not call Anthropic to check it.
+         *
+         *     Scope: `admin`.
+         */
+        put: operations["putNamedAgentCredential"];
+        post?: never;
+        /**
+         * Delete one named sign-in for an agent
+         * @description Deletes the stored sign-in with this name. The `admin` scope or role is
+         *     required, so the person who stored it or any admin can delete it. A sandbox
+         *     still starting with it
+         *     fails its attempt with a detail that says the sign-in is gone. Sandboxes that
+         *     already started keep their copy until they end. To end that login everywhere,
+         *     sign out of it at the provider too.
+         *
+         *     Returns 404 when the project stores no sign-in with this name for the agent.
+         *
+         *     Scope: `admin`.
+         */
+        delete: operations["deleteNamedAgentCredential"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1926,13 +2485,26 @@ export interface paths {
          * @description Invites an email address with a role. The invite lasts 7 days and is used once,
          *     when the person accepts it with `POST /v1/invites/{invite_id}/accept` from a
          *     session with that address, verified. No request joins an account by itself. A
-         *     person who already belongs to an account cannot accept a second one. Meadow
-         *     sends no email itself: Supabase sends the sign-in link when the person asks for
-         *     one, and the sign-up check lets an invited address in.
+         *     person who already belongs to an account cannot accept a second one. The
+         *     sign-up check lets an invited address in, and Supabase sends the sign-in link
+         *     when the person asks for one.
          *
-         *     One open invite per address: a second is 409 `invite_exists`. An address
-         *     already in the account is 409 `already_member`. An account may send 20 invites
-         *     an hour (429 `invite_rate_limited`).
+         *     Meadow emails the invite after it is saved: the subject names the inviter and
+         *     the account, and the one link opens the invite page. The email never makes the
+         *     invite fail: `email_status` says what happened. `sent` means the mail provider
+         *     took it; `pending` means it is tried again with backoff, up to 5 times; `failed`
+         *     and `not_sent` come with `email_error`. Read the invite again with
+         *     `GET /v1/invites` to see a later result. Send it again with
+         *     `POST /v1/invites/{invite_id}/resend`.
+         *
+         *     One address gets at most 5 invite emails a day from all accounts together, and
+         *     an account sends at most 100 a day. Past either, the invite is made and its
+         *     email is not sent (`email_error` `send_failed` or `account_limit`). An address on
+         *     a test domain, such as `example.com`, is never emailed (`send_failed`).
+         *
+         *     One open invite per address: a second is 409 `invite_exists`, and no email is
+         *     sent. An address already in the account is 409 `already_member`. An account may
+         *     send 20 invites an hour (429 `invite_rate_limited`).
          *
          *     People: `owner`.
          *
@@ -1974,6 +2546,47 @@ export interface paths {
          *     ```
          */
         delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{invite_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invite `id`. */
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email an open invite again
+         * @description Emails the invite to its address again and returns the invite with the new
+         *     `email_status`. The link and the expiry stay the same. It writes an
+         *     `invite.resent` audit entry.
+         *
+         *     One invite may be emailed again 3 times, at least 10 minutes after its last
+         *     email. An account may resend 10 times an hour. Past any of these, or past the
+         *     account's 100 invite emails a day, it is 429 `invite_email_rate_limited`. Past
+         *     the address's 5 emails a day from all accounts, the answer is 200 with
+         *     `email_status` `failed` and `email_error` `send_failed`. A repeat of this request
+         *     inside 10 minutes is 429 and sends nothing. While an email for the invite is
+         *     pending it is 409 `invite_email_pending`. A server that sends no email answers
+         *     409 `email_not_configured`. An invite that is not open in the account is 404
+         *     `invite_not_found`.
+         *
+         *     People: `owner`.
+         *
+         *     ```bash
+         *     curl -sS -X POST "$MEADOW_BASE_URL/v1/invites/$INVITE_ID/resend" -H "Authorization: Bearer $SESSION_TOKEN"
+         *     ```
+         */
+        post: operations["resendInvite"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2079,15 +2692,21 @@ export interface paths {
         get?: never;
         /**
          * Store or replace a named key of a provider
-         * @description Stores a credential under a key name. When the provider has no key by that
-         *     name, it is a new key, last in the order unless `position` says otherwise.
-         *     Otherwise it replaces that key's credential, its `project_ids` when the body
-         *     sends them, and the settings the body sends. Meadow checks the credential with the vendor first,
-         *     as `PUT /v1/provider-keys/{provider}` does.
+         * @description Stores a credential under a key name in the project in context: the calling API
+         *     key's project, or the project in `x-meadow-project` for a signed-in person. When
+         *     that project has no key of the provider by that name, it is a new key, last in the
+         *     order unless `position` says otherwise. Otherwise it replaces that key's
+         *     credential and the settings the body sends. Meadow checks the credential with the
+         *     vendor first, as `PUT /v1/provider-keys/{provider}` does.
          *
-         *     Every provider, `daytona` and `modal` included, holds up to 10 keys: an 11th
-         *     returns 400 `provider_key_limit_reached`. A sandbox or image keeps the key
-         *     that made it for its whole life (see `SandboxRouting`).
+         *     A project holds up to 10 keys of each provider, sandbox providers included:
+         *     an 11th returns 400 `provider_key_limit_reached`. Names are unique among a
+         *     provider's keys in one project. A sandbox or image keeps the key that made it
+         *     for its whole life (see `SandboxRouting`).
+         *
+         *     A signed-in person must send `x-meadow-project` on every provider key route
+         *     but `GET /v1/provider-keys`: without it these routes return 400
+         *     `parameter_missing` for `x-meadow-project`.
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          *
@@ -2102,8 +2721,16 @@ export interface paths {
         post?: never;
         /**
          * Delete a named key
-         * @description Deletes one key. The keys after it move up one position. Model calls stop
-         *     using it at once. Project routing that names it skips it.
+         * @description Deletes one key of the project in context. The keys after it move up one
+         *     position. Model calls stop using it at once. Project routing that names it
+         *     skips it.
+         *
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` key that still has sandboxes starting, running or
+         *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
+         *     the message says how many and suggests disabling the key instead
+         *     (`PATCH` with `{"disabled": true}`), which stops new sandboxes and leaves the
+         *     running ones reachable. Images built with the key do not block the delete,
+         *     and stop working once the key is deleted.
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          */
@@ -2113,9 +2740,10 @@ export interface paths {
         /**
          * Rename, switch off, limit or move a named key
          * @description Changes a key without its credential: its `name`, `disabled`,
-         *     `project_ids`, `allowed_models` or `position`. A rename keeps the key's `id`,
-         *     so project routing that names the key keeps working. A name another key of
-         *     the provider has returns 409 `provider_key_name_taken`.
+         *     `allowed_models` or `position`. A rename keeps the key's `id`, so project
+         *     routing that names the key keeps working. A name another key of the provider
+         *     has in the same project returns 409 `provider_key_name_taken`. The key is
+         *     found in the project in context, as on `PUT`.
          *
          *     Scope: `admin`. People: `owner` and `admin`.
          *
@@ -2179,8 +2807,9 @@ export interface paths {
         get?: never;
         /**
          * Set the order a provider's keys are tried in
-         * @description Sets `position` for every key of the provider. `order` names each key once.
-         *     The first key is the one the provider-level routes act on.
+         * @description Sets `position` for every key of the provider in the project in context.
+         *     `order` names each of them once. The first key is the one the provider-level
+         *     routes act on.
          *
          *     A name in `order` that is no key of the provider returns 404
          *     `provider_key_not_found`, and the message names it. So does a provider
@@ -2198,6 +2827,53 @@ export interface paths {
          */
         put: operations["reorderProviderKeys"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/provider-keys/modal/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List the environments a Modal token can see
+         * @description Asks Modal for the environments a Modal token can see (Modal's
+         *     `EnvironmentList` call), so you can pick the `environment` of a `modal` key
+         *     before you store it. Send the token in the body. Meadow stores nothing,
+         *     writes no audit entry and logs neither field.
+         *
+         *     The list is in Modal's order. `default` is true for the workspace's default
+         *     environment, the one a key with no `environment` uses. `role` is the token's
+         *     role there as Modal reports it: `contributor`, `viewer` or `custom`, and left
+         *     out when Modal sends none. Creating sandboxes needs `contributor`. In a live
+         *     call on 2026-12-01, a service user with the Contributor role in one
+         *     environment got that environment and the default one (as `viewer`), and none
+         *     of the other eight. Meadow also leaves out any environment Modal marks with
+         *     the no-access role.
+         *
+         *     A token Modal refuses returns 400 `provider_credentials_rejected`. A token
+         *     Modal accepts but does not let list environments returns 400 `invalid_request`. If
+         *     Modal cannot be reached, or sends a reply Meadow cannot read, the call
+         *     returns 502 and you can retry. None of these errors carries the token.
+         *
+         *     Scope: `admin`. People: `owner` and `admin`, with `x-meadow-project`, as for
+         *     `PUT /v1/provider-keys/{provider}`.
+         *
+         *     ```bash
+         *     curl -sS -X POST "$MEADOW_BASE_URL/v1/provider-keys/modal/environments" \
+         *       -H "Authorization: Bearer $MEADOW_API_KEY" \
+         *       -H "Content-Type: application/json" \
+         *       -d '{"token_id":"'"$MODAL_TOKEN_ID"'","token_secret":"'"$MODAL_TOKEN_SECRET"'"}'
+         *     ```
+         */
+        post: operations["listModalEnvironments"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2387,6 +3063,8 @@ export interface webhooks {
          *     | `sandbox.creating` | The sandbox was accepted. |
          *     | `sandbox.provider_failed` | One vendor failed during create and Meadow is moving on. |
          *     | `sandbox.running` | The sandbox is ready for commands. |
+         *     | `sandbox.paused` | The sandbox was paused. |
+         *     | `sandbox.resumed` | A paused sandbox runs again. |
          *     | `sandbox.terminated` | The sandbox ended: deleted, timed out, idle, or ended by the vendor at its lifetime limit. |
          *     | `sandbox.failed` | No vendor could create it, or the vendor lost it. |
          *
@@ -3521,8 +4199,17 @@ export interface components {
                 /** @description The vendors Meadow tried for this request, in order. Present only when it tried at least one. */
                 attempts?: components["schemas"]["Attempt"][];
                 /**
+                 * @description Data for the code, when it has any. `no_eligible_provider` carries
+                 *     `excluded`: each provider left out, with `provider`, `reason`,
+                 *     `requirement` and `detail`, as in `POST /v1/sandboxes/route`.
+                 *     `unsupported` carries `capability`.
+                 */
+                details?: {
+                    [key: string]: unknown;
+                };
+                /**
                  * @description Whether to send the same request again. Set on routes under
-                 *     `/v1/sandboxes` only. The values are BoxRouter's
+                 *     `/v1/sandboxes`, `/v1/snapshots` and `/v1/volumes` only. The values are BoxRouter's
                  *     (https://boxrouter.ai/docs/error-codes).
                  *
                  *     - `safe`: send the same request again, after `retry-after` seconds when the
@@ -3543,7 +4230,8 @@ export interface components {
                  */
                 retry?: "safe" | "after_fix" | "check_outcome" | "never";
                 /**
-                 * @description What happened to the work. Set on routes under `/v1/sandboxes` only. The
+                 * @description What happened to the work. Set on routes under `/v1/sandboxes`,
+                 *     `/v1/snapshots` and `/v1/volumes` only. The
                  *     values are BoxRouter's (https://boxrouter.ai/docs/error-codes).
                  *
                  *     - `not_started`: nothing was changed. Every 4xx, a 501, and a 502
@@ -3563,10 +4251,10 @@ export interface components {
         /**
          * @description The name of a vendor. Model providers and sandbox providers share one list.
          *     Model providers: `anthropic`, `openai`, `google`, `xai`, `azure`, `bedrock`,
-         *     `vertex`, `openrouter`, `fireworks`, `deepseek`. Sandbox providers: `daytona`, `modal`.
+         *     `vertex`, `openrouter`, `fireworks`, `deepseek`. Sandbox providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`.
          * @enum {string}
          */
-        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "daytona" | "modal";
+        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
         /**
          * @description A model provider (`anthropic`), or one stored key of it written
          *     `provider:key` (`anthropic:batch`), where `key` is the key's name. A provider
@@ -3719,10 +4407,21 @@ export interface components {
             /**
              * @description Providers to try first, in this order. An entry `provider:key` puts that key
              *     of the provider first among its keys. Providers not named are still tried
-             *     afterwards, in the default order. When neither the request nor the project
-             *     sets it, Meadow uses the model's own vendor, then hosts (`azure`,
-             *     `bedrock`, `vertex`, `fireworks`), then `openrouter`. Providers the account
-             *     has no key for are skipped.
+             *     afterwards, in the default order, unless `allow_fallbacks` is false. When
+             *     neither the request nor the project sets it, Meadow uses the model's own
+             *     vendor, then hosts (`azure`, `bedrock`, `vertex`, `fireworks`), then
+             *     `openrouter`. Providers the account has no key for are skipped.
+             *
+             *     With `allow_fallbacks` false, only the providers named here may serve the
+             *     call, as on OpenRouter ("Setting `allow_fallbacks: false` with a
+             *     `provider.order` list normally limits a request to the providers in that
+             *     list", https://openrouter.ai/docs/guides/routing/private-endpoints.md).
+             *     The first named provider that can serve the call is tried, and an entry
+             *     `provider:key` keeps the call on that key. When none can, the call returns
+             *     422 `no_provider_key` with `param` `provider.order`, and the message names
+             *     each provider and why it cannot serve. A model id with a host prefix
+             *     (`openrouter/`, `azure/`, `bedrock/`, `vertex/`, `fireworks/`) is not
+             *     restricted.
              */
             order?: components["schemas"]["ProviderRef"][];
             /**
@@ -3734,7 +4433,10 @@ export interface components {
             /** @description Never use these providers. An entry `provider:key` skips that key alone. */
             ignore?: components["schemas"]["ProviderRef"][];
             /**
-             * @description When false, only the first provider is tried, and the ids in `models` are not tried.
+             * @description When false, one provider is tried and the ids in `models` are not tried.
+             *     With `order` set, that provider is the first one `order` names that can
+             *     serve the call, and no provider outside `order` is used. Without `order`,
+             *     it is the first provider of the route.
              * @default true
              */
             allow_fallbacks?: boolean;
@@ -3813,15 +4515,26 @@ export interface components {
          *     }
          */
         SandboxRouting: {
-            /** @description Providers to try, in this order. Default is the project's order, else `daytona` then `modal`. */
+            /**
+             * @description Providers to try, in this order. Default is the project's order, else
+             *     `daytona` then `modal`. Providers not named are never tried, with or without
+             *     `allow_fallbacks`. A named provider with no usable key is skipped. When no
+             *     named provider has one, the create returns 422 `no_provider_key`.
+             */
             order?: components["schemas"]["SandboxProviderRef"][];
             /** @description Use only these providers. */
             only?: components["schemas"]["SandboxProviderRef"][];
             /**
-             * @description When false, only the first provider is tried.
+             * @description When false, only the first provider in the route that has a usable key is tried.
              * @default true
              */
             allow_fallbacks?: boolean;
+            /**
+             * @description Providers never to try, even when `order` or `only` names them. Each is listed
+             *     in the route's `excluded` with reason `ignored`. A project's
+             *     `routing.sandboxes` does not take it and returns 400.
+             */
+            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
             /**
              * @description Order the providers by a measure instead of by `order`. The values are
              *     OpenRouter's (https://openrouter.ai/docs/guides/routing/provider-selection.md).
@@ -3884,9 +4597,323 @@ export interface components {
                 };
             };
         };
+        /** @description GPUs on a sandbox, as `resources.gpu`. */
+        SandboxGpu: {
+            /** @description The GPU models asked for, in order of preference. */
+            type?: string[];
+            /** @description How many GPUs. */
+            count?: number;
+        };
+        /**
+         * @description The answer to `POST /v1/sandboxes` with `count` above 1: one entry per copy asked
+         *     for, in order. Each entry holds the copy's sandbox, or the error that kept it
+         *     from being created. Each copy is its own sandbox with its own attempts and
+         *     status, so some copies can fail while others run.
+         */
+        SandboxBatch: {
+            /**
+             * @description Always `list`.
+             * @enum {string}
+             */
+            object: "list";
+            data: components["schemas"]["SandboxBatchItem"][];
+        };
+        SandboxBatchItem: {
+            /** @description The copy's place in the batch, from 0. */
+            index: number;
+            /** @description The copy. Null when `error` is set. */
+            sandbox?: components["schemas"]["Sandbox"] | null;
+            /** @description Why this copy was not created. Null when `sandbox` is set. */
+            error?: components["schemas"]["SandboxBatchError"] | null;
+        };
+        SandboxBatchError: {
+            /** @description The class of the failure, as `error.type` on other errors. */
+            type: string;
+            /** @description A stable name for the failure, as `error.code` on other errors. */
+            code: string;
+            /** @description A sentence for people. */
+            message: string;
+        };
+        VolumeMount: {
+            /**
+             * @description A volume `id` from `POST /v1/volumes`.
+             * @example vol_0000d2f7
+             */
+            id: string;
+            /**
+             * @description Where the volume appears in the sandbox. An absolute path, not `/`, with no
+             *     `.` or `..` part, and not under `/proc`, `/sys`, `/dev`, `/boot`, `/etc`,
+             *     `/bin`, `/sbin`, `/lib` or `/lib64`. Each path once per create.
+             * @example /data
+             */
+            path: string;
+            /**
+             * @description Mount the volume read-only.
+             * @default false
+             */
+            read_only?: boolean;
+        };
+        /**
+         * @description A saved copy of a sandbox's files, and its memory when `memory` is true. It stays
+         *     on its provider and key: a sandbox started from it runs there.
+         * @example {
+         *       "id": "snap_0000c4a1",
+         *       "project_id": "prj_0000a1b2",
+         *       "sandbox_id": "sbx_0000be20",
+         *       "name": "after-setup",
+         *       "provider": "daytona",
+         *       "provider_key": "default",
+         *       "memory": false,
+         *       "status": "ready",
+         *       "resources": {
+         *         "cpu": 2,
+         *         "memory_mb": 4000
+         *       },
+         *       "image": "python:3.12-slim",
+         *       "error": null,
+         *       "sandbox_ended": false,
+         *       "created_at": "2026-01-01T00:49:00Z",
+         *       "expires_at": "2026-01-01T00:56:00Z"
+         *     }
+         */
+        Snapshot: {
+            /**
+             * @description Pass as `snapshot_id` on `POST /v1/sandboxes`.
+             * @example snap_0000c4a1
+             */
+            id: string;
+            /** @description The project the snapshot belongs to. */
+            project_id?: string;
+            /** @description The sandbox it was taken of. */
+            sandbox_id: string;
+            /** @description The label given at create. Null when none was given. */
+            name?: string | null;
+            /**
+             * @description The provider that holds the snapshot, `daytona` or `modal`.
+             * @example daytona
+             */
+            provider: string;
+            /** @description The name of the stored provider key the snapshot lives under. */
+            provider_key?: string | null;
+            /** @description True when the snapshot holds memory and processes. False for files only. */
+            memory: boolean;
+            /**
+             * @description - `creating`: the provider is saving it.
+             *     - `ready`: sandboxes can start from it.
+             *     - `failed`: the provider could not save it. See `error`.
+             *     - `deleting`: `DELETE /v1/snapshots/{snapshot_id}` was called and the provider
+             *       copy is still being removed.
+             *     - `deleted`: shown only with `vendor_copies_may_remain`.
+             *     - `expired`: past `expires_at`.
+             * @example ready
+             */
+            status: string;
+            resources?: components["schemas"]["Resources"];
+            /** @description The `image` or `image_id` of the source sandbox. */
+            image?: string | null;
+            /** @description A message for people when `status` is `failed`. Null otherwise. */
+            error?: string | null;
+            /** @description True when taking the snapshot ended the source sandbox (a memory snapshot on Modal). */
+            sandbox_ended?: boolean;
+            /** @description Providers where a copy may still exist after a delete. See `DELETE /v1/snapshots/{snapshot_id}`. */
+            vendor_copies_may_remain?: string[];
+            /**
+             * Format: date-time
+             * @description When the snapshot was asked for.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When Meadow deletes the snapshot. Null when it does not expire.
+             */
+            expires_at?: string | null;
+        };
+        /** @description The body of `POST /v1/sandboxes/{sandbox_id}/snapshot`. Every field is optional. Unknown fields return 400. */
+        SnapshotCreate: {
+            /**
+             * @description Also save memory and processes. Needs the `memory_snapshot` capability.
+             * @default false
+             */
+            memory?: boolean;
+            /**
+             * @description Allow the snapshot to end the source sandbox. Modal ends the source when it
+             *     takes a memory snapshot, so a memory snapshot on Modal needs this set to true.
+             *     Without it the call returns 400 with code `unsupported`.
+             * @default false
+             */
+            end_sandbox?: boolean;
+            /** @description A label for people. It need not be unique. */
+            name?: string;
+            /**
+             * @description How long to keep the snapshot, in seconds, up to 365 days. Left out, a files-only snapshot is
+             *     kept 30 days. A memory snapshot on Modal is kept 7 days and cannot be kept
+             *     longer, so a larger value returns 400.
+             */
+            ttl_seconds?: number;
+        };
+        SnapshotList: {
+            /**
+             * @description Always `list`.
+             * @enum {string}
+             */
+            object: "list";
+            /** @description True when another page follows. Then `next_cursor` is set. */
+            has_more?: boolean;
+            data: components["schemas"]["Snapshot"][];
+            /** @description Pass as `cursor` to get the next page. `null` on the last page. */
+            next_cursor?: string | null;
+        };
+        /**
+         * @description Named storage that outlives a sandbox. It mounts on one provider and key, chosen by the first create that mounts it.
+         * @example {
+         *       "id": "vol_0000d2f7",
+         *       "project_id": "prj_0000a1b2",
+         *       "name": "pip-cache",
+         *       "provider": null,
+         *       "provider_key": null,
+         *       "status": "unbound",
+         *       "bound_at": null,
+         *       "created_at": "2026-01-01T00:49:00Z"
+         *     }
+         */
+        Volume: {
+            /**
+             * @description Pass as `volumes[].id` on `POST /v1/sandboxes`.
+             * @example vol_0000d2f7
+             */
+            id: string;
+            /** @description The project the volume belongs to. */
+            project_id?: string;
+            /** @description The name given at create. Unique in the project among volumes that are not deleted. */
+            name: string;
+            /** @description The provider that holds the volume. Null until the first create that mounts it. */
+            provider?: string | null;
+            /** @description The name of the stored provider key the volume lives under. Null until bound. */
+            provider_key?: string | null;
+            /**
+             * @description - `unbound`: no provider yet.
+             *     - `bound`: a create chose its provider and key, and the provider volume is
+             *       being made.
+             *     - `ready`: the provider volume exists.
+             *     - `deleting`: the provider copy is still being removed.
+             *     - `deleted`: shown only with `vendor_copies_may_remain`.
+             * @example unbound
+             */
+            status: string;
+            /**
+             * Format: date-time
+             * @description When a create chose its provider. Null until then.
+             */
+            bound_at?: string | null;
+            /** @description Providers where a copy may still exist after a delete. */
+            vendor_copies_may_remain?: string[];
+            /**
+             * Format: date-time
+             * @description When the volume was created.
+             */
+            created_at: string;
+        };
+        /** @description The body of `POST /v1/volumes`. Unknown fields return 400. */
+        VolumeCreate: {
+            /** @description A name for the volume, 1 to 64 characters. Unique in the project among volumes that are not deleted. */
+            name: string;
+        };
+        VolumeList: {
+            /**
+             * @description Always `list`.
+             * @enum {string}
+             */
+            object: "list";
+            /** @description True when another page follows. Then `next_cursor` is set. */
+            has_more?: boolean;
+            data: components["schemas"]["Volume"][];
+            /** @description Pass as `cursor` to get the next page. `null` on the last page. */
+            next_cursor?: string | null;
+        };
+        /** @description One sandbox provider, with each way it can run a sandbox. */
+        Provider: {
+            /**
+             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`.
+             * @example modal
+             */
+            id: string;
+            /**
+             * @description - `direct`: the key's project stores a usable key for this provider, and
+             *       the provider bills that account.
+             *     - `unavailable`: the project stores no usable key for it.
+             * @example direct
+             */
+            access: string;
+            /**
+             * @description The ways this provider can run a sandbox. Each has its own isolation, GPU types
+             *     and capabilities. A create uses the first configuration that has every
+             *     capability it asks for and meets its `os` and `isolation`. The caller does not
+             *     pick one by name.
+             */
+            configurations: components["schemas"]["ProviderConfiguration"][];
+        };
+        ProviderConfiguration: {
+            /**
+             * @description How the sandbox is kept apart from others on the host: `container` (a
+             *     container on a shared kernel), `gvisor` (a container under gVisor's user-space
+             *     kernel) or `vm` (a virtual machine).
+             * @example gvisor
+             */
+            isolation: string;
+            /** @description The operating systems it starts. */
+            os: string[];
+            /** @description The GPU types it offers. */
+            gpus: string[];
+            /** @description The longest `timeout_seconds` it takes. Null means no limit. */
+            max_timeout_seconds: number | null;
+            /** @description The capability names it has. See `capabilities` in `GET /v1/providers`. */
+            capabilities: string[];
+        };
+        ProviderList: {
+            providers: components["schemas"]["Provider"][];
+            /** @description Every capability name and what it means. */
+            capabilities: components["schemas"]["CapabilityInfo"][];
+        };
+        CapabilityInfo: {
+            /** @example snapshot */
+            name: string;
+            /** @description What a sandbox with this capability can do. */
+            meaning: string;
+        };
+        /** @description The body of `POST /v1/sandboxes/{sandbox_id}/desktop/input`. Unknown fields return 400. */
+        DesktopInput: {
+            /**
+             * @description The input.
+             * @enum {string}
+             */
+            type: "click" | "drag" | "scroll" | "text" | "key";
+            /** @description Horizontal position in pixels, for `click`, `drag` and `scroll`. */
+            x?: number;
+            /** @description Vertical position in pixels, for `click`, `drag` and `scroll`. */
+            y?: number;
+            /** @description Where a `drag` ends, horizontally. */
+            to_x?: number;
+            /** @description Where a `drag` ends, vertically. */
+            to_y?: number;
+            /**
+             * @description The direction of a `scroll`.
+             * @enum {string}
+             */
+            direction?: "up" | "down" | "left" | "right";
+            /** @description How far to `scroll`, in steps. */
+            amount?: number;
+            /** @description The text to type, for `text`. */
+            text?: string;
+            /** @description The keys to press together, for `key`, such as `["ctrl", "c"]`. The modifiers (`ctrl`, `alt`, `shift`, `cmd`) come first and the last entry is the key, such as `enter`, `escape`, `tab`, `f1` or a letter. */
+            keys?: string[];
+        };
         /**
          * @description - `creating`: accepted. Meadow is trying vendors.
          *     - `running`: ready for exec, file, port, and SSH calls.
+         *     - `paused`: stopped by `POST /v1/sandboxes/{sandbox_id}/pause`, with its files
+         *       kept. `POST /v1/sandboxes/{sandbox_id}/resume` starts it again. Exec, file,
+         *       port, SSH and desktop calls return 409 while it is paused. Treat a status you
+         *       do not know as a new value, not an error.
          *     - `terminating`: delete was asked for and the vendor has not confirmed yet.
          *     - `terminated`: ended by delete, by `timeout_seconds`, by the idle timeout, or by
          *       the vendor at its own lifetime limit.
@@ -3894,7 +4921,7 @@ export interface components {
          *       `failure_reason`.
          * @enum {string}
          */
-        SandboxStatus: "creating" | "running" | "terminating" | "terminated" | "failed";
+        SandboxStatus: "creating" | "running" | "paused" | "terminating" | "terminated" | "failed";
         /**
          * @description The size of the sandbox. Unknown fields return 400.
          * @example {
@@ -3963,6 +4990,7 @@ export interface components {
                 count?: number;
             };
         };
+        /** @description Exactly one of `dockerfile` (build) and `builds` (register) is required. */
         ImageCreate: {
             /** @description A label for people. Not part of the image identity. Must not be empty when sent. */
             name?: string;
@@ -3971,7 +4999,7 @@ export interface components {
              * @example FROM python:3.12-slim
              *     RUN pip install --no-cache-dir httpx==0.27.2
              */
-            dockerfile: string;
+            dockerfile?: string;
             /** @description Local files for the build, from `POST /v1/build-contexts`. Without it, `COPY` of local files fails. */
             build_context_id?: string;
             /** @description Login for a private base image. Both fields are required when it is sent. Not supported on Daytona. */
@@ -3992,7 +5020,31 @@ export interface components {
              * @description Providers to build on now. Default is every provider in the project's sandbox
              *     order that the account has a key for. Returns 403 on a locked project.
              */
-            build_on?: ("daytona" | "modal")[];
+            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
+            /**
+             * @description Register images that already exist at the providers, in place of
+             *     `dockerfile`. One entry per provider. Each provider must have a usable key in
+             *     the project and be allowed for the API key. Returns 403 on a locked project,
+             *     as `build_on` does.
+             */
+            builds?: components["schemas"]["ImageRegistration"][];
+        };
+        /** @description An image that already exists in your provider account. */
+        ImageRegistration: {
+            /**
+             * @description The provider that holds the image.
+             * @enum {string}
+             */
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
+            /**
+             * @description The provider's name or id for the image: a Daytona snapshot name or id, or a
+             *     Modal image id (`im-...`). The provider must report it ready. The build
+             *     returns the provider's id, so a Daytona snapshot name comes back as its id.
+             *     A Daytona snapshot made without a Dockerfile serves only its own size: a
+             *     sandbox that asks for another size skips Daytona with an `unsupported`
+             *     attempt.
+             */
+            provider_image_ref: string;
         };
         /** @description The build of one image on one provider. */
         ImageBuild: {
@@ -4000,7 +5052,7 @@ export interface components {
              * @description The provider this build is for.
              * @enum {string}
              */
-            provider: "daytona" | "modal";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /**
              * @description `building` until the provider finishes. `ready` means sandboxes can start from it on this provider. `failed` carries the reason in `error`.
              * @enum {string}
@@ -4020,6 +5072,8 @@ export interface components {
              * @description When the build became `ready` or `failed`. Null while building.
              */
             finished_at?: string | null;
+            /** @description True when this build names an image registered with `builds`, which Meadow did not make and never deletes at the provider. */
+            registered?: boolean;
         };
         InviteLink: {
             /** @enum {string} */
@@ -4071,7 +5125,7 @@ export interface components {
         };
         Image: {
             /**
-             * @description Pass as `image_id` on `POST /v1/sandboxes`.
+             * @description Pass as `image_id`, or as `image`, on `POST /v1/sandboxes`. It is `img_` followed by 24 lowercase hex digits.
              * @example img_0046
              */
             id: string;
@@ -4098,10 +5152,10 @@ export interface components {
              *       "modal"
              *     ]
              */
-            vendor_copies_may_remain?: ("daytona" | "modal")[];
+            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
             /** @description The label given at create. Null when none was given. */
             name?: string | null;
-            /** @description Hash of the Dockerfile text and build context. Two images with the same hash in one project are the same image. */
+            /** @description Hash of the Dockerfile text and build context, or of the registered references. Two images with the same hash in one project are the same image. */
             sha256?: string;
             /** @description One entry per provider the image has been built on, or is building on. */
             builds: components["schemas"]["ImageBuild"][];
@@ -4127,12 +5181,28 @@ export interface components {
              */
             expires_at: string;
         };
-        /** @description Exactly one of `image` or `image_id` is required. Unknown fields and `null` values return 400. */
+        /**
+         * @description Send at most one of `image`, `image_id` or `snapshot_id`. With none of them, each
+         *     provider starts its default image: `daytonaio/sandbox:0.11.0` on Daytona and
+         *     `python:3.12-slim` on Modal. Unknown fields and `null` values return 400.
+         */
         SandboxCreate: {
             /** @description A label for people. It need not be unique. Must not be empty when sent. */
             name?: string;
             /**
              * @description A registry image both providers can pull, with its tag. On Modal the image's default command must keep running. If it exits, the sandbox becomes `failed` with `provider_lost`.
+             *
+             *     Or a Meadow image id. A value that is exactly `img_` followed by 24 lowercase hex
+             *     digits, with no tag, digest or `/`, and that names an image of this project, starts
+             *     that image as `image_id` does. Any other value stays a registry reference, so a name
+             *     such as `img_runner:stable` keeps its meaning. Sending both `image` and `image_id`
+             *     returns 400, as before.
+             *
+             *     Left out, with no `image_id` or `snapshot_id`, each provider starts its default
+             *     image: `daytonaio/sandbox:0.11.0` on Daytona (it has the desktop packages) and
+             *     `python:3.12-slim` on Modal. E2B has no default image in Meadow yet and is skipped
+             *     with an `unsupported` attempt. The sandbox's `image` says which image it got. An empty
+             *     string returns 400.
              * @example python:3.12-slim
              */
             image?: string;
@@ -4150,7 +5220,7 @@ export interface components {
              *     Daytona with an `unsupported` attempt that carries Daytona's reason.
              */
             image_id?: string;
-            /** @description Login for a private `image`. Both fields are required when it is sent. Cannot be combined with `image_id`. Daytona does not support it and is skipped. */
+            /** @description Login for a private `image`. Both fields are required when it is sent. Needs `image`, and cannot be combined with `image_id` or a Meadow image id in `image`. Daytona does not support it and is skipped. To give the login once, build the image with `POST /v1/images` and its own `registry_auth`, then start sandboxes from the image id. */
             registry_auth?: {
                 /** @description The registry user name. */
                 username?: string;
@@ -4197,6 +5267,41 @@ export interface components {
              */
             ssh?: boolean;
             /**
+             * @description Start the sandbox with this coding agent signed in, using a sign-in the
+             *     project stores (`PUT /v1/agent-credentials/{agent}`). The sandbox's
+             *     `agent_sign_in` says which one. For `codex`, Meadow writes the stored
+             *     `auth.json` to `$HOME/.codex/auth.json` of the sandbox's default user, mode
+             *     0600. For `claude-code`, Meadow sets `CLAUDE_CODE_OAUTH_TOKEN` in the `env`
+             *     of `$HOME/.claude/settings.json` (mode 0600), keeping any other settings the
+             *     image has there, so `claude -p` in any `exec` runs on that Claude account.
+             *     Both happen before the sandbox becomes `running`. A `claude-code` sign-in
+             *     belongs to the person who stored it: only that person, or a key they
+             *     created, can start a sandbox with it, and the pick without
+             *     `agent_sign_in` takes only that person's sign-ins. Another key, or a key
+             *     no person created, gets 403 `agent_sign_in_not_yours`. Commands run as another
+             *     `user` do not see the sign-in. Meadow does not install the agent: use an
+             *     image that has it, or install it with `exec`. Returns 400
+             *     `parameter_invalid` when the project stores no sign-in for the agent. With
+             *     `codex`, also when `env` sets `CODEX_API_KEY` or `CODEX_HOME`. With
+             *     `claude-code`, also when `env` or `model_access.env_aliases` sets
+             *     `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
+             *     `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_BEDROCK`,
+             *     `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY`, each of which would
+             *     make Claude Code use another credential or send the token elsewhere. If
+             *     Meadow cannot write the file, the attempt fails and the create moves on to
+             *     the next provider.
+             * @enum {string}
+             */
+            agent?: "codex" | "claude-code";
+            /**
+             * @description With `agent`, the name of the stored sign-in to use. Left out, Meadow picks
+             *     the caller's own sign-in for the agent that no create has used for
+             *     longest, so creates spread across that person's sign-ins. A `codex` sign-in is always named
+             *     `default`. Returns 400 `parameter_invalid` when the project has no sign-in
+             *     with this name, and when `agent` is left out.
+             */
+            agent_sign_in?: string;
+            /**
              * @description Outbound network rules. Left out, outbound traffic is open. `block_all`
              *     cannot be combined with the allow lists. On Modal `block_all` also blocks
              *     inbound connections, so Modal is skipped for `block_all` with `ports` or
@@ -4239,9 +5344,93 @@ export interface components {
             };
             /**
              * Format: uri
-             * @description Where to send this sandbox's status events. Must be `https` and resolve to a public address. Left out, the project's `webhook_url` is used.
+             * @description Where to send this sandbox's status events. Must be `https`, and its host must resolve now, only to public addresses. Left out, the project's `webhook_url` is used.
              */
             webhook_url?: string;
+            /**
+             * @description The GPUs to attach. A string such as `H100` means one GPU of that type. An
+             *     object is the same as `resources.gpu`. When both are sent they must ask for the
+             *     same types in the same order and the same count, or the call returns 400
+             *     `parameter_invalid`. The sandbox returns the GPUs in both `gpu` and
+             *     `resources.gpu`.
+             */
+            gpu?: string | {
+                /** @description GPU models in order of preference, as `resources.gpu.type`. */
+                type?: string[];
+                /**
+                 * @description How many GPUs, at least 1.
+                 * @default 1
+                 */
+                count?: number;
+            };
+            /**
+             * @description The guest operating system. Every provider configuration Meadow serves runs
+             *     `linux`, so `macos` and `windows` leave no provider and return 400
+             *     `no_eligible_provider`.
+             * @enum {string}
+             */
+            os?: "linux" | "macos" | "windows";
+            /**
+             * @description The weakest isolation the sandbox may get, ordered `container`, `gvisor`, `vm`.
+             *     A provider configuration below it is left out, with reason `isolation`.
+             *     Meadow's Daytona sandboxes are `container`. Modal runs `gvisor` by default and
+             *     `vm` with `provider.options.modal.runtime: "vm"`, so `isolation: "vm"` sends a
+             *     Modal create to its VM runtime, unless `provider.options.modal.runtime` says
+             *     `gvisor`, which leaves Modal out. With a GPU in the request, a configuration
+             *     with no GPU types is left out. Left out, each provider uses its default
+             *     configuration.
+             * @enum {string}
+             */
+            isolation?: "container" | "gvisor" | "vm";
+            /**
+             * @description Volumes to mount, at most 8. A volume bound to a provider keeps the create on
+             *     that provider and key. Every unbound volume in the request is bound to one
+             *     provider and key, the one the create picks, in one step before any sandbox
+             *     starts, so every copy of a `count` batch mounts the same volumes. A volume
+             *     bound elsewhere leaves that provider out with reason `volume_on_other_provider`.
+             */
+            volumes?: components["schemas"]["VolumeMount"][];
+            /**
+             * @description Start from a snapshot taken with `POST /v1/sandboxes/{sandbox_id}/snapshot`,
+             *     instead of `image` or `image_id`. The create runs only on the snapshot's
+             *     provider and key. The snapshot must be `ready`. Resources left out are the
+             *     snapshot's. On Daytona, and for a memory snapshot on Modal, different
+             *     resources return 400. Other providers leave the route with reason
+             *     `snapshot_on_other_provider`.
+             */
+            snapshot_id?: string;
+            /**
+             * @description How many sandboxes to start from this request, from 1 to 20. Above 1 the answer
+             *     is a batch (`object: list`): one entry per copy, in order, each with its sandbox
+             *     or the error that kept it from being created. Each copy is its own sandbox.
+             *     The `max_sandboxes` limits and dollar limits are checked for the whole batch
+             *     before anything starts. One `Idempotency-Key` covers the batch.
+             * @default 1
+             */
+            count?: number;
+            /**
+             * @description Keep only providers with a configuration that has every capability named here.
+             *     `GET /v1/providers` lists the names, what they mean, and which configuration
+             *     has each. An unknown name returns 400 `parameter_invalid`. When the
+             *     capabilities leave no provider in the route, the call returns 400 with code
+             *     `no_eligible_provider` and `details.excluded` (as `excluded` in
+             *     `POST /v1/sandboxes/route`), and creates nothing.
+             *
+             *     When a provider's default configuration lacks a capability and another of its
+             *     configurations has them all, Meadow uses that one. `docker` on Modal sets
+             *     `runtime: "vm"`, and a `provider.options.modal.runtime` of `gvisor` leaves
+             *     Modal out instead. On Modal, `memory_snapshot` also turns on memory snapshots
+             *     for this sandbox: Modal allows that only at create, and not with a GPU. On
+             *     Daytona, `pause` also makes Daytona keep the sandbox when it stops, which
+             *     Daytona allows only at create: a sandbox created without it cannot pause.
+             *
+             *     `ssh` also turns SSH on, as `ssh: true` does. `ports` only filters: list the
+             *     ports in `ports` as before. `volumes` filters providers now, and the routes that use it are not
+             *     available yet (see Known limits). `desktop` routes the create to Daytona.
+             *     Meadow does not check the image at create: the desktop routes say what an
+             *     image lacks on first use.
+             */
+            capabilities?: string[];
         };
         /**
          * @description What the vendor billed for this sandbox, as the vendor reports it. Returned by
@@ -4330,7 +5519,7 @@ export interface components {
              */
             failure_reason?: null | "all_providers_failed" | "image_pull_failed" | "build_failed" | "timeout" | "provider_lost" | "internal";
             /** @description The provider hosting the sandbox. Null until one accepts it. */
-            provider?: ("daytona" | "modal") | null;
+            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel") | null;
             /** @description The vendor's own id, for finding the sandbox in their dashboard. */
             provider_sandbox_id?: string | null;
             /** @description Every try to create the sandbox, in order. Empty until the first try ends. */
@@ -4358,6 +5547,17 @@ export interface components {
             /** @description Whether SSH was asked for at create. */
             ssh?: boolean;
             /**
+             * @description The `agent` asked for at create. Null when none was.
+             * @enum {string|null}
+             */
+            agent?: "codex" | "claude-code" | null;
+            /**
+             * @description The name of the stored sign-in the sandbox got, picked at create. Null
+             *     without `agent`, and for a sandbox created before 2026-12-03. Never the
+             *     sign-in itself.
+             */
+            agent_sign_in?: string | null;
+            /**
              * @description The outbound network rules in force: the rules given at create, or the rules
              *     of the last `PATCH /v1/sandboxes/{sandbox_id}`. All three fields are always
              *     present. Null for a sandbox created before Meadow recorded the rules.
@@ -4384,6 +5584,29 @@ export interface components {
              */
             terminated_at?: string | null;
             cost?: components["schemas"]["SandboxCost"];
+            /**
+             * Format: date-time
+             * @description When the sandbox was paused. Null unless it is `paused`.
+             */
+            paused_at?: string | null;
+            /** @description The `image` or `image_id` sent at create. For a create that named neither, the provider's default image once a provider serves it, and null before that. Null for a sandbox created before 2026-12-03, and for one started from a snapshot. */
+            image?: string | null;
+            /** @description The GPUs asked for, as `resources.gpu`. Null without GPUs. */
+            gpu?: components["schemas"]["SandboxGpu"] | null;
+            /** @description The guest operating system of the configuration that served, `linux`. Null until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
+            os?: string | null;
+            /** @description The isolation of the configuration that served: `container` on Daytona, `gvisor` or `vm` on Modal. Null until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
+            isolation?: string | null;
+            /** @description The region the sandbox runs in: Daytona's `target`, such as `us`, or the Modal region when `provider.options.modal.regions` names exactly one. Null otherwise, until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
+            region?: string | null;
+            /** @description The capabilities this sandbox can use, from the configuration that served. A capability the provider fixes at create is listed only when the create asked for it: `pause` (also listed with `memory_pause`), `memory_pause`, `memory_snapshot`, and `ssh` (or `ssh: true`). `ports` is listed when the create listed ports. `snapshot` and `memory_snapshot` are left out while the sandbox holds credentials Meadow put there. `desktop` is listed for Daytona's default image or when the create asked for it. Empty until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
+            capabilities?: string[];
+            /** @description The snapshot the sandbox started from. Null otherwise. */
+            snapshot_id?: string | null;
+            /** @description The volumes mounted at create. Empty when none. */
+            volumes?: components["schemas"]["VolumeMount"][];
+            /** @description `direct`: the provider bills the account behind the project's provider key. Always `direct`. */
+            billing?: string | null;
         };
         /** @description Where a create with the given body would go now. Returned by `POST /v1/sandboxes/route`. */
         SandboxRoute: {
@@ -4409,7 +5632,7 @@ export interface components {
         };
         SandboxRouteCandidate: {
             /** @enum {string} */
-            provider: "daytona" | "modal";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /** @description True when the circuit breaker moved this vendor to the end. It is still tried if every vendor before it fails. */
             skipped: boolean;
             /**
@@ -4443,22 +5666,32 @@ export interface components {
              */
             median_create_ms?: number;
             health: components["schemas"]["SandboxProviderHealth"];
+            /**
+             * @description `direct`: the provider bills the account behind the project's provider key. Always `direct`.
+             * @example direct
+             */
+            billing?: string;
         };
         SandboxRouteExclusion: {
             /** @enum {string} */
-            provider: "daytona" | "modal";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /**
-             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`.
+             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key.
              * @example no_provider_key
              */
             reason: string;
+            /**
+             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `provider.ignore`, `os` or `isolation`. Null with `no_provider_key` and `unsupported`.
+             * @example docker
+             */
+            requirement?: string | null;
             /** @description What the vendor cannot meet, for `unsupported`. */
             detail?: string | null;
         };
         /** @description One provider that Meadow moved to the end of a sandbox create's route, and why. */
         SkippedProvider: {
             /** @enum {string} */
-            provider: "daytona" | "modal";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /**
              * @description The attempt reason that opened the provider's breaker, as in
              *     `attempts[].reason`: `quota_exceeded`, `no_capacity`, `rate_limited`,
@@ -4542,9 +5775,9 @@ export interface components {
             user?: string;
             /**
              * @description The command is killed when this many seconds pass. At least 1, with no
-             *     maximum. Default is 60 for the foreground and stream modes. A background
-             *     command has no default: it runs until it exits, is killed, or the sandbox
-             *     ends.
+             *     maximum. Default is 600 (10 minutes) for the foreground and stream
+             *     modes. A background command has no default: it runs until it exits, is
+             *     killed, or the sandbox ends.
              */
             timeout_seconds?: number;
             /**
@@ -4695,7 +5928,7 @@ export interface components {
              * @description What happened. See the `sandboxEvent` webhook.
              * @enum {string}
              */
-            type: "sandbox.creating" | "sandbox.provider_failed" | "sandbox.running" | "sandbox.terminated" | "sandbox.failed";
+            type: "sandbox.creating" | "sandbox.provider_failed" | "sandbox.running" | "sandbox.paused" | "sandbox.resumed" | "sandbox.terminated" | "sandbox.failed";
             /**
              * Format: date-time
              * @description When the event happened.
@@ -4708,7 +5941,7 @@ export interface components {
             name?: string;
             /**
              * Format: uri
-             * @description Where to send sandbox events for sandboxes that set no `webhook_url` of their own. Must be `https` and resolve to a public address. `null` removes it.
+             * @description Where to send sandbox events for sandboxes that set no `webhook_url` of their own. Must be `https`, and its host must resolve now, only to public addresses. `null` removes it.
              */
             webhook_url?: string | null;
             /**
@@ -4721,6 +5954,14 @@ export interface components {
              * @example 200
              */
             max_sandboxes?: number | null;
+            /**
+             * @description The output token cap Meadow sends on a model call made with this project's
+             *     keys when the call sets none and the key has no `default_output_cap` of its
+             *     own. Null or left out, the default, sends the call unchanged. See
+             *     `default_output_cap` on `POST /v1/keys`.
+             * @example 20000
+             */
+            default_output_cap?: number | null;
             /** @description Defaults for every request made with this project's keys. On update it is replaced as a whole. */
             routing?: {
                 /** @description Defaults for model calls. */
@@ -4735,10 +5976,21 @@ export interface components {
                  * @description When true, requests cannot override these defaults. A model request that
                  *     sends `provider` or a prefixed model id, a sandbox create that sends
                  *     routing fields in `provider`, and an image create that sends `build_on`
-                 *     all return 403.
+                 *     all return 403. The `x-meadow-format-conversion` header is ignored.
                  * @default false
                  */
                 lock?: boolean;
+                /**
+                 * @description Format conversion for the project's model calls. Left out, which is the
+                 *     default, a provider that does not speak a call's format may serve it
+                 *     through a conversion, except `bedrock`, `vertex` and `azure`. `off` keeps
+                 *     every call in its own format. `on` also converts for `bedrock`, `vertex`
+                 *     and `azure`, whose converted calls have not been checked live. The
+                 *     `x-meadow-format-conversion` header overrides it per call, unless routing
+                 *     is locked. A GET leaves it out when it is not set.
+                 * @enum {string}
+                 */
+                format_conversion?: "on" | "off";
             };
         };
         /** @description The body of `createProject`. `name` is required here. On `updateProject` every field is optional. */
@@ -4929,20 +6181,31 @@ export interface components {
              *     | --- | --- |
              *     | `api_key.created` | A key was minted. |
              *     | `api_key.updated` | A key's name, limits, `limit_action` or `disabled` changed. |
-             *     | `api_key.deleted` | A key was revoked, with every key minted from it. When a person's removal, lower role or lost project access revoked it, or its project was deleted, `details` holds `reason` (`member.removed`, `member.updated`, `access.revoked`, `project_member.removed`, `project.updated` or `project.deleted`) and the `user_id` of the person who minted it. |
+             *     | `api_key.deleted` | A key was revoked, with every key minted from it. When a person's removal, lower role or lost project access revoked it, or its project or the project of a key above it was deleted, `details` holds `reason` (`member.removed`, `member.updated`, `access.revoked`, `project_member.removed`, `project.updated` or `project.deleted`) and the `user_id` of the person who minted it. `reason` `key.parent_revoked` marks a key that an earlier project delete had left live under a revoked key, revoked by Meadow on 2026-12-01. |
              *     | `api_key.rotated` | A key's secret was replaced. `details` holds `grace_period_seconds` when the request sent it. Never a secret. |
              *     | `project.created` | A project was created. |
              *     | `project.updated` | A project's name, routing, webhook address or `restricted` changed, or its webhook secret was rotated. |
              *     | `project_member.added` | A person was added to a project. `resource_id` is their user id. |
              *     | `project_member.removed` | A person was removed from a project. `resource_id` is their user id. |
              *     | `project.deleted` | A project was deleted. |
-             *     | `provider_key.updated` | A vendor credential was stored or replaced. |
-             *     | `provider_key.deleted` | A vendor credential was deleted. |
-             *     | `provider_key.verified` | A stored vendor credential was checked again and the vendor accepted it. |
+             *     | `provider_key.created` | A provider key was stored. `resource_id` is `provider:name` and `project_id` its project, as for every `provider_key` type. |
+             *     | `provider_key.replaced` | A provider key's credential was replaced. |
+             *     | `provider_key.renamed` | A provider key was renamed. `resource_id` has the new name. |
+             *     | `provider_key.enabled`, `provider_key.disabled` | A provider key was turned on or off. |
+             *     | `provider_key.models_changed` | A provider key's `allowed_models` was set or removed. `details.values` has the new list, or null. |
+             *     | `provider_key.reordered` | The order of a provider's keys changed. `resource_id` is the provider for `PUT /v1/provider-keys/{provider}/order`, and `provider:name` for a `PATCH` of `position`. |
+             *     | `provider_key.verified` | A stored provider credential was checked again and the provider accepted it. |
+             *     | `provider_key.copied` | A provider key was copied into the project in `project_id`. Written until 2026-12-01, when copying keys between projects was removed; older entries keep it. |
+             *     | `provider_key.deleted` | A provider key was deleted. |
+             *     | `provider_key.updated` | A `PATCH` of a provider key that changed nothing, or only its projects. Before 2026-12-01, every provider key change but a check and a delete, with a null `project_id`. |
+             *     | `agent_credential.created` | An agent sign-in was stored in the project in `project_id`. `resource_id` is the agent for `codex`, and agent:name for a named sign-in, such as `claude-code:experts`. Never the sign-in. |
+             *     | `agent_credential.replaced` | A project's agent sign-in was replaced. |
+             *     | `agent_credential.deleted` | A project's agent sign-in was deleted. |
              *     | `budget.updated` | A budget was set or replaced. |
              *     | `budget.deleted` | A budget was removed. |
              *     | `invite.created` | An owner invited an address. `details` holds `role`. |
              *     | `invite.revoked` | An owner revoked an open invite. |
+             *     | `invite.resent` | An owner asked Meadow to email an open invite again. |
              *     | `member.updated` | A person's role changed. `details` holds the new `role` and the `previous_role`. |
              *     | `member.removed` | A person was removed, or left. |
              *     | `access.approved` | Meadow's operators approved beta access for the account's first owner: the account was created, or its expired owner invite was renewed. `actor.type` is `system`. `details` holds `email`, `invite_id`, `invite_expires_at` and `renewed`. |
@@ -5061,7 +6324,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            allowed_sandbox_providers?: ("daytona" | "modal")[];
+            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
             /**
              * Format: date-time
              * @description When the key stops working. Must be in the future. Null or left out means it does not expire.
@@ -5069,7 +6332,7 @@ export interface components {
             expires_at?: string | null;
             /** @description The most model requests the key may make in one period: its whole life, or each day, week or month when `limit_reset` is set. Null or left out means no limit. */
             max_requests?: number | null;
-            /** @description The most model tokens, input plus output, the key may use in one period. Null or left out means no limit. A key with this limit must send an output cap on every model request. The check uses an estimate, so one call can pass the limit before later calls are refused. */
+            /** @description The most model tokens, input plus output, the key may use in one period. Null or left out means no limit. A request on a key with this limit that sends no output cap reserves the model's largest output. The check uses an estimate, so one call can pass the limit before later calls are refused. */
             max_tokens?: number | null;
             /**
              * Format: double
@@ -5100,8 +6363,8 @@ export interface components {
              *     refused until the limit resets or is raised above what it was at that
              *     refusal.
              *
-             *     A key with this limit, or under a key with one, must send an output cap on
-             *     every model request. It can only call models Meadow holds a price for at
+             *     A model request with no output cap under this limit holds the model's
+             *     largest output. A key with this limit can only call models Meadow holds a price for at
              *     the provider that serves them: a route that includes any other provider
              *     returns 403 `key_spend_price_unknown`. A sandbox provider with no list
              *     price for the size asked is left out of the route, and a create with no
@@ -5145,6 +6408,33 @@ export interface components {
              * @example 20
              */
             max_sandboxes?: number | null;
+            /**
+             * @description The output token cap Meadow sends on a model call made with this key when
+             *     the call sets none: `max_output_tokens` on Responses, and
+             *     `max_completion_tokens` on Chat Completions (`max_tokens` to `deepseek`,
+             *     which documents only that field). A Chat Completions call converted to
+             *     Messages gets it as `max_tokens`. A call that sets its own cap is sent
+             *     unchanged, also when its cap is larger. Messages calls already require
+             *     `max_tokens`, and Gemini route calls get no default cap. A model stops
+             *     writing at the cap, so a cap set too low cuts long answers short.
+             *
+             *     On a key with a `limit` or `max_tokens`, a call that gets this cap holds
+             *     the price of the cap instead of the model's largest output when every
+             *     provider in its route documents that the cap counts every output token it
+             *     bills: `openai`, `azure` (not a deployment pinned by name), and Anthropic Messages after a conversion
+             *     (`anthropic`, `bedrock`, `vertex`). Any other provider in the route, such
+             *     as `xai`, whose cap leaves out reasoning tokens, or `openrouter`, keeps
+             *     the largest-output hold, and the cap is still sent. A call that is
+             *     cancelled after it is sent is charged its hold, so the cap also bounds
+             *     that charge.
+             *
+             *     It wins over the project's `default_output_cap`. It is not passed down: a
+             *     key minted from this one gets the value sent when it is minted, or none.
+             *     Null or left out, the default, sends the call unchanged, or with the
+             *     project's cap.
+             * @example 20000
+             */
+            default_output_cap?: number | null;
             /**
              * @description When the key's `max_requests`, `max_tokens` and `limit` counters go back to zero. The
              *     name, the values and the clock are OpenRouter's `limit_reset`: `daily` resets
@@ -5213,6 +6503,8 @@ export interface components {
             limit_action?: "stop_sandboxes" | null;
             /** @description The new cap on sandboxes alive at once. Null removes the cap. It cannot be higher than the cap of the key that minted this key. Lowering it below the number alive ends no sandbox: it stops new creates until enough have ended. */
             max_sandboxes?: number | null;
+            /** @description The new output token cap for model calls that set none. Null removes it. See `default_output_cap` on `POST /v1/keys`. A call already running keeps the cap it was sent with. */
+            default_output_cap?: number | null;
             /**
              * @description When the counters reset. Null means no reset. See `limit_reset` on `POST /v1/keys`.
              * @enum {string|null}
@@ -5229,7 +6521,7 @@ export interface components {
             /** @description The new list of model providers, with the rules of `allowed_models` here. Null removes the list. */
             allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek")[] | null;
             /** @description The new list of sandbox providers, with the rules of `allowed_models` here. Null removes the list. */
-            allowed_sandbox_providers?: ("daytona" | "modal")[] | null;
+            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[] | null;
         };
         Key: components["schemas"]["KeyCreate"] & {
             /** @description The key id (`key_...`). Use it to read, update or revoke the key. It is not the secret. */
@@ -5338,8 +6630,8 @@ export interface components {
             previous_secret_expires_at?: string | null;
             /**
              * @description The signed-in person who minted this key in the dashboard. Null for a key
-             *     another key minted. A person with the `member` role sees only the keys
-             *     they minted.
+             *     another key minted. A person with the `member` role changes, rotates and
+             *     revokes only the keys they minted, and reads every key.
              */
             created_by_user_id?: string | null;
         };
@@ -5380,8 +6672,9 @@ export interface components {
         };
         /**
          * @description A person's role in the account. `owner`: everything, and people. `admin`:
-         *     everything except people. `member`: keys without the `admin` scope that they
-         *     minted, stopping sandboxes, deleting images, and every read. `viewer` (shown as
+         *     everything except people. `member`: changing keys without the `admin` scope that
+         *     they minted, stopping sandboxes, deleting images, and every read, every key
+         *     included. `viewer` (shown as
          *     Read-only): every read. The dashboard labels `viewer` "Read-only".
          * @enum {string}
          */
@@ -5421,6 +6714,29 @@ export interface components {
              * @description 7 days after `created_at`.
              */
             expires_at: string;
+            /**
+             * @description The invite email. `sent`: the mail provider took the latest one. `pending`: it
+             *     is being sent, or tried again soon after a failure. `failed`: it was not sent,
+             *     and `email_error` says why. `not_sent`: Meadow sent no email, because this
+             *     server sends none (`email_error` `not_configured`) or the Meadow team made the
+             *     invite (`email_error` null). Invites made before 2026-12-01 are `not_sent`.
+             * @enum {string}
+             */
+            email_status: "sent" | "pending" | "failed" | "not_sent";
+            /**
+             * Format: date-time
+             * @description When the mail provider last took an email for this invite. Null when never.
+             */
+            email_sent_at: string | null;
+            /**
+             * @description Why the email was not sent: `not_configured` (this server sends no email),
+             *     `account_limit` (the account sent 100 invite emails in 24 hours) or
+             *     `send_failed` (the mail provider refused it, it failed 5 times, the address
+             *     had all the invite emails it may get today, or it is on a test domain such as
+             *     `example.com`). Null otherwise. More values may
+             *     come: treat an unknown one as `send_failed`.
+             */
+            email_error: string | null;
         };
         InviteCreate: {
             email: string;
@@ -5483,6 +6799,9 @@ export interface components {
              *       `token_uri` inside `service_account_json` is ignored.
              *     - `daytona`: `{api_key}`, and optionally `organization_id`.
              *     - `modal`: `{token_id, token_secret}`, and optionally `environment`.
+             *     - `e2b`: `{api_key}`, an E2B project API key.
+             *     - `blaxel`: `{api_key, workspace}`, a Blaxel API key and the workspace name.
+             *     - `vercel`: `{token, team_id, project_id}`, a Vercel access token with access to the team, the team id and the id or name of the project that holds the sandboxes.
              *
              *     Any other field returns 400. A string field longer than 8192 bytes returns
              *     400 `parameter_invalid` naming it, before any call to the vendor.
@@ -5498,17 +6817,77 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
-             * @description The projects that may use the credential. A key serves only the projects it
-             *     names. Left out on a new key: the calling API key's project, or the project in
-             *     `x-meadow-project` for a signed-in person, else 400. Left out on a replace: the
-             *     key keeps its projects. Null and an empty list return 400.
+             * @description The project the key belongs to. Left out, a new key belongs to the calling API
+             *     key's project, or to the project in `x-meadow-project` for a signed-in person.
+             *     When one of those is there, `project_id` must be that project. Left out on a
+             *     replace, the key stays in its project.
+             */
+            project_id?: string;
+            /**
+             * @deprecated
+             * @description The older form of `project_id`: a list of one project. Send `project_id`
+             *     instead, and not both. Null, an empty list and a list of more than one
+             *     return 400.
              */
             project_ids?: string[] | null;
         };
         /**
-         * @description A stored vendor credential, without its secret. A model provider holds up to
-         *     10 keys, each with a fixed `id` and a `name`. The keys of one provider are
-         *     tried in `position` order on a model call.
+         * @description A coding agent whose sign-in a project can store. `codex` is the OpenAI Codex CLI. `claude-code` is Anthropic's Claude Code CLI.
+         * @enum {string}
+         */
+        Agent: "codex" | "claude-code";
+        /** @description A project's stored sign-in for one agent, without the sign-in itself. */
+        AgentCredential: {
+            agent: components["schemas"]["Agent"];
+            /**
+             * @description The sign-in's name. A `codex` sign-in is always `default`.
+             * @example experts
+             */
+            name: string;
+            /** @description The project the sign-in belongs to. */
+            project_id: string;
+            /**
+             * @description The last four characters of the Codex refresh token or of the Claude Code token, so you can tell which login is stored.
+             * @example x9Yz
+             */
+            last4: string;
+            /**
+             * Format: date-time
+             * @description When a sandbox create last picked this sign-in. Null for `codex`, and for a sign-in no create has picked.
+             */
+            last_used_at: string | null;
+            /**
+             * @description The person a `claude-code` sign-in belongs to: the signed-in person who stored
+             *     it, or the person who created the key that stored it. Only that person, or a
+             *     key they created, can start a sandbox with it. Null for `codex`, which any key
+             *     of the project with the `sandboxes` scope can use.
+             */
+            created_by_user_id: string | null;
+            /**
+             * Format: date-time
+             * @description When a sign-in with this agent and name was first stored in the project.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the sign-in was last stored or replaced.
+             */
+            updated_at: string;
+        };
+        /** @description Unknown fields return 400. */
+        AgentCredentialPut: {
+            /**
+             * @description The sign-in, as text. For `codex`, the whole content of the `auth.json` file
+             *     that `codex login` wrote after Sign in with ChatGPT. For `claude-code`, the
+             *     token `claude setup-token` printed (`sk-ant-oat...`). Never returned.
+             */
+            credential: string;
+        };
+        /**
+         * @description A stored vendor credential, without its secret. A key belongs to one project. A
+         *     project holds up to 10 keys of each provider, each with a fixed `id` and a
+         *     `name`. A project's keys of one provider are tried in `position` order on a model
+         *     call.
          */
         ProviderKey: {
             provider: components["schemas"]["ProviderSlug"];
@@ -5518,11 +6897,11 @@ export interface components {
              */
             id?: string;
             /**
-             * @description The key's name, unique in its provider: 1 to 64 of `a-z`, `0-9`, `_` and `-`. The key every account had before keys were named is `default`. Name a key in routing as `provider:name`.
+             * @description The key's name, unique among its provider's keys in its project: 1 to 64 of `a-z`, `0-9`, `_` and `-`. Another project may have a key of the same name. The key every account had before keys were named is `default`. Name a key in routing as `provider:name`.
              * @example default
              */
             name?: string;
-            /** @description Where the key comes among its provider's keys, from 1. Keys are tried in this order. The provider-level routes (`PUT`, `DELETE` and `POST .../verify` on `/v1/provider-keys/{provider}`) act on the key at position 1. */
+            /** @description Where the key comes among its provider's keys in its project, from 1. Keys are tried in this order. The provider-level routes (`PUT`, `DELETE` and `POST .../verify` on `/v1/provider-keys/{provider}`) act on the key at position 1. */
             position?: number;
             /** @description A disabled key serves no call. */
             disabled?: boolean;
@@ -5530,7 +6909,15 @@ export interface components {
             allowed_models?: string[] | null;
             /** @description The last four characters of the stored key (for `modal`, of the token id). */
             last4?: string;
-            /** @description The projects that may use the credential. A key serves only the projects it names, and a project made later is not added. An empty list means no project may use it: every project it named has been deleted. Add projects with `PATCH .../keys/{name}` to use it again. Null is a key stored before 2026-12-01 that every project may use; the next migration turns it into a list. */
+            /**
+             * @description The project the key belongs to. Only that project's calls and sandboxes use it. Null for a key whose project was deleted, which nothing uses.
+             * @example prj_000057e9
+             */
+            project_id?: string | null;
+            /**
+             * @deprecated
+             * @description The older form of `project_id`, kept for one release: the key's project as a list of one. An empty list is a key whose project was deleted. Keys that served several projects before 2026-12-01 were split into one key per project, with the same credential.
+             */
             project_ids?: string[] | null;
             /**
              * Format: date-time
@@ -5554,7 +6941,12 @@ export interface components {
             credentials: {
                 [key: string]: unknown;
             };
-            /** @description The projects that may use the key. Left out on a new key: the calling API key's project, or the project in `x-meadow-project`, else 400. Left out on a replace: the key keeps its projects. Null and an empty list return 400. */
+            /** @description The project the key belongs to, as on `PUT /v1/provider-keys/{provider}`. */
+            project_id?: string;
+            /**
+             * @deprecated
+             * @description The older form of `project_id`, a list of one. Send one of the two.
+             */
             project_ids?: string[] | null;
             /** @description The models the key may serve. Null means every model. Left out keeps the value on a replace and means every model on a create. */
             allowed_models?: string[] | null;
@@ -5568,11 +6960,31 @@ export interface components {
             /** @description A new name. Routing keeps working, since projects store the key's id. */
             name?: string;
             disabled?: boolean;
-            /** @description The projects that may use the key, replacing the ones it has. Null and an empty list return 400. */
+            /**
+             * @deprecated
+             * @description Accepted only as the key's own project, for clients written before `project_id`. A key cannot move between projects: add a key in the other project instead. Null, an empty list, another project and more than one project return 400.
+             */
             project_ids?: string[] | null;
             /** @description Null lets the key serve every model. */
             allowed_models?: string[] | null;
             position?: number;
+        };
+        ModalEnvironmentsRequest: {
+            /** @description The Modal token id, `ak-...`. */
+            token_id: string;
+            /** @description The Modal token secret, `as-...`. */
+            token_secret: string;
+        };
+        ModalEnvironment: {
+            /** @description The environment name, as a `modal` key's `environment` takes it. */
+            name: string;
+            /** @description True for the workspace's default environment. */
+            default: boolean;
+            /**
+             * @description The token's role in the environment, as Modal reports it. Left out when Modal sends none. Creating sandboxes needs `contributor`.
+             * @enum {string}
+             */
+            role?: "contributor" | "viewer" | "custom";
         };
         ProviderKeyOrder: {
             /** @description Every key name of the provider, once each, in the order to try them. */
@@ -5580,7 +6992,7 @@ export interface components {
         };
         /**
          * @description What Meadow remembers about recent sandbox creates on this provider with this
-         *     account's key. Present for `daytona` and `modal` only. It is a circuit breaker.
+         *     account's key. Present for sandbox providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`) only. It is a circuit breaker.
          *     `closed`: the provider is tried in its usual place. `open`: it failed lately, so a
          *     create with another provider in its route tries the other one first, until
          *     `retry_at`. `half_open`: one create is trying it again, and that create's result
@@ -5870,6 +7282,40 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /**
+         * @description The request is malformed, or the sandbox's provider lacks a capability the call
+         *     needs. In the second case `code` is `unsupported` and `details.capability`
+         *     names the capability. `GET /v1/providers` lists what each provider can do.
+         */
+        Unsupported: {
+            headers: {
+                "x-request-id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No such resource in the key's project, or the route is not available yet. */
+        ResourceNotFound: {
+            headers: {
+                "x-request-id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request is valid and the current state refuses it. */
+        Conflict: {
+            headers: {
+                "x-request-id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
     parameters: {
         /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
@@ -6040,7 +7486,8 @@ export interface operations {
         responses: {
             /**
              * @description Accepted. Without `wait` the sandbox is `creating`. With `wait=true` it is
-             *     usually `running` or `failed`.
+             *     usually `running` or `failed`. With `count` above 1 the body is a batch, one
+             *     entry per copy.
              */
             202: {
                 headers: {
@@ -6049,7 +7496,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Sandbox"];
+                    "application/json": components["schemas"]["Sandbox"] | components["schemas"]["SandboxBatch"];
                 };
             };
             /** @description The request breaks a rule. The message names the field. Fix it and send it again. */
@@ -6829,6 +8276,530 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    pauseSandbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox, with `status` `paused`. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            400: components["responses"]["Unsupported"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["SandboxNotFound"];
+            409: components["responses"]["SandboxNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["SandboxProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    resumeSandbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox, with `status` `running`. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            400: components["responses"]["Unsupported"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["SandboxNotFound"];
+            409: components["responses"]["SandboxNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["SandboxProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createSnapshot: {
+        parameters: {
+            query?: {
+                /** @description Hold the request until the snapshot is `ready` or `failed`, for up to `wait_timeout_seconds`. */
+                wait?: boolean;
+                /** @description How long `wait=true` holds the request, from 1 to 1800 seconds. */
+                wait_timeout_seconds?: number;
+            };
+            header?: {
+                /**
+                 * @description Makes a retry safe. A repeat with the same key and the same body returns the
+                 *     result of the first call instead of starting again. The same key with a
+                 *     different body returns 409. On `POST /v1/keys`, `POST /v1/projects` and
+                 *     `POST /v1/images` a value is scoped to the API key that sent it: another key
+                 *     that sends the same value starts its own request. The sandbox and exec
+                 *     routes scope it to the API key too. On the exec route the header only has an
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
+                 *     long a value is kept.
+                 *
+                 *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
+                 *     or the header sent twice, returns 400. A UUID works well.
+                 * @example 00000000-0000-0000-0000-000000007779
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SnapshotCreate"];
+            };
+        };
+        responses: {
+            /** @description The snapshot, `ready`. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            /** @description The snapshot, still `creating`. */
+            202: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            400: components["responses"]["Unsupported"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["SandboxNotFound"];
+            409: components["responses"]["SandboxNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["SandboxProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getDesktopScreen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A PNG image. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            400: components["responses"]["Unsupported"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["SandboxNotFound"];
+            409: components["responses"]["SandboxNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["SandboxProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    sendDesktopInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopInput"];
+            };
+        };
+        responses: {
+            /** @description Sent. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Unsupported"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["SandboxNotFound"];
+            409: components["responses"]["SandboxNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["SandboxProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSnapshots: {
+        parameters: {
+            query?: {
+                /** @description Page size, from 1 to 200. A value outside that range returns 400. */
+                limit?: number;
+                /** @description The `next_cursor` of the previous page. Leave out for the first page. A value Meadow did not issue returns 400. */
+                cursor?: string;
+                /** @description Only the snapshots taken of this sandbox. */
+                sandbox_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of snapshots. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotList"];
+                };
+            };
+            400: components["responses"]["BadListQuery"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The snapshot `id` returned by `POST /v1/sandboxes/{sandbox_id}/snapshot`. */
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The snapshot. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The snapshot `id` returned by `POST /v1/sandboxes/{sandbox_id}/snapshot`. */
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted in Meadow, and a copy may remain at the provider. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            /** @description The provider delete is still under way. */
+            202: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            /** @description Deleted at the provider. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listVolumes: {
+        parameters: {
+            query?: {
+                /** @description Page size, from 1 to 200. A value outside that range returns 400. */
+                limit?: number;
+                /** @description The `next_cursor` of the previous page. Leave out for the first page. A value Meadow did not issue returns 400. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of volumes. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeList"];
+                };
+            };
+            400: components["responses"]["BadListQuery"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createVolume: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Makes a retry safe. A repeat with the same key and the same body returns the
+                 *     result of the first call instead of starting again. The same key with a
+                 *     different body returns 409. On `POST /v1/keys`, `POST /v1/projects` and
+                 *     `POST /v1/images` a value is scoped to the API key that sent it: another key
+                 *     that sends the same value starts its own request. The sandbox and exec
+                 *     routes scope it to the API key too. On the exec route the header only has an
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
+                 *     long a value is kept.
+                 *
+                 *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
+                 *     or the header sent twice, returns 400. A UUID works well.
+                 * @example 00000000-0000-0000-0000-000000007779
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumeCreate"];
+            };
+        };
+        responses: {
+            /** @description The volume. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Volume"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            409: components["responses"]["IdempotencyConflict"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getVolume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume `id` returned by `POST /v1/volumes`. */
+                volume_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The volume. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Volume"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteVolume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume `id` returned by `POST /v1/volumes`. */
+                volume_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider delete is still under way. */
+            202: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Volume"];
+                };
+            };
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The providers and the capability names. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     listImages: {
         parameters: {
             query?: {
@@ -6880,7 +8851,7 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description When `true`, hold the request until every build started by this call is `ready` or `failed`, or until `wait_timeout_seconds` passes.
+                 * @description When `true`, hold the request until every build started by this call is `ready` or `failed`, or until `wait_timeout_seconds` passes. A registration starts no build and answers at once.
                  * @example true
                  */
                 wait?: boolean;
@@ -6920,7 +8891,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description An image with this Dockerfile and build context already exists. Nothing was built. */
+            /** @description An image with this Dockerfile and build context already exists, or the images in `builds` were registered. Nothing was built. */
             200: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -8139,6 +10110,277 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The key still has sandboxes starting, running or stopping on it (`provider_key_in_use`). */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored sign-ins, without secrets. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Always `list`.
+                         * @enum {string}
+                         */
+                        object: "list";
+                        /** @description Always false. This list is not paged. */
+                        has_more: boolean;
+                        /** @description One entry per stored sign-in. */
+                        data: components["schemas"]["AgentCredential"][];
+                    };
+                };
+            };
+            /** @description A signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent the sign-in is for.
+                 * @example codex
+                 */
+                agent: components["schemas"]["Agent"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentCredentialPut"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCredential"];
+                };
+            };
+            /** @description The agent is unknown, `credential` is missing or is not a sign-in for that agent, the project already has 20 `claude-code` sign-ins (`agent_sign_in_limit_reached`), or a signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["ProjectNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent the sign-in is for.
+                 * @example codex
+                 */
+                agent: components["schemas"]["Agent"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent is unknown, or a signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description The project stores no sign-in for this agent. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putNamedAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent the sign-in is for.
+                 * @example claude-code
+                 */
+                agent: components["schemas"]["Agent"];
+                /**
+                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`. A `codex` sign-in is
+                 *     always named `default`.
+                 * @example experts
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentCredentialPut"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCredential"];
+                };
+            };
+            /** @description The agent or name is not valid, `credential` is missing or is not a sign-in for that agent, the project already has 20 sign-ins for the agent, or a signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description The key lacks the `admin` scope or the person the `admin` role (`ForbiddenAdmin`), the key has no person behind it, or the name holds another person's sign-in (`agent_sign_in_not_yours`). */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["ProjectNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteNamedAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent the sign-in is for.
+                 * @example claude-code
+                 */
+                agent: components["schemas"]["Agent"];
+                /**
+                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`. A `codex` sign-in is
+                 *     always named `default`.
+                 * @example experts
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent or name is not valid, or a signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description The project stores no sign-in with this name for the agent. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -8635,6 +10877,37 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    resendInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invite `id`. */
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invite, with the result of the new email. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invite"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     acceptInvite: {
         parameters: {
             query?: never;
@@ -8779,6 +11052,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -8912,6 +11186,48 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listModalEnvironments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description At most 1 MiB. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModalEnvironmentsRequest"];
+            };
+        };
+        responses: {
+            /** @description The environments Modal lists for the token. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Always `list`.
+                         * @enum {string}
+                         */
+                        object: "list";
+                        /** @description Always false. This list is not paged. */
+                        has_more: boolean;
+                        data: components["schemas"]["ModalEnvironment"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     getPricing: {
         parameters: {
             query?: never;
@@ -8939,12 +11255,12 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Start of the range, included. A UTC date or an RFC 3339 time. Defaults to 7 days before `to`.
+                 * @description Start of the range, included. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to 7 days before `to`; when that falls before year 0000 the call returns 400 on `to`.
                  * @example 2026-11-18
                  */
                 from?: string;
                 /**
-                 * @description End of the range, excluded. A UTC date or an RFC 3339 time. Defaults to now.
+                 * @description End of the range, excluded. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to now.
                  * @example 2026-11-25
                  */
                 to?: string;
@@ -9006,12 +11322,12 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Start of the range, included. A UTC date or an RFC 3339 time. Defaults to 24 hours before `to`.
+                 * @description Start of the range, included. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to 24 hours before `to`; when that falls before year 0000 the call returns 400 on `to`.
                  * @example 2026-01-01T00:28:00Z
                  */
                 from?: string;
                 /**
-                 * @description End of the range, excluded. A UTC date or an RFC 3339 time. Defaults to now.
+                 * @description End of the range, excluded. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to now.
                  * @example 2026-01-01T00:34:00Z
                  */
                 to?: string;
