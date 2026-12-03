@@ -115,6 +115,40 @@ describe("sandboxes.create", () => {
     assert.ok(err.message.endsWith("modal: token [redacted]\\u000aleaked"), err.message);
   });
 
+  it("redacts what the create sent from every shown field of a SandboxFailedError", async () => {
+    const secret = "env-value-sent-by-the-caller-0001";
+    const attempts = [{ provider: "daytona", outcome: "error", detail: `start failed with TOKEN=${secret}` }];
+    const body = failed({ attempts, failure_reason: `reason ${secret}` });
+    const { fetch } = scripted(reply(202, body));
+    const err = await client(fetch).sandboxes.create({ env: { TOKEN: secret } }).catch((e: unknown) => e);
+    assert.ok(err instanceof SandboxFailedError);
+    for (const shown of [err.message, String(err), err.code ?? "", err.sandboxId ?? "", err.requestID ?? "", JSON.stringify(err)]) {
+      assert.ok(!shown.includes(secret), shown);
+    }
+    assert.match(err.message, /daytona: start failed with TOKEN=\[redacted\]$/);
+
+    const batch = { object: "list", data: [{ index: 0, sandbox: null, error: { type: "provider_error", code: "error", message: `refused ${secret}` } }] };
+    const second = scripted(reply(202, batch));
+    const batchErr = await client(second.fetch).sandboxes.createBatch({ count: 1, env: { TOKEN: secret } }).catch((e: unknown) => e);
+    assert.ok(batchErr instanceof SandboxFailedError);
+    assert.ok(!batchErr.message.includes(secret), batchErr.message);
+  });
+
+  it("a Sandbox's waitRunning redacts what its create sent, and Sandboxes.waitRunning the client's key", async () => {
+    const secret = "env-value-sent-by-the-caller-0002";
+    const key = "mdw_test_0000000000000000";
+    const attempts = [{ provider: "daytona", outcome: "error", detail: `died with ${secret} and ${key}` }];
+    const { fetch } = scripted(reply(202, { ...running, status: "creating" }), reply(200, failed({ attempts })), reply(200, failed({ attempts })));
+    const c = client(fetch);
+    const sandbox = await c.sandboxes.create({ env: { TOKEN: secret } });
+    const err = await sandbox.waitRunning({ interval: 1 }).catch((e: unknown) => e);
+    assert.ok(err instanceof SandboxFailedError);
+    assert.ok(!err.message.includes(secret) && !err.message.includes(key), err.message);
+    const plain = await c.sandboxes.waitRunning(ID, { interval: 1 }).catch((e: unknown) => e);
+    assert.ok(plain instanceof SandboxFailedError);
+    assert.ok(!plain.message.includes(key), plain.message);
+  });
+
   it("a 400 no_eligible_provider carries the code, the details and the request id", async () => {
     const body = recorded["no_eligible_provider"]!;
     const { fetch } = scripted(reply(400, body, rid("req_000000000000000000000f01")));

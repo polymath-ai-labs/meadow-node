@@ -1,6 +1,6 @@
 import { bufferedBytes } from "../body.js";
 import { type Core, type RequestOptions, type WithRequestID, requestIDOf, withRequestID } from "../core.js";
-import { NotFoundError, sandboxFailedError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
+import { NotFoundError, SandboxFailedError, sandboxFailedError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
 import { ExecStream } from "../exec-stream.js";
 import { pathId, pathPort, pathSegment } from "../ids.js";
 import { cursorList, type PagePromise, withCursor } from "../pagination.js";
@@ -57,6 +57,12 @@ export interface FileOptions extends RequestOptions {
  * does not know, polls again.
  */
 const NOT_RUNNING_STATUSES: ReadonlySet<string> = new Set(["paused", "terminating", "terminated"]);
+
+/**
+ * The strings the create of a sandbox sent, so a `SandboxFailedError` from
+ * `sandbox.waitRunning()` redacts them too. Held only as long as the sandbox.
+ */
+const createSecrets = new WeakMap<Sandbox, readonly string[]>();
 
 /** Whether the API answered a create with a batch (`object: "list"`) instead of one sandbox. */
 function isBatch(body: unknown): body is SandboxBatch {
@@ -126,11 +132,14 @@ export class Sandboxes {
     // `count` makes a batch, which createBatch handles; one copy is the default.
     const { wait, wait_timeout_seconds, count: _batchOnly, ...body } = params as SandboxCreateParams & { count?: unknown };
     void _batchOnly;
+    const secrets = this.#createSecrets(body, options);
     const data = await this.#post(body, wait, wait_timeout_seconds, options);
     const sandbox = isBatch(data) ? data.data[0]?.sandbox : data;
-    if (!sandbox) throw sandboxFailedError({ requestID: requestIDOf(data), ...(isBatch(data) && { error: data.data[0]?.error, index: 0 }) });
-    if (sandbox.status === "failed") throw sandboxFailedError({ sandbox, requestID: requestIDOf(data) });
-    return new Sandbox(this, sandbox, requestIDOf(data));
+    if (!sandbox) throw sandboxFailedError({ requestID: requestIDOf(data), secrets, ...(isBatch(data) && { error: data.data[0]?.error, index: 0 }) });
+    if (sandbox.status === "failed") throw sandboxFailedError({ sandbox, requestID: requestIDOf(data), secrets });
+    const out = new Sandbox(this, sandbox, requestIDOf(data));
+    createSecrets.set(out, secrets);
+    return out;
   }
 
   /**
@@ -156,6 +165,7 @@ export class Sandboxes {
    */
   async createBatch(params: SandboxBatchCreateParams, options: RequestOptions = {}): Promise<WithRequestID<Sandbox[]>> {
     const { wait, wait_timeout_seconds, ...body } = params;
+    const secrets = this.#createSecrets(body, options);
     const data = await this.#post(body, wait, wait_timeout_seconds, options);
     const requestID = requestIDOf(data);
     // `count: 1` answers with one sandbox, not a batch.
@@ -170,11 +180,18 @@ export class Sandboxes {
         requestID,
         startedSandboxIds: started,
         items,
+        secrets,
       });
     }
     const out = items.map((item) => new Sandbox(this, item.sandbox!, requestID));
+    for (const sandbox of out) createSecrets.set(sandbox, secrets);
     Object.defineProperty(out, "_request_id", { value: requestID, enumerable: false, writable: false, configurable: true });
     return out as WithRequestID<Sandbox[]>;
+  }
+
+  /** The client's credential and every string of 8 or more characters a create sends, for a `SandboxFailedError`. */
+  #createSecrets(body: object, options: RequestOptions): string[] {
+    return this.#core.sentSecrets(`${this.#core.baseURL}/v1/sandboxes`, body, options);
   }
 
   /** Sends `POST /v1/sandboxes` for `create` and `createBatch`. */
@@ -724,6 +741,8 @@ export class Sandboxes {
    * @throws {APIUserAbortError} When `signal` aborts.
    */
   async waitRunning(sandboxId: string, options: WaitOptions = {}): Promise<Sandbox> {
+    // The client's credential and header values, redacted from a SandboxFailedError.
+    const secrets = this.#core.sentSecrets(this.#core.baseURL, undefined, options);
     const sandbox = await poll({
       core: this.#core,
       options,
@@ -734,7 +753,7 @@ export class Sandboxes {
       done: (s) => {
         const status: string = s.status;
         if (status === "running") return true;
-        if (status === "failed") throw sandboxFailedError({ sandbox: s, requestID: requestIDOf(s) });
+        if (status === "failed") throw sandboxFailedError({ sandbox: s, requestID: requestIDOf(s), secrets });
         if (NOT_RUNNING_STATUSES.has(status)) throw sandboxStateError(status, s.failure_reason);
         return false;
       },
@@ -890,9 +909,22 @@ export class Sandbox implements AsyncDisposable {
     return this;
   }
 
-  /** Polls until the sandbox is `running`, then updates these fields. See `Sandboxes.waitRunning`. */
+  /**
+   * Polls until the sandbox is `running`, then updates these fields. See
+   * `Sandboxes.waitRunning`. A `SandboxFailedError` also redacts what the
+   * create of this sandbox sent, such as its `env` values.
+   */
   async waitRunning(options?: WaitOptions): Promise<this> {
-    const latest = await this.#sandboxes.waitRunning(this.id, options);
+    let latest: Sandbox;
+    try {
+      latest = await this.#sandboxes.waitRunning(this.id, options);
+    } catch (err) {
+      const sent = createSecrets.get(this);
+      if (err instanceof SandboxFailedError && sent) {
+        throw sandboxFailedError({ sandbox: err.sandbox, requestID: err.requestID, secrets: sent });
+      }
+      throw err;
+    }
     copyFields(this, latest.toJSON(), latest._request_id);
     return this;
   }

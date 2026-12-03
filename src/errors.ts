@@ -508,8 +508,11 @@ function attemptText(attempt: unknown): string | undefined {
  * `String(err)` reads `SandboxFailedError: sandbox sbx_... failed:
  * image_pull_failed (request id req_...): daytona: <attempt detail>`.
  * `sandboxId`, `code`, `requestID` and the text are sanitized like the
- * fields of `APIStatusError`; `attempts`, `sandbox` and `items` are the raw
- * values, not enumerable.
+ * fields of `APIStatusError`: the client's credential, every string of 8 or
+ * more characters the create sent (such as `env` values and a registry
+ * password) and anything shaped like a key become `[redacted]`. `attempts`,
+ * `sandbox` and `items` are the raw values, not sanitized and not
+ * enumerable.
  *
  * After a batch create, `startedSandboxIds` lists the copies that did start
  * (any copy not `failed`). They run, and cost money, until they end: delete
@@ -544,7 +547,8 @@ export class SandboxFailedError extends MeadowError {
 
   /**
    * @param failure - The failed `sandbox`, or the batch copy's `error`, the
-   *   request id, and for a batch the copies and the started ids.
+   *   request id, for a batch the copies and the started ids, and `secrets`,
+   *   the strings the request sent, redacted from every shown field.
    */
   constructor(failure: {
     sandbox?: SandboxBody | null | undefined;
@@ -553,11 +557,13 @@ export class SandboxFailedError extends MeadowError {
     requestID?: string | null | undefined;
     startedSandboxIds?: string[];
     items?: BatchItem[];
+    secrets?: readonly string[];
   }) {
+    const secrets = failure.secrets ?? [];
     const sandbox = failure.sandbox ?? undefined;
-    const sandboxId = sanitizeField(sandbox?.id, MAX_FIELD_CHARS);
-    const code = sanitizeField(sandbox?.failure_reason ?? failure.error?.code, MAX_FIELD_CHARS);
-    const requestID = sanitizeField(failure.requestID ?? undefined, MAX_FIELD_CHARS);
+    const sandboxId = sanitizeField(sandbox?.id, MAX_FIELD_CHARS, secrets);
+    const code = sanitizeField(sandbox?.failure_reason ?? failure.error?.code, MAX_FIELD_CHARS, secrets);
+    const requestID = sanitizeField(failure.requestID ?? undefined, MAX_FIELD_CHARS, secrets);
     const attempts = Array.isArray(sandbox?.attempts) ? sandbox.attempts : [];
     const who = sandboxId ? `sandbox ${sandboxId}` : failure.index !== undefined ? `sandbox copy ${failure.index}` : "sandbox";
     let head = `${who} failed`;
@@ -565,12 +571,12 @@ export class SandboxFailedError extends MeadowError {
     if (requestID) head += ` (request id ${requestID})`;
     const detail = attempts.map(attemptText).filter((t): t is string => t !== undefined);
     if (detail.length === 0 && typeof failure.error?.message === "string") detail.push(failure.error.message);
-    const tail = sanitize(detail.join("; "));
+    const tail = sanitize(detail.join("; "), secrets);
     super(tail ? `${head}: ${tail}` : head);
     this.sandboxId = sandboxId;
     this.code = code;
     this.requestID = requestID;
-    this.startedSandboxIds = failure.startedSandboxIds ?? [];
+    this.startedSandboxIds = (failure.startedSandboxIds ?? []).map((id) => sanitizeField(id, MAX_FIELD_CHARS, secrets) ?? "");
     defineHidden(this, "attempts", attempts);
     defineHidden(this, "sandbox", sandbox);
     defineHidden(this, "items", failure.items);
