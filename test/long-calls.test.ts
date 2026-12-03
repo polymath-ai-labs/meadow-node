@@ -71,6 +71,34 @@ describe("a call longer than the global dispatcher's own limits", () => {
     assert.deepEqual(events, ["stdout", "exit"]);
   });
 
+  it("waits for a blocking exec's answer past the dispatcher's header limit and a shorter client timeout", async () => {
+    server = await rawServer((socket) => {
+      setTimeout(() => json(socket, '{"exit_code":0,"stdout":"done\\n","stderr":"","timed_out":false}'), SERVER_WAIT_MS);
+    });
+    // The client's own timeout is shorter than the server's wait; exec still waits timeout_seconds plus 30 seconds.
+    const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: RUNTIME_LIMIT_MS });
+    const result = await c.sandboxes.exec("sbx_0000000000000000000000a1", "sleep 610; echo done");
+    assert.equal(result.exit_code, 0);
+    assert.equal(result.stdout, "done\n");
+  });
+
+  it("does not cut a quiet command stream that sends only keepalive comments, past the client timeout", async () => {
+    server = await rawServer((socket) => {
+      socket.write("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n");
+      const chunk = (text: string) => `${Buffer.byteLength(text).toString(16)}\r\n${text}\r\n`;
+      const keepalive = setInterval(() => socket.write(chunk(": keepalive\n\n")), 100);
+      setTimeout(() => {
+        clearInterval(keepalive);
+        socket.end(`${chunk('event: stdout\ndata: "done\\n"\n\n')}${chunk('event: exit\ndata: {"exit_code":0}\n\n')}0\r\n\r\n`);
+      }, SERVER_WAIT_MS);
+    });
+    const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: RUNTIME_LIMIT_MS * 3 });
+    const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "sleep 610; echo done");
+    const events: string[] = [];
+    for await (const event of stream) events.push(event.event === "stdout" ? event.data : event.event);
+    assert.deepEqual(events, ["done\n", "exit"]);
+  });
+
   it("keeps the dispatcher's body limit on a download stream, so a dead connection still ends", async () => {
     server = await rawServer((socket) => {
       socket.write("HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n");
@@ -135,6 +163,35 @@ describe("a global dispatcher the program installed", () => {
       assert.equal(seen.length, 1);
       const { headersTimeout } = seen[0]!;
       assert.ok(typeof headersTimeout === "number" && headersTimeout > 630_000 && headersTimeout <= 631_000, String(headersTimeout));
+    });
+
+    it("gives a blocking exec its timeout_seconds plus 30, with no upper clamp, even on a client with a 90 second timeout", async () => {
+      server = await rawServer((socket) => json(socket, '{"exit_code":0,"stdout":"","stderr":"","timed_out":false}'));
+      const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: 90_000 });
+      await c.sandboxes.exec("sbx_0000000000000000000000a1", "true", { timeout_seconds: 3600 });
+      const { headersTimeout, bodyTimeout } = seen[0]!;
+      assert.ok(typeof headersTimeout === "number" && headersTimeout > 3_630_000 && headersTimeout <= 3_631_000, String(headersTimeout));
+      assert.equal(bodyTimeout, headersTimeout);
+    });
+
+    it("gives a blocking exec 630 seconds on a client with a 90 second timeout", async () => {
+      server = await rawServer((socket) => json(socket, '{"exit_code":0,"stdout":"","stderr":"","timed_out":false}'));
+      const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: 90_000 });
+      await c.sandboxes.exec("sbx_0000000000000000000000a1", "true");
+      const { headersTimeout } = seen[0]!;
+      assert.ok(typeof headersTimeout === "number" && headersTimeout > 630_000 && headersTimeout <= 631_000, String(headersTimeout));
+    });
+
+    it("gives a streamed command no total deadline, and a pause limit of timeout_seconds plus 30 between chunks", async () => {
+      server = await rawServer((socket) => {
+        const exit = 'event: exit\ndata: {"exit_code":0}\n\n';
+        socket.end(`HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: ${Buffer.byteLength(exit)}\r\nconnection: close\r\n\r\n${exit}`);
+      });
+      const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: 90_000 });
+      const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "true");
+      for await (const event of stream) void event;
+      const { bodyTimeout } = seen[0]!;
+      assert.ok(typeof bodyTimeout === "number" && bodyTimeout > 630_000 && bodyTimeout <= 631_000, String(bodyTimeout));
     });
   });
 
