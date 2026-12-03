@@ -952,10 +952,7 @@ export interface paths {
         };
         /**
          * List volumes
-         * @description Not available yet: this route answers 404 `not_found` until volumes ship. See
-         *     Known limits.
-         *
-         *     Returns the volumes of the key's project, newest first.
+         * @description Returns the volumes of the key's project, newest first.
          *
          *     Scope: `sandboxes`.
          */
@@ -963,10 +960,7 @@ export interface paths {
         put?: never;
         /**
          * Create a volume
-         * @description Not available yet: this route answers 404 `not_found` until volumes ship. See
-         *     Known limits.
-         *
-         *     Makes a named volume for files that outlive a sandbox. It belongs to no provider
+         * @description Makes a named volume for files that outlive a sandbox. It belongs to no provider
          *     at first (`status` `unbound`). The first create that mounts it, with `volumes` on
          *     `POST /v1/sandboxes`, binds it to one provider and key before any sandbox
          *     starts. From then on it mounts only there. Names are unique in the project among
@@ -993,10 +987,7 @@ export interface paths {
         };
         /**
          * Get a volume
-         * @description Not available yet: this route answers 404 `not_found` until volumes ship. See
-         *     Known limits.
-         *
-         *     Returns the volume. An unknown or deleted volume returns 404, except a deleted
+         * @description Returns the volume. An unknown or deleted volume returns 404, except a deleted
          *     one with `vendor_copies_may_remain`.
          *
          *     Scope: `sandboxes`.
@@ -1006,10 +997,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a volume
-         * @description Not available yet: this route answers 404 `not_found` until volumes ship. See
-         *     Known limits.
-         *
-         *     Deletes the volume and its files at the provider.
+         * @description Deletes the volume and its files at the provider.
          *
          *     - 204: deleted, or it was never bound to a provider.
          *     - 202: the provider delete is still under way. The body is the volume with
@@ -1058,7 +1046,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A sandbox provider, `daytona`, `modal` or `e2b`. */
+                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`. */
                 provider: string;
             };
             cookie?: never;
@@ -1856,7 +1844,7 @@ export interface paths {
          *     project sees every key of the projects they may see, each with its
          *     `project_id`.
          *
-         *     A `daytona`, `modal` or `e2b` entry also carries `sandbox_health`: whether recent
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` entry also carries `sandbox_health`: whether recent
          *     sandbox creates on that provider failed, and whether Meadow is trying it last
          *     for now. It is read-only.
          *
@@ -1905,6 +1893,8 @@ export interface paths {
          *     | `daytona` | `api_key`, and optionally `organization_id` |
          *     | `modal` | `token_id`, `token_secret`, and optionally `environment` |
          *     | `e2b` | `api_key` (an E2B project API key; the key selects the project) |
+         *     | `blaxel` | `api_key`, `workspace` (a Blaxel API key and the name of the workspace it reaches) |
+         *     | `vercel` | `token`, `team_id`, `project_id` (a Vercel access token with access to the team, and the project that holds the sandboxes) |
          *
          *     Rules:
          *
@@ -1969,7 +1959,7 @@ export interface paths {
          *     keys stay and move up. Model calls and new sandboxes stop using that key at
          *     once.
          *
-         *     A `daytona`, `modal` or `e2b` key that still has sandboxes starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` key that still has sandboxes starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many. Disable the key instead (`PATCH
          *     /v1/provider-keys/{provider}/keys/{name}` with `{"disabled": true}`): no new
@@ -2735,7 +2725,7 @@ export interface paths {
          *     position. Model calls stop using it at once. Project routing that names it
          *     skips it.
          *
-         *     A `daytona`, `modal` or `e2b` key that still has sandboxes starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` key that still has sandboxes starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many and suggests disabling the key instead
          *     (`PATCH` with `{"disabled": true}`), which stops new sandboxes and leaves the
@@ -4261,10 +4251,10 @@ export interface components {
         /**
          * @description The name of a vendor. Model providers and sandbox providers share one list.
          *     Model providers: `anthropic`, `openai`, `google`, `xai`, `azure`, `bedrock`,
-         *     `vertex`, `openrouter`, `fireworks`, `deepseek`. Sandbox providers: `daytona`, `modal`, `e2b`.
+         *     `vertex`, `openrouter`, `fireworks`, `deepseek`. Sandbox providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`.
          * @enum {string}
          */
-        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "daytona" | "modal" | "e2b";
+        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
         /**
          * @description A model provider (`anthropic`), or one stored key of it written
          *     `provider:key` (`anthropic:batch`), where `key` is the key's name. A provider
@@ -4544,7 +4534,7 @@ export interface components {
              *     in the route's `excluded` with reason `ignored`. A project's
              *     `routing.sandboxes` does not take it and returns 400.
              */
-            ignore?: ("daytona" | "modal" | "e2b")[];
+            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
             /**
              * @description Order the providers by a measure instead of by `order`. The values are
              *     OpenRouter's (https://openrouter.ai/docs/guides/routing/provider-selection.md).
@@ -4843,7 +4833,7 @@ export interface components {
         /** @description One sandbox provider, with each way it can run a sandbox. */
         Provider: {
             /**
-             * @description The provider, `daytona`, `modal` or `e2b`.
+             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`.
              * @example modal
              */
             id: string;
@@ -5030,7 +5020,7 @@ export interface components {
              * @description Providers to build on now. Default is every provider in the project's sandbox
              *     order that the account has a key for. Returns 403 on a locked project.
              */
-            build_on?: ("daytona" | "modal" | "e2b")[];
+            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
             /**
              * @description Register images that already exist at the providers, in place of
              *     `dockerfile`. One entry per provider. Each provider must have a usable key in
@@ -5045,7 +5035,7 @@ export interface components {
              * @description The provider that holds the image.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /**
              * @description The provider's name or id for the image: a Daytona snapshot name or id, or a
              *     Modal image id (`im-...`). The provider must report it ready. The build
@@ -5062,7 +5052,7 @@ export interface components {
              * @description The provider this build is for.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /**
              * @description `building` until the provider finishes. `ready` means sandboxes can start from it on this provider. `failed` carries the reason in `error`.
              * @enum {string}
@@ -5162,7 +5152,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b")[];
+            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
             /** @description The label given at create. Null when none was given. */
             name?: string | null;
             /** @description Hash of the Dockerfile text and build context, or of the registered references. Two images with the same hash in one project are the same image. */
@@ -5393,10 +5383,7 @@ export interface components {
              */
             isolation?: "container" | "gvisor" | "vm";
             /**
-             * @description Not available yet: a request with this field returns 400 `parameter_invalid`
-             *     until it ships. See Known limits.
-             *
-             *     Volumes to mount, at most 8. A volume bound to a provider keeps the create on
+             * @description Volumes to mount, at most 8. A volume bound to a provider keeps the create on
              *     that provider and key. Every unbound volume in the request is bound to one
              *     provider and key, the one the create picks, in one step before any sandbox
              *     starts, so every copy of a `count` batch mounts the same volumes. A volume
@@ -5532,7 +5519,7 @@ export interface components {
              */
             failure_reason?: null | "all_providers_failed" | "image_pull_failed" | "build_failed" | "timeout" | "provider_lost" | "internal";
             /** @description The provider hosting the sandbox. Null until one accepts it. */
-            provider?: ("daytona" | "modal" | "e2b") | null;
+            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel") | null;
             /** @description The vendor's own id, for finding the sandbox in their dashboard. */
             provider_sandbox_id?: string | null;
             /** @description Every try to create the sandbox, in order. Empty until the first try ends. */
@@ -5645,7 +5632,7 @@ export interface components {
         };
         SandboxRouteCandidate: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /** @description True when the circuit breaker moved this vendor to the end. It is still tried if every vendor before it fails. */
             skipped: boolean;
             /**
@@ -5687,14 +5674,14 @@ export interface components {
         };
         SandboxRouteExclusion: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /**
-             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `isolation` when no configuration at or above `isolation` also meets the rest of the request.
+             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key.
              * @example no_provider_key
              */
             reason: string;
             /**
-             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `provider.ignore`, `os` or `isolation`. Null with `no_provider_key` and `unsupported`.
+             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `provider.ignore`, `os` or `isolation`. Null with `no_provider_key` and `unsupported`.
              * @example docker
              */
             requirement?: string | null;
@@ -5704,7 +5691,7 @@ export interface components {
         /** @description One provider that Meadow moved to the end of a sandbox create's route, and why. */
         SkippedProvider: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
             /**
              * @description The attempt reason that opened the provider's breaker, as in
              *     `attempts[].reason`: `quota_exceeded`, `no_capacity`, `rate_limited`,
@@ -6337,7 +6324,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b")[];
+            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
             /**
              * Format: date-time
              * @description When the key stops working. Must be in the future. Null or left out means it does not expire.
@@ -6434,7 +6421,7 @@ export interface components {
              *     On a key with a `limit` or `max_tokens`, a call that gets this cap holds
              *     the price of the cap instead of the model's largest output when every
              *     provider in its route documents that the cap counts every output token it
-             *     bills: `openai` and `azure`, and Anthropic Messages after a conversion
+             *     bills: `openai`, `azure` (not a deployment pinned by name), and Anthropic Messages after a conversion
              *     (`anthropic`, `bedrock`, `vertex`). Any other provider in the route, such
              *     as `xai`, whose cap leaves out reasoning tokens, or `openrouter`, keeps
              *     the largest-output hold, and the cap is still sent. A call that is
@@ -6534,7 +6521,7 @@ export interface components {
             /** @description The new list of model providers, with the rules of `allowed_models` here. Null removes the list. */
             allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek")[] | null;
             /** @description The new list of sandbox providers, with the rules of `allowed_models` here. Null removes the list. */
-            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b")[] | null;
+            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[] | null;
         };
         Key: components["schemas"]["KeyCreate"] & {
             /** @description The key id (`key_...`). Use it to read, update or revoke the key. It is not the secret. */
@@ -6813,6 +6800,8 @@ export interface components {
              *     - `daytona`: `{api_key}`, and optionally `organization_id`.
              *     - `modal`: `{token_id, token_secret}`, and optionally `environment`.
              *     - `e2b`: `{api_key}`, an E2B project API key.
+             *     - `blaxel`: `{api_key, workspace}`, a Blaxel API key and the workspace name.
+             *     - `vercel`: `{token, team_id, project_id}`, a Vercel access token with access to the team, the team id and the id or name of the project that holds the sandboxes.
              *
              *     Any other field returns 400. A string field longer than 8192 bytes returns
              *     400 `parameter_invalid` naming it, before any call to the vendor.
@@ -7003,7 +6992,7 @@ export interface components {
         };
         /**
          * @description What Meadow remembers about recent sandbox creates on this provider with this
-         *     account's key. Present for sandbox providers (`daytona`, `modal`, `e2b`) only. It is a circuit breaker.
+         *     account's key. Present for sandbox providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`) only. It is a circuit breaker.
          *     `closed`: the provider is tried in its usual place. `open`: it failed lately, so a
          *     create with another provider in its route tries the other one first, until
          *     `retry_at`. `half_open`: one create is trying it again, and that create's result
@@ -8786,7 +8775,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A sandbox provider, `daytona`, `modal` or `e2b`. */
+                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`. */
                 provider: string;
             };
             cookie?: never;

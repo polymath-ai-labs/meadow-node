@@ -4,7 +4,7 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
-Generated from the Meadow API spec at commit `49dd7ed4ca4d5bffd4b68e457139e0474e402a5d`.
+Generated from the Meadow API spec at commit `95e1227f142bcfcdc3dfdf7bcd378087df968c3e`.
 
 ### Added
 
@@ -13,6 +13,7 @@ Generated from the Meadow API spec at commit `49dd7ed4ca4d5bffd4b68e457139e0474e
 - `sandboxes.createBatch({ count, ... })` starts 1 to 20 copies in one call and returns one `Sandbox` per copy.
 - Volumes: `volumes.create`, `list`, `get` and `delete`, and `volumes: [{ id, path, read_only }]` on `create`, `createBatch` and `previewRoute`.
 - The desktop: `sandboxes.getDesktopScreen(id)` returns a PNG, and `sandboxes.sendDesktopInput(id, input)` sends a click, drag, scroll, text or key press. Both are also on a `Sandbox`.
+- `blaxel` and `vercel` are sandbox provider slugs in `ProviderSlug`, `provider.ignore` and `build_on`.
 - `providers.list()` and `providers.get(provider)`: the sandbox providers, their configurations and capabilities, and whether the project has a usable key for each.
 - Agent sign-ins: `agentCredentials.list`, `put(agent, { credential, name })` and `delete(agent, { name })`. Without `name`, `put` and `delete` act on the sign-in named `default`. `create` takes `agent` and `agent_sign_in`.
 - `images.register({ builds: [{ provider, provider_image_ref }] })` registers an image that already exists at a provider. `images.create` stays for a Dockerfile.
