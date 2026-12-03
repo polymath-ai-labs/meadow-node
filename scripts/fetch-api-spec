@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the Meadow API's full OpenAPI spec for the "Sync with API" workflow
+# Fetch the Meadow API's OpenAPI spec for the "Sync with API" workflow
 # (.github/workflows/sync-with-api.yml):
 #
 #   scripts/fetch-api-spec OUT
@@ -10,27 +10,25 @@
 #
 # Where the spec comes from:
 #
+# - MEADOW_COMMIT empty: the hosted API, PUBLIC_SPEC_URL
+#   (https://api.usemeadow.ai/openapi.yaml). It needs no token. The body is
+#   api/openapi.yaml of the build that is serving, byte for byte, and the
+#   X-Meadow-Commit response header names that build's commit.
 # - MEADOW_COMMIT set (7 to 40 hex digits): api/openapi.yaml of
 #   polymath-ai-labs/meadow at that commit, read through the GitHub API with
 #   MEADOW_SPEC_TOKEN. The Meadow repository is private, so that token must
 #   be able to read its contents (a fine-grained token with Contents: read on
 #   that repository only). When the token is not set or the read fails, it
-#   says so and falls back to the public spec.
-# - MEADOW_COMMIT empty: the public spec, PUBLIC_SPEC_URL.
+#   says so and falls back to the hosted spec.
 #
-# The public spec is the one the docs site serves. Today the docs service
-# rebuilds it from its own reading of the spec: it renames every
-# operationId (`sandboxes_createSandbox` for `createSandbox`), changes
-# info.title and splits the schemas, and it names no commit. This SDK's
-# import refuses such a copy or would regenerate every type from it, so the
-# script stops with an error rather than hand it on. It goes through only
-# when the public copy is Meadow's own file and names its commit in
-# info.x-meadow-commit.
+# The hosted spec is refused when its title is not 'Meadow API', when its
+# operationIds carry a section prefix (the docs site's rebuild does that),
+# or when the response names no 40-digit commit.
 #
 # Exit codes: 0 written, 1 no usable spec, 2 usage. Never prints the token.
 set -euo pipefail
 
-PUBLIC_SPEC_URL="${PUBLIC_SPEC_URL:-https://docs.usemeadow.ai/openapi.yaml}"
+PUBLIC_SPEC_URL="${PUBLIC_SPEC_URL:-https://api.usemeadow.ai/openapi.yaml}"
 MEADOW_REPO="polymath-ai-labs/meadow"
 API="https://api.github.com/repos/${MEADOW_REPO}"
 
@@ -59,7 +57,7 @@ private_get() {
 
 if [ -n "$requested" ]; then
   if [ -z "${MEADOW_SPEC_TOKEN:-}" ]; then
-    notice "No MEADOW_SPEC_TOKEN secret, so ${MEADOW_REPO} (private) cannot be read at ${requested}. Falling back to the public spec, ${PUBLIC_SPEC_URL}. It is not from commit ${requested}."
+    notice "No MEADOW_SPEC_TOKEN secret, so ${MEADOW_REPO} (private) cannot be read at ${requested}. Falling back to the hosted spec, ${PUBLIC_SPEC_URL}."
   elif full="$(private_get "commits/${requested}" "application/vnd.github.sha" 2>/dev/null)" \
     && [[ "$full" =~ ^[0-9a-f]{40}$ ]] \
     && private_get "contents/api/openapi.yaml?ref=${full}" "application/vnd.github.raw+json" >"$out" 2>/dev/null; then
@@ -67,19 +65,25 @@ if [ -n "$requested" ]; then
     echo "source=api/openapi.yaml of ${MEADOW_REPO} at ${full}"
     exit 0
   else
-    notice "Could not read api/openapi.yaml of ${MEADOW_REPO} at ${requested} with MEADOW_SPEC_TOKEN (no such commit, or the token cannot read the repository). Falling back to the public spec, ${PUBLIC_SPEC_URL}. It is not from commit ${requested}."
+    notice "Could not read api/openapi.yaml of ${MEADOW_REPO} at ${requested} with MEADOW_SPEC_TOKEN (no such commit, or the token cannot read the repository). Falling back to the hosted spec, ${PUBLIC_SPEC_URL}."
   fi
 fi
 
-curl -fsS --max-time 60 --retry 2 "$PUBLIC_SPEC_URL" -o "$out" \
-  || fail "Could not download the public spec from ${PUBLIC_SPEC_URL}."
+headers="$(mktemp)"
+trap 'rm -f "$headers"' EXIT
+curl -fsS --max-time 60 --retry 2 -D "$headers" "$PUBLIC_SPEC_URL" -o "$out" \
+  || fail "Could not download the spec from ${PUBLIC_SPEC_URL}."
 
 if ! grep -qx '  title: Meadow API' "$out" || grep -Eq '^ +operationId: [a-z][a-z0-9-]*_[A-Za-z]' "$out"; then
-  fail "The public spec at ${PUBLIC_SPEC_URL} is the docs service's rebuild, not Meadow's api/openapi.yaml: its operationIds carry a section prefix and its title is not 'Meadow API'. Regenerating from it would rename every type, so nothing was changed. Run this workflow with a Meadow commit SHA and a MEADOW_SPEC_TOKEN secret, or take the spec by hand (CONTRIBUTING.md)."
+  fail "The spec at ${PUBLIC_SPEC_URL} is not Meadow's api/openapi.yaml: its title is not 'Meadow API' or its operationIds carry a section prefix, as in the docs site's rebuild. Regenerating from it would rename every type, so nothing was changed."
 fi
-commit="$(sed -n 's/^  x-meadow-commit: *"\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\} *$/\1/p' "$out" | head -n 1)"
-if [ -z "$commit" ]; then
-  fail "The public spec at ${PUBLIC_SPEC_URL} names no Meadow commit (info.x-meadow-commit), and this SDK records the commit its spec came from. Nothing was changed. Run this workflow with a Meadow commit SHA and a MEADOW_SPEC_TOKEN secret."
+# With redirects there can be several header blocks; the last one wins.
+commit="$(tr -d '\r' <"$headers" | sed -n 's/^[Xx]-[Mm]eadow-[Cc]ommit: *\([^ ]*\) *$/\1/p' | tail -n 1)"
+if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+  fail "The spec at ${PUBLIC_SPEC_URL} came without a 40-digit X-Meadow-Commit header (got '${commit}'), and this SDK records the commit its spec came from. Nothing was changed. Run this workflow with a Meadow commit SHA and a MEADOW_SPEC_TOKEN secret."
+fi
+if [ -n "$requested" ] && [[ "$commit" != "$requested"* ]]; then
+  notice "The hosted spec is from commit ${commit}, not ${requested}."
 fi
 echo "commit=${commit}"
 echo "source=${PUBLIC_SPEC_URL}"

@@ -7,15 +7,15 @@ name: Sync with API
 #
 # Where the spec comes from (scripts/fetch-api-spec):
 #
-# - meadow_commit empty: the public spec, https://docs.usemeadow.ai/openapi.yaml.
-#   Today that copy is the docs service's rebuild of the spec, with renamed
-#   operationIds and no commit, so the run stops with an error and changes
-#   nothing.
+# - meadow_commit empty (the default): https://api.usemeadow.ai/openapi.yaml.
+#   It needs no token. The hosted API serves api/openapi.yaml of the build
+#   it runs, byte for byte, and names that build's commit in the
+#   X-Meadow-Commit response header. The run records that commit.
 # - meadow_commit set: api/openapi.yaml of polymath-ai-labs/meadow at that
 #   commit, read through the GitHub API with the MEADOW_SPEC_TOKEN secret.
 #   The Meadow repository is private: the secret must be a fine-grained
 #   token with Contents: read on polymath-ai-labs/meadow only. Without it,
-#   or when the read fails, the run says so and falls back to the public spec.
+#   or when the read fails, the run says so and falls back to the hosted spec.
 #
 # The pull request records the spec's source and commit. New operations
 # still need hand-written methods: the coverage test names the operations
@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       meadow_commit:
-        description: "Meadow commit to take api/openapi.yaml from, 7 to 40 hex digits (needs the MEADOW_SPEC_TOKEN secret). Empty: the public spec."
+        description: "Empty: the spec the hosted API serves, at the commit it names. Or a Meadow commit to take api/openapi.yaml from, 7 to 40 hex digits (needs the MEADOW_SPEC_TOKEN secret)."
         required: false
         default: ""
         type: string
