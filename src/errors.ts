@@ -7,10 +7,14 @@
  */
 import type { components } from "./generated/schema.js";
 
-/** Meadow's error envelope: `{ "error": { type, code, message, param, attempts }, "request_id" }`. */
+/** Meadow's error envelope: `{ "error": { type, code, message, param, details, attempts }, "request_id" }`. */
 export type ErrorBody = components["schemas"]["Error"];
-/** One vendor Meadow tried for a sandbox, as listed in `error.attempts`. */
+/** One provider Meadow tried for a sandbox, as listed in `error.attempts` and a sandbox's `attempts`. */
 export type Attempt = components["schemas"]["Attempt"];
+/** One copy of a batch create, as the API returns it. */
+type BatchItem = components["schemas"]["SandboxBatchItem"];
+/** A sandbox as the API returns it. */
+type SandboxBody = components["schemas"]["Sandbox"];
 
 /** The most characters of the server's `error.message` an error carries. */
 export const MAX_MESSAGE_CHARS = 500;
@@ -82,14 +86,29 @@ function defineHidden(target: object, name: string, value: unknown): void {
  * The text of a status error, the same in every Meadow SDK:
  * `404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code and
  * the request id are left out when the answer had none, and an empty message
- * reads `(no message)`. Each part is sanitized and cut before it goes in, so
- * the request id is never cut off.
+ * reads `(no message)`. When the error has `details`, they follow the
+ * message as compact JSON: `400 no_eligible_provider: ... details:
+ * {"excluded":[...]} (request_id: req_123)`. Each part is sanitized and cut
+ * before it goes in, so the request id is never cut off.
  */
-function statusErrorText(status: number, code: string | undefined, message: string, requestID: string | undefined): string {
+function statusErrorText(status: number, code: string | undefined, message: string, requestID: string | undefined, details?: string): string {
   let text = code ? `${status} ${code}: ` : `${status}: `;
   text += message || "(no message)";
+  if (details) text += ` details: ${details}`;
   if (requestID) text += ` (request_id: ${requestID})`;
   return text;
+}
+
+/** `details` as compact JSON, sanitized and cut to 500 characters, or `undefined` when there are none. */
+function shownDetails(details: unknown, secrets: readonly string[]): string | undefined {
+  if (typeof details !== "object" || details === null || Object.keys(details).length === 0) return undefined;
+  let json: string;
+  try {
+    json = JSON.stringify(details);
+  } catch {
+    return undefined;
+  }
+  return sanitizeField(json, MAX_MESSAGE_CHARS, secrets);
 }
 
 function isErrorBody(body: unknown): body is ErrorBody {
@@ -172,8 +191,15 @@ export class APIStatusError extends APIError {
   readonly param: string | undefined;
   /** Meadow's id for the request, the same as the `x-request-id` header. Quote it to support. */
   readonly requestID: string | undefined;
-  /** Raw and not sanitized: the vendors Meadow tried, when it tried any. Not enumerable. */
+  /** Raw and not sanitized: the providers Meadow tried, when it tried any. Not enumerable. */
   declare readonly attempts: Attempt[] | undefined;
+  /**
+   * Raw and not sanitized: the error's `details` object, when it has one,
+   * such as `excluded` on a 400 `no_eligible_provider` or `missing` on a 400
+   * `unsupported` desktop call. Not enumerable; the error text shows it as
+   * sanitized JSON.
+   */
+  declare readonly details: Record<string, unknown> | undefined;
   /** Raw: the response headers. Not enumerable. */
   declare readonly headers: Headers;
   /** Raw and not sanitized: the parsed body, or the text when it was not JSON. Not enumerable. */
@@ -195,7 +221,8 @@ export class APIStatusError extends APIError {
     const code = sanitizeField(err?.["code"], MAX_FIELD_CHARS, secrets);
     const requestID = sanitizeField(envelope?.request_id ?? headers.get("x-request-id") ?? undefined, MAX_FIELD_CHARS, secrets);
     const message = options.message ?? fromServer;
-    const text = statusErrorText(status, code, message, requestID);
+    const details = err?.["details"];
+    const text = statusErrorText(status, code, message, requestID, shownDetails(details, secrets));
     super(text);
     this.message = message;
     this.#text = text;
@@ -206,6 +233,7 @@ export class APIStatusError extends APIError {
     this.param = sanitizeField(err?.["param"], MAX_FIELD_CHARS, secrets);
     this.requestID = requestID;
     defineHidden(this, "attempts", err?.["attempts"]);
+    defineHidden(this, "details", typeof details === "object" && details !== null ? details : undefined);
     defineHidden(this, "headers", headers);
     defineHidden(this, "body", body);
   }
@@ -279,7 +307,7 @@ export class UnprocessableEntityError extends APIStatusError {
 export class RateLimitError extends APIStatusError {
   override name = "RateLimitError";
 }
-/** 500 and above: Meadow or a vendor failed. Calls that are safe to repeat were retried before this was thrown. */
+/** 500 and above: Meadow or a provider failed. Calls that are safe to repeat were retried before this was thrown. */
 export class InternalServerError extends APIStatusError {
   override name = "InternalServerError";
 }
@@ -461,6 +489,102 @@ export class ExecStreamError extends MeadowError {
   }
 }
 
+/** One attempt as the error text shows it: `daytona: <detail>`, or the reason or outcome when it has no detail. */
+function attemptText(attempt: unknown): string | undefined {
+  if (typeof attempt !== "object" || attempt === null) return undefined;
+  const a = attempt as Record<string, unknown>;
+  if (a["outcome"] === "served") return undefined;
+  const provider = typeof a["provider"] === "string" ? a["provider"] : "provider";
+  const what = [a["detail"], a["reason"], a["outcome"]].find((v) => typeof v === "string" && v !== "");
+  return what === undefined ? undefined : `${provider}: ${what as string}`;
+}
+
+/**
+ * A sandbox ended as `failed`, or a copy of a batch create did not start.
+ * `sandboxes.create` throws it when the sandbox it returns is `failed`,
+ * `sandboxes.waitRunning` when the sandbox becomes `failed`, and
+ * `sandboxes.createBatch` when any copy failed or has an `error`.
+ *
+ * `String(err)` reads `SandboxFailedError: sandbox sbx_... failed:
+ * image_pull_failed (request id req_...): daytona: <attempt detail>`.
+ * `sandboxId`, `code`, `requestID` and the text are sanitized like the
+ * fields of `APIStatusError`; `attempts`, `sandbox` and `items` are the raw
+ * values, not enumerable.
+ *
+ * After a batch create, `startedSandboxIds` lists the copies that did start
+ * (any copy not `failed`). They run, and cost money, until they end: delete
+ * them when you do not want them.
+ *
+ * @example
+ * ```ts
+ * try {
+ *   await client.sandboxes.create({ image: "python:3.12-slim", wait: true });
+ * } catch (err) {
+ *   if (err instanceof SandboxFailedError) console.log(err.code, err.requestID, err.attempts);
+ *   else throw err;
+ * }
+ * ```
+ */
+export class SandboxFailedError extends MeadowError {
+  override name = "SandboxFailedError";
+  /** The failed sandbox's `id`, or `undefined` for a batch copy that never got a sandbox. */
+  readonly sandboxId: string | undefined;
+  /** The sandbox's `failure_reason`, such as `image_pull_failed`, or the batch copy's `error.code`. */
+  readonly code: string | undefined;
+  /** Meadow's id for the request whose answer showed the failure, from `x-request-id`. Quote it to support. */
+  readonly requestID: string | undefined;
+  /** For a batch create: the ids of the copies that did start. Delete them when you do not want them. Empty otherwise. */
+  readonly startedSandboxIds: string[];
+  /** Raw and not sanitized: the providers Meadow tried for the failed sandbox. Not enumerable. */
+  declare readonly attempts: Attempt[];
+  /** Raw: the failed sandbox as the API returned it, when there was one. Not enumerable. */
+  declare readonly sandbox: SandboxBody | undefined;
+  /** Raw: for a batch create, every copy as the API returned it. Not enumerable. */
+  declare readonly items: BatchItem[] | undefined;
+
+  /**
+   * @param failure - The failed `sandbox`, or the batch copy's `error`, the
+   *   request id, and for a batch the copies and the started ids.
+   */
+  constructor(failure: {
+    sandbox?: SandboxBody | null | undefined;
+    error?: { code?: unknown; message?: unknown } | null | undefined;
+    index?: number;
+    requestID?: string | null | undefined;
+    startedSandboxIds?: string[];
+    items?: BatchItem[];
+  }) {
+    const sandbox = failure.sandbox ?? undefined;
+    const sandboxId = sanitizeField(sandbox?.id, MAX_FIELD_CHARS);
+    const code = sanitizeField(sandbox?.failure_reason ?? failure.error?.code, MAX_FIELD_CHARS);
+    const requestID = sanitizeField(failure.requestID ?? undefined, MAX_FIELD_CHARS);
+    const attempts = Array.isArray(sandbox?.attempts) ? sandbox.attempts : [];
+    const who = sandboxId ? `sandbox ${sandboxId}` : failure.index !== undefined ? `sandbox copy ${failure.index}` : "sandbox";
+    let head = `${who} failed`;
+    if (code) head += `: ${code}`;
+    if (requestID) head += ` (request id ${requestID})`;
+    const detail = attempts.map(attemptText).filter((t): t is string => t !== undefined);
+    if (detail.length === 0 && typeof failure.error?.message === "string") detail.push(failure.error.message);
+    const tail = sanitize(detail.join("; "));
+    super(tail ? `${head}: ${tail}` : head);
+    this.sandboxId = sandboxId;
+    this.code = code;
+    this.requestID = requestID;
+    this.startedSandboxIds = failure.startedSandboxIds ?? [];
+    defineHidden(this, "attempts", attempts);
+    defineHidden(this, "sandbox", sandbox);
+    defineHidden(this, "items", failure.items);
+  }
+}
+
+/** What a `SandboxFailedError` is built from. */
+export type SandboxFailure = ConstructorParameters<typeof SandboxFailedError>[0];
+
+/** A `SandboxFailedError` for a failed sandbox or batch copy. The constructor sanitizes every shown field. */
+export function sandboxFailedError(failure: SandboxFailure): SandboxFailedError {
+  return new SandboxFailedError(failure);
+}
+
 /** The reason a call's controller is aborted with when its deadline passes. */
 export const TIMEOUT_REASON = new MeadowError("The call's deadline passed.");
 
@@ -468,7 +592,20 @@ export const TIMEOUT_REASON = new MeadowError("The call's deadline passed.");
 export const STREAM_CANCELLED = new MeadowError("The stream was cancelled.");
 
 /** The path parameters an id is checked for. */
-export type IdParam = "sandboxId" | "execId" | "imageId" | "projectId" | "keyId" | "provider" | "name" | "userId" | "inviteId" | "token";
+export type IdParam =
+  | "sandboxId"
+  | "execId"
+  | "imageId"
+  | "projectId"
+  | "keyId"
+  | "provider"
+  | "name"
+  | "userId"
+  | "inviteId"
+  | "token"
+  | "snapshotId"
+  | "volumeId"
+  | "agent";
 
 /** An id failed the path check. The message names the parameter and never the value. */
 export function invalidIdError(param: IdParam): MeadowError {
@@ -487,9 +624,26 @@ export function sandboxStateError(status: unknown, reason: unknown): MeadowError
   return new MeadowError(`The sandbox is ${shownStatus}${shownReason ? `: ${shownReason}` : ""}.`);
 }
 
-/** A wait for a sandbox to run ended while it was still creating. */
-export function sandboxWaitTimeoutError(): MeadowError {
-  return new MeadowError("The sandbox was still creating when the wait ended.");
+/**
+ * A wait for a sandbox to run ended before it ran. `status` is the last
+ * status a poll read (sanitized), `creating` when no poll answered.
+ */
+export function sandboxWaitTimeoutError(status: unknown = "creating"): MeadowError {
+  const shown = sanitizeField(status, MAX_FIELD_CHARS) || "creating";
+  return new MeadowError(`The sandbox was still ${shown} when the wait ended.`);
+}
+
+/** A snapshot ended in a status other than `ready`. The status and error come from the server and are sanitized; the id is never shown. */
+export function snapshotStateError(status: unknown, error: unknown): MeadowError {
+  const shownStatus = sanitizeField(status, MAX_FIELD_CHARS) ?? "in an unknown state";
+  const shownError = sanitizeField(error, MAX_FIELD_CHARS);
+  return new MeadowError(`The snapshot is ${shownStatus}${shownError ? `: ${shownError}` : ""}.`);
+}
+
+/** A wait for a snapshot to be ready ended before it was. `status` is the last status a poll read, sanitized. */
+export function snapshotWaitTimeoutError(status: unknown = "creating"): MeadowError {
+  const shown = sanitizeField(status, MAX_FIELD_CHARS) || "creating";
+  return new MeadowError(`The snapshot was still ${shown} when the wait ended.`);
 }
 
 /** The options that add headers to a request. */
@@ -517,13 +671,21 @@ export function unsendableCredentialError(source: CredentialSource): MeadowError
 }
 
 /** Which value `invalidTimeoutError` is about. */
-export type TimeoutOption = "timeout option" | "call's timeout" | "waitRunning timeout" | "waitRunning interval";
+export type TimeoutOption =
+  | "timeout option"
+  | "call's timeout"
+  | "waitRunning timeout"
+  | "waitRunning interval"
+  | "waitReady timeout"
+  | "waitReady interval";
 
 const TIMEOUT_WHERE: Record<TimeoutOption, string> = {
   "timeout option": "The timeout option",
   "call's timeout": "The call's timeout, set on the call or taken from a server wait such as timeout_seconds,",
   "waitRunning timeout": "The timeout of waitRunning",
   "waitRunning interval": "The interval of waitRunning",
+  "waitReady timeout": "The timeout of waitReady",
+  "waitReady interval": "The interval of waitReady",
 };
 
 /** A timeout or interval a timer cannot run: not a finite number, not above 0, or above 2147483647 ms. */

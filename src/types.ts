@@ -13,17 +13,66 @@ export type { components, operations, paths } from "./generated/schema.js";
 
 /** A sandbox as the API returns it. `Sandbox` is this plus methods. */
 export type SandboxData = Schemas["Sandbox"];
-/** Where a sandbox is in its life: `creating`, `running`, `terminating`, `terminated` or `failed`. */
+/**
+ * Where a sandbox is in its life: `creating`, `running`, `paused`,
+ * `terminating`, `terminated` or `failed`. The API can add a status, so code
+ * that branches on it should handle one it does not know.
+ */
 export type SandboxStatus = Schemas["SandboxStatus"];
-/** The body of `sandboxes.create` and `sandboxes.previewRoute`. */
-export type SandboxCreate = Schemas["SandboxCreate"];
+/** The body of `sandboxes.create` and `sandboxes.previewRoute`. `count` belongs to `sandboxes.createBatch`. */
+export type SandboxCreate = Omit<Schemas["SandboxCreate"], "count">;
+/** The body of `sandboxes.createBatch`: the body of `create` plus `count`, from 1 to 20. */
+export type SandboxBatchCreate = SandboxCreate & { count: number };
+/** The answer to a create with `count` above 1: one entry per copy, each with its `sandbox` or its `error`. */
+export type SandboxBatch = Schemas["SandboxBatch"];
+/** One copy of a batch create: its `index`, and its `sandbox` or the `error` that stopped it. */
+export type SandboxBatchItem = Schemas["SandboxBatchItem"];
+/** The body of `sandboxes.snapshot`: `memory`, `end_sandbox`, `name` and `ttl_seconds`. */
+export type SnapshotCreate = Schemas["SnapshotCreate"];
+/** A saved copy of a sandbox's files, and on Modal or E2B also its memory. */
+export type Snapshot = Schemas["Snapshot"];
+/** Named storage that outlives a sandbox. */
+export type Volume = Schemas["Volume"];
+/** The body of `volumes.create`: its `name`. */
+export type VolumeCreate = Schemas["VolumeCreate"];
+/** A volume to mount on a sandbox create: its `id`, the `path` and `read_only`. */
+export type VolumeMount = Schemas["VolumeMount"];
+/** The page size and cursor of `volumes.list`. */
+export type VolumeListParams = Query<"listVolumes">;
+/** The filters of `snapshots.list`. */
+export type SnapshotListParams = Query<"listSnapshots">;
+/** One input for a sandbox's desktop: a click, a drag, a scroll, text or a key press. */
+export type DesktopInput = Schemas["DesktopInput"];
+/** A sandbox provider and the ways it can run a sandbox. */
+export type Provider = Schemas["Provider"];
+/** One way a provider can run a sandbox: its isolation, operating systems, GPU types and capabilities. */
+export type ProviderConfiguration = Schemas["ProviderConfiguration"];
+/** A capability name and what it means. */
+export type CapabilityInfo = Schemas["CapabilityInfo"];
+/** `providers.list()`: every sandbox provider, and the meaning of each capability name. */
+export type ProviderList = Schemas["ProviderList"];
+/** An agent a sandbox can be signed in to: `codex` or `claude-code`. */
+export type Agent = Schemas["Agent"];
+/** A stored agent sign-in, without the sign-in itself. */
+export type AgentCredential = Schemas["AgentCredential"];
+/** The body of `agentCredentials.put`: the sign-in, and the name to store it under. */
+export type AgentCredentialPut = Schemas["AgentCredentialPut"] & {
+  /** The sign-in's name, 1 to 64 of `a-z`, `0-9`, `_` and `-`. Left out, the call stores the sign-in named `default`. */
+  name?: string;
+};
+/** A Modal environment a Modal token can see, from `providerKeys.listModalEnvironments`. */
+export type ModalEnvironment = Schemas["ModalEnvironment"];
+/** The body of `providerKeys.listModalEnvironments`: a Modal token. */
+export type ModalEnvironmentsRequest = Schemas["ModalEnvironmentsRequest"];
+/** One image that already exists at a provider, for `images.register`. */
+export type ImageRegistration = Schemas["ImageRegistration"];
 /** The body of `sandboxes.update`: new network rules. */
 export type SandboxUpdate = Schemas["SandboxUpdate"];
 /** What a sandbox may reach on the network. */
 export type NetworkRules = Schemas["NetworkRules"];
 /** A sandbox's CPU, memory, disk and GPU. */
 export type Resources = Schemas["Resources"];
-/** How a sandbox create picks its vendor. */
+/** How a sandbox create picks its provider: `order`, `only`, `ignore`, `options` and more. */
 export type SandboxRouting = Schemas["SandboxRouting"];
 /** What a sandbox has cost so far. */
 export type SandboxCost = Schemas["SandboxCost"];
@@ -61,7 +110,7 @@ export type Key = Schemas["Key"];
 export type KeyCreate = Schemas["KeyCreate"];
 /** The body of `keys.update`. */
 export type KeyUpdate = Schemas["KeyUpdate"];
-/** A stored vendor credential, without the credential itself. */
+/** A stored provider credential, without the credential itself. */
 export type ProviderKey = Schemas["ProviderKey"];
 /**
  * `project_ids` of a provider key write: a list of one project id, or left
@@ -80,7 +129,7 @@ export type ProviderKeyWrite = ProjectIDs<Schemas["ProviderKeyWrite"]>;
 export type NamedProviderKeyWrite = ProjectIDs<Schemas["NamedProviderKeyWrite"]>;
 /** The body of `providerKeys.updateKey`: a new name, `disabled`, `allowed_models` or `position`. */
 export type ProviderKeyUpdate = ProjectIDs<Schemas["ProviderKeyUpdate"]>;
-/** A vendor's name, such as `"modal"` or `"anthropic"`. */
+/** A provider's name, such as `"modal"` or `"anthropic"`. */
 export type ProviderSlug = Schemas["ProviderSlug"];
 /** The totals and time series from `usage.get`. */
 export type UsageReport = Schemas["UsageReport"];
@@ -158,8 +207,14 @@ export type AuditLogListParams = Query<"listAuditLogs">;
 
 /** `POST /v1/sandboxes`: the body, plus `wait` and `wait_timeout_seconds`. */
 export type SandboxCreateParams = SandboxCreate & Query<"createSandbox">;
-/** `POST /v1/images`: the body, plus `wait` and `wait_timeout_seconds`. */
-export type ImageCreateParams = ImageCreate & Query<"createImage">;
+/** `POST /v1/sandboxes` with `count`: the body, `count`, plus `wait` and `wait_timeout_seconds`. */
+export type SandboxBatchCreateParams = SandboxBatchCreate & Query<"createSandbox">;
+/** `POST /v1/sandboxes/{sandbox_id}/snapshot`: the body, plus `wait` and `wait_timeout_seconds`. */
+export type SnapshotCreateParams = SnapshotCreate & Query<"createSnapshot">;
+/** `POST /v1/images` with a Dockerfile: the body, plus `wait` and `wait_timeout_seconds`. */
+export type ImageCreateParams = Omit<ImageCreate, "builds"> & Query<"createImage">;
+/** `POST /v1/images` with `builds`: images that already exist at providers, and an optional `name`. */
+export type ImageRegisterParams = Pick<ImageCreate, "name"> & { builds: ImageRegistration[] };
 
 /** A command: a string runs through `sh -c`, an array runs as given. */
 export type Command = ExecRequest["command"];

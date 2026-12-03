@@ -117,7 +117,10 @@ const RULES: Rule[] = [
     kind: "error text",
     what: "JSON.stringify",
     pattern: /\bJSON\.stringify\s*\(/g,
-    allowed: { "resources/sandboxes.ts": "the request body of a streamed command, built from the caller's own parameters" },
+    allowed: {
+      "resources/sandboxes.ts": "the request body of a streamed command, built from the caller's own parameters",
+      "errors.ts": "shownDetails: a status error's details as JSON, sanitized and cut before it reaches the text",
+    },
   },
   {
     kind: "abort listener",

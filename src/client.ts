@@ -1,6 +1,7 @@
 import { type ClientOptions, Core } from "./core.js";
 import { displayOrigin, installView } from "./display.js";
 import { AccessRequests } from "./resources/access-requests.js";
+import { AgentCredentials } from "./resources/agent-credentials.js";
 import { AuditLogs } from "./resources/audit-logs.js";
 import { Budgets } from "./resources/budgets.js";
 import { Images } from "./resources/images.js";
@@ -10,7 +11,10 @@ import { Me } from "./resources/me.js";
 import { Members } from "./resources/members.js";
 import { Projects } from "./resources/projects.js";
 import { ProviderKeys } from "./resources/provider-keys.js";
+import { Providers } from "./resources/providers.js";
 import { Sandboxes } from "./resources/sandboxes.js";
+import { Snapshots } from "./resources/snapshots.js";
+import { Volumes } from "./resources/volumes.js";
 import { Usage } from "./resources/usage.js";
 
 /**
@@ -23,9 +27,10 @@ import { Usage } from "./resources/usage.js";
  * calls need.
  *
  * Model calls go through the official OpenAI and Anthropic SDKs with
- * Meadow's base URL. This client covers the rest: sandboxes, images,
- * projects, keys, provider keys, usage, budgets, the audit log, and the
- * people, invites and access requests.
+ * Meadow's base URL. This client covers the rest: sandboxes, snapshots,
+ * volumes, sandbox providers, images, projects, keys, provider keys, agent sign-ins,
+ * usage, budgets, the audit log, and the people, invites and access
+ * requests.
  *
  * `console.log(client)` and `JSON.stringify(client)` show the credential as
  * `[redacted]` and only the origin of the base URL.
@@ -41,16 +46,24 @@ import { Usage } from "./resources/usage.js";
  * ```
  */
 export class Meadow {
-  /** Sandboxes: create, list, read, update and delete them, run commands, and move files. */
+  /** Sandboxes: create, list, read, update, pause, resume, snapshot and delete them, run commands, move files, and use the desktop. */
   readonly sandboxes: Sandboxes;
-  /** Images built from a registry image or a Dockerfile, and their build contexts. */
+  /** Snapshots of sandboxes: list, read, wait for and delete them. */
+  readonly snapshots: Snapshots;
+  /** Volumes: named storage that outlives a sandbox. */
+  readonly volumes: Volumes;
+  /** The sandbox providers, the ways each can run a sandbox, and the capability names. */
+  readonly providers: Providers;
+  /** Images built from a Dockerfile or registered from a provider, and their build contexts. */
   readonly images: Images;
   /** Projects and the people added to them. */
   readonly projects: Projects;
   /** API keys: mint, list, read, update, rotate and revoke them. */
   readonly keys: Keys;
-  /** The vendor credentials Meadow stores for the account. */
+  /** The provider credentials Meadow stores for each project. */
   readonly providerKeys: ProviderKeys;
+  /** The Codex and Claude Code sign-ins a project stores for sandboxes created with `agent`. */
+  readonly agentCredentials: AgentCredentials;
   /** Usage totals, per-call records, list prices and retention. */
   readonly usage: Usage;
   /** The spending limits of the account and of each project. */
@@ -77,10 +90,14 @@ export class Meadow {
   constructor(options: ClientOptions = {}) {
     this.#core = new Core(options);
     this.sandboxes = new Sandboxes(this.#core);
+    this.snapshots = new Snapshots(this.#core);
+    this.volumes = new Volumes(this.#core);
+    this.providers = new Providers(this.#core);
     this.images = new Images(this.#core);
     this.projects = new Projects(this.#core);
     this.keys = new Keys(this.#core);
     this.providerKeys = new ProviderKeys(this.#core);
+    this.agentCredentials = new AgentCredentials(this.#core);
     this.usage = new Usage(this.#core);
     this.budgets = new Budgets(this.#core);
     this.auditLogs = new AuditLogs(this.#core);

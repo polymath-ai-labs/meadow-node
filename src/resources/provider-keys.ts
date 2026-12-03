@@ -1,24 +1,23 @@
 import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { pathId } from "../ids.js";
-import { onePageList, type PagePromise } from "../pagination.js";
+import { type ListEnvelope, onePageList, type PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
-import type { NamedProviderKeyWrite, ProviderKey, ProviderKeyUpdate, ProviderKeyWrite, ProviderSlug } from "../types.js";
+import type { ModalEnvironment, ModalEnvironmentsRequest, NamedProviderKeyWrite, ProviderKey, ProviderKeyUpdate, ProviderKeyWrite, ProviderSlug } from "../types.js";
 
 /**
- * `/v1/provider-keys`: the vendor credentials Meadow stores for the account.
- * Reach it as `client.providerKeys`. No call returns a stored credential.
- * Every call but `copy` is safe to repeat.
+ * `/v1/provider-keys`: the provider credentials Meadow stores for the
+ * account. Reach it as `client.providerKeys`. No call returns a stored
+ * credential. Every call is safe to repeat.
  *
  * A provider key belongs to one project, and a project holds up to 10 keys
  * of each provider, tried in `position` order. A new project starts with no
- * provider key. Every call but `list` and `copy` acts on the keys of the
- * project in context: the API key's own project, or for a session token the
- * project in an `x-meadow-project` header, which those calls need (pass it
- * in `defaultHeaders` or in a call's `headers`). `set`, `verify` and
- * `delete` act on a provider's first key (position 1), named `default` when
- * `set` makes it. `setKey`, `updateKey`, `verifyKey` and `deleteKey` act on
- * one key by name, `reorder` sets the order, and `copy` copies keys of other
- * projects into a project.
+ * provider key. Every call but `list` and `listModalEnvironments` acts on
+ * the keys of the project in context: the API key's own project, or for a
+ * session token the project in an `x-meadow-project` header, which those
+ * calls need (pass it in `defaultHeaders` or in a call's `headers`). `set`,
+ * `verify` and `delete` act on a provider's first key (position 1), named
+ * `default` when `set` makes it. `setKey`, `updateKey`, `verifyKey` and
+ * `deleteKey` act on one key by name, and `reorder` sets the order.
  */
 export class ProviderKeys {
   readonly #core: Core;
@@ -137,7 +136,7 @@ export class ProviderKeys {
    * Changes a key without its credential: its `name`, `disabled`,
    * `allowed_models` or `position`. A rename keeps the key's `id`, so project
    * routing that names the key keeps working. A key cannot move to another
-   * project: `copy` it there instead.
+   * project: store the same credential there with `setKey` instead.
    *
    * @param provider - The vendor.
    * @param name - The key's current name.
@@ -202,6 +201,36 @@ export class ProviderKeys {
         fetch: this.#core.fetchFor({ ...options, safe: true }),
       });
       return protect(data!);
+    });
+  }
+
+  /**
+   * Asks Modal which environments a Modal token can see, so you can pick
+   * the `environment` of a `modal` key before you store it. Meadow stores
+   * nothing and logs neither field. `default` marks the workspace's default
+   * environment, and `role` is the token's role there (`contributor` can
+   * create sandboxes).
+   *
+   * @param body - The Modal token: `token_id` and `token_secret`.
+   * @returns The environments in Modal's order, in one page.
+   * @throws {BadRequestError} With `code` `provider_credentials_rejected` when Modal refuses the token.
+   *
+   * @example
+   * ```ts
+   * const envs = await client.providerKeys.listModalEnvironments({
+   *   token_id: process.env.MODAL_TOKEN_ID!,
+   *   token_secret: process.env.MODAL_TOKEN_SECRET!,
+   * });
+   * for (const env of envs.data) console.log(env.name, env.default, env.role);
+   * ```
+   */
+  listModalEnvironments(body: ModalEnvironmentsRequest, options: RequestOptions = {}): PagePromise<ModalEnvironment> {
+    return onePageList(async () => {
+      const { data } = await this.#core.api.POST("/v1/provider-keys/modal/environments", {
+        body,
+        fetch: this.#core.fetchFor({ ...options, safe: true }),
+      });
+      return data as ListEnvelope<ModalEnvironment>;
     });
   }
 }

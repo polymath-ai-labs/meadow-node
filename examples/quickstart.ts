@@ -1,4 +1,5 @@
 // The README quickstart with the smallest sandbox size and a status check.
+// A sandbox that fails to start throws SandboxFailedError from create.
 // It creates one sandbox and deletes it at the end (`await using`).
 //
 //   npm ci && npm run build:examples
@@ -15,9 +16,8 @@ await using sandbox = await client.sandboxes.create({
   timeout_seconds: 600,
   wait: true,
 });
-if (sandbox.status !== "running") {
-  throw new Error(`sandbox ${sandbox.id} is ${sandbox.status}: ${sandbox.failure_reason}`);
-}
+// With wait: true a failed sandbox throws; one still creating when the wait ends is polled here.
+if (sandbox.status !== "running") await sandbox.waitRunning();
 console.log("sandbox", sandbox.id, "running on", sandbox.provider);
 
 const result = await sandbox.exec("python --version && echo hello from the sandbox");

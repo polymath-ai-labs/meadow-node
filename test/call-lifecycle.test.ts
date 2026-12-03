@@ -8,6 +8,7 @@ import {
   InternalServerError,
   Meadow,
   MeadowError,
+  SandboxFailedError,
   type ExecEvent,
 } from "../src/index.js";
 import { client, json, reply, scripted } from "./helpers.js";
@@ -123,12 +124,13 @@ describe("only the base URL's origin is shown", () => {
     assert.ok(!portErr.message.includes("70000"));
   });
 
-  it("a sandbox wait failure says the sandbox, not its id", async () => {
+  it("a sandbox wait failure names the id the server sent, and a timeout names no id", async () => {
     const id = "sbx_0000000000000000000000a1";
-    const { fetch } = scripted(reply(200, { ...running, id, status: "failed", failure_reason: "image not found" }));
+    const { fetch } = scripted(reply(200, { ...running, id: "sbx_from_server\u0000x", status: "failed", failure_reason: "image_pull_failed" }));
     const err = await client(fetch).sandboxes.waitRunning(id).catch((e: unknown) => e);
-    assert.ok(err instanceof MeadowError);
-    assert.equal(err.message, "The sandbox is failed: image not found.");
+    assert.ok(err instanceof SandboxFailedError);
+    assert.equal(err.message, "sandbox sbx_from_server\\u0000x failed: image_pull_failed");
+    assert.ok(!err.message.includes(id), err.message);
     const slow = scripted(reply(200, { ...running, status: "creating" }));
     const late = await client(slow.fetch).sandboxes.waitRunning(id, { timeout: 1 }).catch((e: unknown) => e);
     assert.ok(late instanceof MeadowError);
