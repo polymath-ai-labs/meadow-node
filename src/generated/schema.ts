@@ -75,9 +75,9 @@ export interface paths {
          *       `provider.options.modal.burst: true`. A size or GPU type a vendor cannot
          *       serve skips that vendor with an `unsupported` attempt that carries the
          *       reason. See `resources`.
-         *     - The response does not echo `image`, `image_id`, `env`,
-         *       `timeout_seconds`, `idle_timeout_seconds`, or `webhook_url`. Keep them on your
-         *       side if you need them later. `network` is returned.
+         *     - The response does not echo `env` or `webhook_url`. Keep them on your side if
+         *       you need them later. `image` (also for `image_id`), `timeout_seconds`,
+         *       `idle_timeout_seconds` and `network` are returned.
          *
          *     Scope: `sandboxes`.
          *
@@ -881,6 +881,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{sandbox_id}/desktop/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a short-lived link to the sandbox's live desktop
+         * @description Returns a link to the sandbox's live desktop, where a person or a computer-use
+         *     agent harness can watch it and take over with the mouse and keyboard. Meadow
+         *     starts the display first when it is not running. Read `kind` first:
+         *
+         *     - `novnc_page` (Daytona Linux): open `url` in a browser; the provider's noVNC
+         *       page connects at once. `websocket_url` serves a VNC client of your own.
+         *     - `vnc_websocket` (Daytona macOS): the provider hosts no page, so `url` is null.
+         *       Connect a VNC client that speaks WebSocket, such as noVNC, to `websocket_url`.
+         *
+         *     The link is a bearer link: anyone who holds `url` or `websocket_url` can watch
+         *     the desktop, and drive it unless `view_only` is true, with no Meadow key, until
+         *     `expires_at`. Share it only with whoever should see or control the sandbox.
+         *     Meadow does not store or log it. The provider ends the link at `expires_at` and
+         *     closes a session opened with it then. To keep watching, call this route again
+         *     before `expires_at` and open the new link; each call returns a new link and
+         *     leaves earlier ones working until their own expiry.
+         *
+         *     `ttl_seconds` sets how long the link works: 900 (15 minutes) by default, from 60
+         *     to 14400 (4 hours). Meadow shortens it to the sandbox's remaining lifetime, so a
+         *     link never outlives its sandbox; `expires_at` says when it ends.
+         *
+         *     `view_only: true` returns a link that shows the desktop and sends no input. On
+         *     Daytona Meadow starts a second VNC server in the sandbox that drops every input,
+         *     on its own port, and signs a link to that port, so editing the page cannot turn
+         *     input on.
+         *     To let a teammate watch, send them the sandbox's dashboard page instead of the
+         *     link: they sign in, and the dashboard asks for its own link. On macOS the provider
+         *     also closes a session when the sandbox is deleted.
+         *
+         *     On Daytona Linux the link is a signed preview link to the noVNC port alone. On
+         *     Daytona macOS its token grants the desktop operation and no preview port. Neither
+         *     opens the sandbox's toolbox, terminal or any other port.
+         *
+         *     Off by default, behind the `desktop-stream` feature flag. While the flag is off
+         *     for your account or project, this returns 403 `feature_disabled` with
+         *     `details.feature: desktop-stream`, a create or route dry run that asks for the
+         *     `desktop_stream` capability returns the same 403, and `GET /v1/providers` lists no
+         *     `desktop_stream`. A sandbox whose provider cannot sign such a link returns 400
+         *     `unsupported` with `details.capability: desktop_stream`. A sandbox on a provider without a desktop, such as
+         *     Modal or E2B, returns 400 `unsupported` with `details.capability: desktop`, as
+         *     `GET .../desktop/screen` does, and so does a Daytona sandbox whose image lacks
+         *     the desktop packages. A paused sandbox returns 409.
+         *
+         *     Scope: `sandboxes`. A dashboard session needs the member role on the project,
+         *     because the link gives control of the sandbox.
+         */
+        get: operations["getDesktopStream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/snapshots": {
         parameters: {
             query?: never;
@@ -1046,7 +1113,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`. */
+                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat` or `primeintellect`. */
                 provider: string;
             };
             cookie?: never;
@@ -1638,6 +1705,9 @@ export interface paths {
          *     only at this key's own limits. A limit on a key above it can still refuse a
          *     call first.
          *
+         *     `features` lists every feature flag and whether it is on for this key's account
+         *     and project, so an SDK or the CLI can check a feature before calling it.
+         *
          *     Scope: any.
          *
          *     ```bash
@@ -1844,7 +1914,7 @@ export interface paths {
          *     project sees every key of the projects they may see, each with its
          *     `project_id`.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` entry also carries `sandbox_health`: whether recent
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat` or `primeintellect` entry also carries `sandbox_health`: whether recent
          *     sandbox creates on that provider failed, and whether Meadow is trying it last
          *     for now. It is read-only.
          *
@@ -1895,6 +1965,9 @@ export interface paths {
          *     | `e2b` | `api_key` (an E2B project API key; the key selects the project) |
          *     | `blaxel` | `api_key`, `workspace` (a Blaxel API key and the name of the workspace it reaches) |
          *     | `vercel` | `token`, `team_id`, `project_id` (a Vercel access token with access to the team, and the project that holds the sandboxes) |
+         *     | `instabox` | `api_key` (an InstaBox API key, `ibk_...`; the key selects the workspace) |
+         *     | `boat` | `api_key` (a Boat API key, `boat_...`; the key acts as its account or organization) |
+         *     | `primeintellect` | `api_key`, and optionally `team_id` (a Prime Intellect API key with the `sandbox` scope, and the team that holds and pays for the sandboxes) |
          *
          *     Rules:
          *
@@ -1959,7 +2032,7 @@ export interface paths {
          *     keys stay and move up. Model calls and new sandboxes stop using that key at
          *     once.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` key that still has sandboxes starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat` or `primeintellect` key that still has sandboxes starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many. Disable the key instead (`PATCH
          *     /v1/provider-keys/{provider}/keys/{name}` with `{"disabled": true}`): no new
@@ -2316,7 +2389,8 @@ export interface paths {
         /**
          * Get the signed-in person, their account and the invites they can accept
          * @description Returns the person the session token names, their memberships, each with the
-         *     account name and the person's role, and the invites they can accept. Any
+         *     account name and the person's role, the invites they can accept, and which
+         *     features are on for them (`features`). Any
          *     signed-in person gets 200, also one who belongs to no account yet: then
          *     `memberships` is empty and `open_invites` lists the open invites to their email.
          *     Every other route answers a person in no account with 403 `no_account_access`.
@@ -2725,7 +2799,7 @@ export interface paths {
          *     position. Model calls stop using it at once. Project routing that names it
          *     skips it.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel` key that still has sandboxes starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat` or `primeintellect` key that still has sandboxes starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many and suggests disabling the key instead
          *     (`PATCH` with `{"disabled": true}`), which stops new sandboxes and leaves the
@@ -3064,6 +3138,7 @@ export interface webhooks {
          *     | `sandbox.provider_failed` | One vendor failed during create and Meadow is moving on. |
          *     | `sandbox.running` | The sandbox is ready for commands. |
          *     | `sandbox.paused` | The sandbox was paused. |
+         *     | `sandbox.egress_cap_reached` | The sandbox sent its `max_egress_gb`. Its network is blocked, or it is being deleted: `network_usage.egress_cap.action` in the payload says which. |
          *     | `sandbox.resumed` | A paused sandbox runs again. |
          *     | `sandbox.terminated` | The sandbox ended: deleted, timed out, idle, or ended by the vendor at its lifetime limit. |
          *     | `sandbox.failed` | No vendor could create it, or the vendor lost it. |
@@ -3435,6 +3510,29 @@ export interface components {
              * @example 0
              */
             unknown_cost_records: number;
+            /**
+             * Format: int64
+             * @description Bytes sent out by the provider sandboxes that ended inside the range, as `network_usage` counts them. Sandboxes with no figure add nothing: see `unknown_network_records`.
+             * @example 200000000
+             */
+            egress_bytes?: number;
+            /**
+             * Format: int64
+             * @description Bytes received by the same sandboxes.
+             * @example 900000
+             */
+            ingress_bytes?: number;
+            /**
+             * @description Their `egress_cost`: the bytes sent out at the provider's list egress price. Meadow's figure, not in `cost`.
+             * @example 0.007
+             */
+            egress_cost?: number;
+            /**
+             * Format: int64
+             * @description Provider sandboxes that served, ended inside the range and have no network figure, such as every Daytona sandbox. They add nothing to the byte and cost figures.
+             * @example 0
+             */
+            unknown_network_records?: number;
             create_ms: components["schemas"]["UsagePercentiles"];
         };
         /** @description GPU time for one GPU class at one provider over the range. */
@@ -4251,10 +4349,10 @@ export interface components {
         /**
          * @description The name of a vendor. Model providers and sandbox providers share one list.
          *     Model providers: `anthropic`, `openai`, `google`, `xai`, `azure`, `bedrock`,
-         *     `vertex`, `openrouter`, `fireworks`, `deepseek`. Sandbox providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`.
+         *     `vertex`, `openrouter`, `fireworks`, `deepseek`. Sandbox providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`.
          * @enum {string}
          */
-        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
+        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect";
         /**
          * @description A model provider (`anthropic`), or one stored key of it written
          *     `provider:key` (`anthropic:batch`), where `key` is the key's name. A provider
@@ -4349,6 +4447,16 @@ export interface components {
              * @enum {string}
              */
             reason?: "served" | "no_capacity" | "quota_exceeded" | "rate_limited" | "timeout" | "auth_failed" | "invalid_request" | "refused" | "unsupported" | "no_provider_key" | "image_pull_failed" | "build_failed" | "provider_lost" | "vendor_error";
+            /**
+             * @description Set on a sandbox create try that could not buy a machine because the key or
+             *     a hard budget has no room for it: the 402 code the create's hold was refused
+             *     with. It happens on a macOS create the project accepted to run only on a Mac
+             *     it already paid for, when that Mac had no free slot (`outcome` `no_capacity`).
+             *     Retrying does not help until the key's limit or the budget has room.
+             * @example key_spend_limit_exceeded
+             * @enum {string}
+             */
+            spend_code?: "key_spend_limit_exceeded" | "budget_exceeded";
             /**
              * Format: date-time
              * @description When Meadow started this try. Absent on attempts recorded before 2026-11-24.
@@ -4534,7 +4642,7 @@ export interface components {
              *     in the route's `excluded` with reason `ignored`. A project's
              *     `routing.sandboxes` does not take it and returns 400.
              */
-            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
+            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect")[];
             /**
              * @description Order the providers by a measure instead of by `order`. The values are
              *     OpenRouter's (https://openrouter.ai/docs/guides/routing/provider-selection.md).
@@ -4673,7 +4781,7 @@ export interface components {
          *       "error": null,
          *       "sandbox_ended": false,
          *       "created_at": "2026-01-01T00:49:00Z",
-         *       "expires_at": "2026-01-01T00:56:00Z"
+         *       "expires_at": "2026-01-01T00:57:00Z"
          *     }
          */
         Snapshot: {
@@ -4833,10 +4941,11 @@ export interface components {
         /** @description One sandbox provider, with each way it can run a sandbox. */
         Provider: {
             /**
-             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`.
+             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat` or `primeintellect`.
              * @example modal
              */
             id: string;
+            egress?: components["schemas"]["ProviderEgressPrice"];
             /**
              * @description - `direct`: the key's project stores a usable key for this provider, and
              *       the provider bills that account.
@@ -4866,8 +4975,56 @@ export interface components {
             gpus: string[];
             /** @description The longest `timeout_seconds` it takes. Null means no limit. */
             max_timeout_seconds: number | null;
+            /**
+             * @description Set when each create on this configuration buys a whole machine for this many
+             *     seconds, charged in full even when the sandbox ends early: 86400 for Daytona
+             *     macOS, where Apple's licence leases a Mac for at least 24 hours. Such a
+             *     configuration takes a create only with its `os` and
+             *     `reservation.accept_minimum_charge: true`. Null for the others.
+             * @example 90000
+             */
+            reserved_period_seconds?: number | null;
             /** @description The capability names it has. See `capabilities` in `GET /v1/providers`. */
             capabilities: string[];
+            /**
+             * @description `measured`: Meadow reads a sandbox's network counters on this configuration, so
+             *     its sandboxes show `network_usage` bytes, are charged egress and obey
+             *     `max_egress_gb`. Listed only after a live test sent a known number of bytes
+             *     out and the counters matched. `unknown`: Meadow has no figure, charges no
+             *     egress, and `max_egress_gb` does nothing.
+             * @enum {string}
+             */
+            network_usage?: "measured" | "unknown";
+        };
+        /**
+         * @description What the provider lists for data a sandbox sends out, as Meadow prices it for
+         *     `egress_cost`. Meadow takes no free allowance off, because it cannot see the
+         *     account's other traffic.
+         */
+        ProviderEgressPrice: {
+            /**
+             * @description `listed`: read from the provider's pricing page on `checked_on`. `unknown`: Meadow has no price for it, and its sandboxes are charged no egress.
+             * @enum {string}
+             */
+            status: "listed" | "unknown";
+            /**
+             * Format: double
+             * @description US dollars per GiB (2^30 bytes) sent out. 0 when the provider lists no network charge. Null when `status` is `unknown`.
+             * @example 0.04
+             */
+            usd_per_gib: number | null;
+            /**
+             * @description The free allowance the provider lists, in its own words, for the account and not per sandbox. Null when it lists none.
+             * @example 1 TiB a month on Starter, 10 TiB on Team, 100 TiB on Enterprise
+             */
+            free_allowance: string | null;
+            /** @description The pricing page the figure comes from. */
+            source: string | null;
+            /**
+             * Format: date
+             * @description When Meadow last read that page.
+             */
+            checked_on: string | null;
         };
         ProviderList: {
             providers: components["schemas"]["Provider"][];
@@ -5020,7 +5177,7 @@ export interface components {
              * @description Providers to build on now. Default is every provider in the project's sandbox
              *     order that the account has a key for. Returns 403 on a locked project.
              */
-            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
+            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect")[];
             /**
              * @description Register images that already exist at the providers, in place of
              *     `dockerfile`. One entry per provider. Each provider must have a usable key in
@@ -5035,7 +5192,7 @@ export interface components {
              * @description The provider that holds the image.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect";
             /**
              * @description The provider's name or id for the image: a Daytona snapshot name or id, or a
              *     Modal image id (`im-...`). The provider must report it ready. The build
@@ -5052,7 +5209,7 @@ export interface components {
              * @description The provider this build is for.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect";
             /**
              * @description `building` until the provider finishes. `ready` means sandboxes can start from it on this provider. `failed` carries the reason in `error`.
              * @enum {string}
@@ -5152,7 +5309,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
+            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect")[];
             /** @description The label given at create. Null when none was given. */
             name?: string | null;
             /** @description Hash of the Dockerfile text and build context, or of the registered references. Two images with the same hash in one project are the same image. */
@@ -5199,9 +5356,12 @@ export interface components {
              *     returns 400, as before.
              *
              *     Left out, with no `image_id` or `snapshot_id`, each provider starts its default
-             *     image: `daytonaio/sandbox:0.11.0` on Daytona (it has the desktop packages) and
-             *     `python:3.12-slim` on Modal. E2B has no default image in Meadow yet and is skipped
-             *     with an `unsupported` attempt. The sandbox's `image` says which image it got. An empty
+             *     image: `daytonaio/sandbox:0.11.0` on Daytona (it has the desktop packages),
+             *     `python:3.12-slim` on Modal, Vercel's managed
+             *     `vcr.vercel.com/vercel/sandbox/universal:latest` on Vercel and
+             *     `blaxel/base-image:latest` on Blaxel and `instabox/agent-browser:latest`
+             *     (InstaBox's default template) on InstaBox. E2B has no default image
+             *     in Meadow yet and is skipped with an `unsupported` attempt. The sandbox's `image` says which image it got. An empty
              *     string returns 400.
              * @example python:3.12-slim
              */
@@ -5244,6 +5404,10 @@ export interface components {
              *     for your account is lower than `timeout_seconds` is skipped with an
              *     `unsupported` attempt that says so (checked on Daytona, which reports the
              *     time it will end a sandbox).
+             *
+             *     Leave it out with `capabilities: ["always_on"]`: such a sandbox has no end
+             *     time, and sending `timeout_seconds` with it returns 400. `null` still returns
+             *     400.
              * @default 3600
              */
             timeout_seconds?: number;
@@ -5252,6 +5416,11 @@ export interface components {
              *     background command running. At least 1. Left out, the sandbox never ends for
              *     being idle. A foreground or streamed `exec` call, a file upload, and a file
              *     download count as activity for as long as they are open.
+             *
+             *     With `capabilities: ["always_on"]` the idle timeout is on by default: left
+             *     out, it is 3600. An idle always-on sandbox is paused, not ended, on a
+             *     provider that can pause, and its `status_reason` reads `idle`. `0` turns the
+             *     idle timeout off, and is accepted only with `always_on`.
              */
             idle_timeout_seconds?: number;
             /**
@@ -5364,12 +5533,34 @@ export interface components {
                 count?: number;
             };
             /**
-             * @description The guest operating system. Every provider configuration Meadow serves runs
-             *     `linux`, so `macos` and `windows` leave no provider and return 400
-             *     `no_eligible_provider`.
+             * @description The guest operating system. `linux` is the default of every provider.
+             *     `macos` runs on Daytona only where the `sandbox-macos` feature flag is on, else
+             *     it returns 403 `feature_disabled`; and only with
+             *     `reservation.accept_minimum_charge: true`, because each such create buys a Mac
+             *     for at least 24 hours (see `reservation`). `windows` leaves no provider and
+             *     returns 400 `no_eligible_provider`.
              * @enum {string}
              */
             os?: "linux" | "macos" | "windows";
+            /**
+             * @description Only with `os: "macos"`; with any other `os` the call returns 400
+             *     `parameter_invalid`. A macOS create buys one Mac for one period of at least 24
+             *     hours, Apple's minimum lease. The provider charges the whole period when it
+             *     sells the Mac, even when the sandbox ends early, never starts, or is deleted
+             *     within the hour. Meadow buys the Mac with automatic renewal off, so the
+             *     reservation ends with its period and nothing renews. The create holds the whole
+             *     period's price against the key's limit and hard budgets, so a key with less
+             *     room left is refused with 402 before anything is bought. A macOS create takes
+             *     `count` 1 only.
+             */
+            reservation?: {
+                /**
+                 * @description `true` accepts the whole-period charge. Without it a macOS create leaves
+                 *     Daytona out with reason `reservation` and returns 400
+                 *     `no_eligible_provider`.
+                 */
+                accept_minimum_charge?: boolean;
+            };
             /**
              * @description The weakest isolation the sandbox may get, ordered `container`, `gvisor`, `vm`.
              *     A provider configuration below it is left out, with reason `isolation`.
@@ -5427,8 +5618,22 @@ export interface components {
              *     `ssh` also turns SSH on, as `ssh: true` does. `ports` only filters: list the
              *     ports in `ports` as before. `volumes` filters providers now, and the routes that use it are not
              *     available yet (see Known limits). `desktop` routes the create to Daytona.
+             *     `desktop_stream` does too, where the `desktop-stream` feature flag is on; where it
+             *     is off, asking for it returns 403 `feature_disabled`.
              *     Meadow does not check the image at create: the desktop routes say what an
              *     image lacks on first use.
+             *
+             *     `always_on` asks for a sandbox with no end time. Leave `timeout_seconds` out.
+             *     Only Daytona lists it. The project must allow it with
+             *     `max_always_on_sandboxes`, which is 0 until an admin raises it, and the
+             *     account needs the feature turned on (403 `feature_disabled` otherwise). The
+             *     sandbox costs money for as long as it runs or is paused, with no end:
+             *     Meadow holds 24 hours of its list price against the key's `limit` and the
+             *     hard budgets, and renews the hold about every 22 hours, charging the time it
+             *     ran. When the next 24 hours do not fit, or the key that created the sandbox
+             *     is revoked, expired or disabled, Meadow pauses the sandbox (or ends it on a
+             *     provider that cannot pause) and says why in `status_reason`. `model_access`
+             *     and `sandbox_access` cannot be combined with it yet.
              */
             capabilities?: string[];
         };
@@ -5436,8 +5641,9 @@ export interface components {
          * @description What the vendor billed for this sandbox, as the vendor reports it. Returned by
          *     `GET /v1/sandboxes/{sandbox_id}` and `GET /v1/sandboxes`, and left out of the
          *     other sandbox responses. It covers every vendor sandbox the create started, a
-         *     provider that Meadow moved on from included. Meadow states no cost of its own
-         *     for a sandbox: no list price times time, and nothing while the sandbox runs.
+         *     provider that Meadow moved on from included. `cost` is never Meadow's own
+         *     figure: no list price times time, and nothing while the sandbox runs. The one
+         *     figure of Meadow's own is `egress_cost`, kept apart.
          *
          *     - `provider_reported`: `cost` is the sum of what the vendor billed, read from
          *       the vendor after the sandbox ended. Daytona and Modal report dollars per
@@ -5492,6 +5698,19 @@ export interface components {
              * @example 90
              */
             billed_seconds?: number | null;
+            /**
+             * Format: double
+             * @description The data the sandbox sent out, priced at the provider's list egress price
+             *     with no free allowance taken off: `network_usage.egress_bytes` times
+             *     `egress.usd_per_gib` of the provider in `GET /v1/providers`. It is Meadow's
+             *     figure, kept apart from `cost`, and it counts toward key limits and hard
+             *     budgets on top of the sandbox's other charge. It is 0 on a provider that
+             *     lists no egress price, and only goes up. Null when `network_usage.status` is
+             *     `unknown`. Left out of responses other than `GET /v1/sandboxes/{sandbox_id}`
+             *     and `GET /v1/sandboxes`.
+             * @example 0.008
+             */
+            egress_cost?: number | null;
         };
         Sandbox: {
             /**
@@ -5519,7 +5738,7 @@ export interface components {
              */
             failure_reason?: null | "all_providers_failed" | "image_pull_failed" | "build_failed" | "timeout" | "provider_lost" | "internal";
             /** @description The provider hosting the sandbox. Null until one accepts it. */
-            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel") | null;
+            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect") | null;
             /** @description The vendor's own id, for finding the sandbox in their dashboard. */
             provider_sandbox_id?: string | null;
             /** @description Every try to create the sandbox, in order. Empty until the first try ends. */
@@ -5575,15 +5794,23 @@ export interface components {
             started_at?: string | null;
             /**
              * Format: date-time
-             * @description When `timeout_seconds` ends the sandbox: `started_at` plus the timeout. Null until it is running.
+             * @description When `timeout_seconds` ends the sandbox: `started_at` plus the timeout. Null until it is running. For an always-on sandbox, the end of the 24 hour window Meadow holds; Meadow moves it a window ahead at each renewal, and it never ends the sandbox.
              */
             expires_at?: string | null;
+            /**
+             * @description The longest the sandbox lives, in seconds: the `timeout_seconds` sent at create, or the 3600 second default when none was sent. `expires_at` is `started_at` plus this. Left out for an always-on sandbox, which has no end time.
+             * @example 4000
+             */
+            timeout_seconds?: number;
+            /** @description The `idle_timeout_seconds` sent at create. Null when none was sent: the sandbox then ends at `timeout_seconds` or on delete. For an always-on sandbox, 3600 when none was sent, and null when it was sent as 0. */
+            idle_timeout_seconds?: number | null;
             /**
              * Format: date-time
              * @description When the sandbox became `terminated`. Null otherwise.
              */
             terminated_at?: string | null;
             cost?: components["schemas"]["SandboxCost"];
+            network_usage?: components["schemas"]["SandboxNetworkUsage"];
             /**
              * Format: date-time
              * @description When the sandbox was paused. Null unless it is `paused`.
@@ -5593,13 +5820,13 @@ export interface components {
             image?: string | null;
             /** @description The GPUs asked for, as `resources.gpu`. Null without GPUs. */
             gpu?: components["schemas"]["SandboxGpu"] | null;
-            /** @description The guest operating system of the configuration that served, `linux`. Null until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
+            /** @description The guest operating system of the configuration that served: `linux`, or `macos` for a Daytona macOS sandbox. Null until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
             os?: string | null;
             /** @description The isolation of the configuration that served: `container` on Daytona, `gvisor` or `vm` on Modal. Null until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
             isolation?: string | null;
             /** @description The region the sandbox runs in: Daytona's `target`, such as `us`, or the Modal region when `provider.options.modal.regions` names exactly one. Null otherwise, until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
             region?: string | null;
-            /** @description The capabilities this sandbox can use, from the configuration that served. A capability the provider fixes at create is listed only when the create asked for it: `pause` (also listed with `memory_pause`), `memory_pause`, `memory_snapshot`, and `ssh` (or `ssh: true`). `ports` is listed when the create listed ports. `snapshot` and `memory_snapshot` are left out while the sandbox holds credentials Meadow put there. `desktop` is listed for Daytona's default image or when the create asked for it. Empty until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
+            /** @description The capabilities this sandbox can use, from the configuration that served. A capability the provider fixes at create is listed only when the create asked for it: `pause` (also listed with `memory_pause`), `memory_pause`, `memory_snapshot`, and `ssh` (or `ssh: true`). `ports` is listed when the create listed ports. `snapshot` and `memory_snapshot` are left out while the sandbox holds credentials Meadow put there. `desktop` and `desktop_stream` are listed for Daytona's default image or when the create asked for either. Empty until a provider serves the sandbox, and for a sandbox that started before Meadow recorded it (December 2026). */
             capabilities?: string[];
             /** @description The snapshot the sandbox started from. Null otherwise. */
             snapshot_id?: string | null;
@@ -5607,6 +5834,123 @@ export interface components {
             volumes?: components["schemas"]["VolumeMount"][];
             /** @description `direct`: the provider bills the account behind the project's provider key. Always `direct`. */
             billing?: string | null;
+            /** @description True for a sandbox created with `capabilities: ["always_on"]`. It has no end time: its `expires_at` is the end of the 24 hour window Meadow holds, and Meadow renews the window before it ends. */
+            always_on?: boolean;
+            /**
+             * @description Why Meadow paused or ended the sandbox on its own. Null otherwise, and after a
+             *     resume.
+             *
+             *     - `idle`: an always-on sandbox passed its `idle_timeout_seconds` and was paused.
+             *     - `always_on_spend_limit`: the next 24 hour window does not fit the dollar `limit` of the key that created the sandbox, or of a key above it.
+             *     - `always_on_budget`: the next window does not fit a hard budget.
+             *     - `always_on_key_revoked`: the key that created the sandbox is revoked, was minted from a key that is, or no longer exists.
+             *     - `always_on_key_expired`: that key has expired.
+             *     - `always_on_key_disabled`: that key, or a key above it, is disabled.
+             *     - `always_on_account_disabled`: the account is disabled.
+             *
+             *     For the `always_on_` reasons Meadow pauses the sandbox, or ends it on a
+             *     provider that cannot pause. A paused one stays paused until it is resumed or
+             *     deleted, and a resume renews the window first, so it is refused with the same
+             *     reason until the limit, budget or key allows it.
+             * @enum {string|null}
+             */
+            status_reason?: null | "idle" | "always_on_spend_limit" | "always_on_budget" | "always_on_key_revoked" | "always_on_key_expired" | "always_on_key_disabled" | "always_on_account_disabled";
+            /** @description The spend of an always-on sandbox. Returned by `GET /v1/sandboxes/{sandbox_id}` and `GET /v1/sandboxes`, and left out of the other sandbox responses. Null for every other sandbox. */
+            always_on_window?: components["schemas"]["SandboxAlwaysOnWindow"] | null;
+        };
+        /**
+         * @description What an always-on sandbox has cost Meadow's counters so far and what it holds now.
+         *     These are Meadow's figures at the provider's list price, the ones the key's
+         *     `limit` and hard budgets count. They are not the provider's bill: `cost` is that,
+         *     once the sandbox has ended.
+         */
+        SandboxAlwaysOnWindow: {
+            /**
+             * Format: double
+             * @description Charged to the key's `limit` and the hard budgets so far: list price times the time the sandbox has run or been paused, until the provider's figure replaces it after the end, plus the egress measured so far.
+             * @example 10
+             */
+            charged_usd: number;
+            /**
+             * Format: double
+             * @description Held for the current window: 24 hours at list price. 0 once the sandbox has ended.
+             * @example 6
+             */
+            held_usd: number;
+            /**
+             * Format: date-time
+             * @description When the current window's hold ends.
+             */
+            window_ends_at: string;
+            /**
+             * Format: date-time
+             * @description When Meadow renews the hold next: 2 hours before the window ends, or 15 minutes after a refused renewal. Null once the sandbox has ended.
+             */
+            next_renewal_at?: string | null;
+            /** @description Renewals that held a new window. */
+            renewals: number;
+        };
+        /**
+         * @description The data the sandbox sent and received, summed over every provider sandbox the
+         *     create started. Returned by `GET /v1/sandboxes/{sandbox_id}` and
+         *     `GET /v1/sandboxes`, and left out of the other sandbox responses.
+         *
+         *     Meadow reads the network interface counters inside the sandbox about once a
+         *     minute while it runs, and again before it pauses, ends or reaches
+         *     `expires_at`. A root user in the sandbox can change or route around those
+         *     counters, so a `measured` figure is a floor.
+         *
+         *     - `measured`: Meadow's readings cover the sandbox's life up to the last read.
+         *     - `partial`: the sandbox ended before Meadow's last read, so the figure leaves
+         *       out what it sent after the reading before. It is still charged.
+         *     - `provider_reported`: the provider's own figure. No provider on main reports
+         *       one yet.
+         *     - `unknown`: no figure. The provider configuration is not measured (see
+         *       `network_usage` in `GET /v1/providers`), or no reading has succeeded yet.
+         *       Unknown never means none was sent.
+         */
+        SandboxNetworkUsage: {
+            /**
+             * @description How far the figure can be trusted. See above.
+             * @enum {string}
+             */
+            status: "provider_reported" | "measured" | "partial" | "unknown";
+            /**
+             * Format: int64
+             * @description Bytes sent out. Null when `status` is `unknown`.
+             * @example 200000000
+             */
+            egress_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description Bytes received. Null when `status` is `unknown`.
+             * @example 900000
+             */
+            ingress_bytes?: number | null;
+            /**
+             * Format: date-time
+             * @description When Meadow last read the counters. Null when it has not.
+             */
+            read_at?: string | null;
+            /** @description Set once the sandbox reached its `max_egress_gb`. Null otherwise. */
+            egress_cap?: components["schemas"]["SandboxEgressCap"] | null;
+        };
+        SandboxEgressCap: {
+            /**
+             * Format: double
+             * @description The cap in force when the sandbox reached it.
+             */
+            limit_gb: number;
+            /**
+             * Format: date-time
+             * @description When the reading that reached it was taken.
+             */
+            reached_at: string;
+            /**
+             * @description `network_blocked`: Meadow set the sandbox's network to `block_all`, and the network rules can no longer be changed. `sandbox_ended`: the provider could not block it, so Meadow deleted it. Null while Meadow has not yet done either; it tries again at the next reading.
+             * @enum {string|null}
+             */
+            action: "network_blocked" | "sandbox_ended" | null;
         };
         /** @description Where a create with the given body would go now. Returned by `POST /v1/sandboxes/route`. */
         SandboxRoute: {
@@ -5632,7 +5976,7 @@ export interface components {
         };
         SandboxRouteCandidate: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect";
             /** @description True when the circuit breaker moved this vendor to the end. It is still tried if every vendor before it fails. */
             skipped: boolean;
             /**
@@ -5674,14 +6018,14 @@ export interface components {
         };
         SandboxRouteExclusion: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect";
             /**
-             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key.
+             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `reservation.accept_minimum_charge: true` or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key.
              * @example no_provider_key
              */
             reason: string;
             /**
-             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `provider.ignore`, `os` or `isolation`. Null with `no_provider_key` and `unsupported`.
+             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `provider.ignore`, `os`, `isolation`, `reservation.accept_minimum_charge` or `count`. Null with `no_provider_key` and `unsupported`.
              * @example docker
              */
             requirement?: string | null;
@@ -5691,7 +6035,7 @@ export interface components {
         /** @description One provider that Meadow moved to the end of a sandbox create's route, and why. */
         SkippedProvider: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect";
             /**
              * @description The attempt reason that opened the provider's breaker, as in
              *     `attempts[].reason`: `quota_exceeded`, `no_capacity`, `rate_limited`,
@@ -5797,6 +6141,48 @@ export interface components {
              * @default false
              */
             stdin?: boolean;
+        };
+        /**
+         * @description A short-lived link to a sandbox's live desktop. It is a bearer link: treat it as
+         *     a credential. `kind` says how the link reaches the desktop; Meadow may add kinds
+         *     later, such as a WebSocket through Meadow, so read `kind` before using the other
+         *     fields.
+         */
+        DesktopStream: {
+            /** @enum {string} */
+            object: "desktop_stream";
+            sandbox_id: string;
+            /** @description The provider that runs the sandbox and signed the link. */
+            provider: string;
+            /**
+             * @description How the link reaches the desktop. Both go straight to the provider, which checks
+             *     the token in them; Meadow is not in the path.
+             *
+             *     - `novnc_page`: `url` opens the provider's noVNC page (Daytona Linux).
+             *     - `vnc_websocket`: there is no page and `url` is null; connect a VNC client
+             *       such as noVNC to `websocket_url` (Daytona macOS).
+             * @enum {string}
+             */
+            kind: "novnc_page" | "vnc_websocket";
+            /** @description Always true. Anyone who holds `url` or `websocket_url` can watch and drive the desktop until `expires_at`, with no Meadow key. */
+            bearer: boolean;
+            /**
+             * Format: uri
+             * @description With `kind` `novnc_page`, open it in a browser: the provider's noVNC page connects at once and scales the screen to the window. Null with `vnc_websocket`.
+             */
+            url: string | null;
+            /**
+             * Format: uri
+             * @description The VNC protocol (RFB) over a WebSocket, for a VNC client of your own, such as noVNC in your page. The VNC server asks for no password.
+             */
+            websocket_url: string;
+            /**
+             * Format: date-time
+             * @description When the provider ends the link. A session opened with it closes then too.
+             */
+            expires_at: string;
+            /** @description True when the link shows the desktop and sends no input. Meadow enforces it in the sandbox, not in the page. */
+            view_only: boolean;
         };
         /** @description How to reach one port of a sandbox. Treat it as a credential. */
         PortAccess: {
@@ -5928,7 +6314,7 @@ export interface components {
              * @description What happened. See the `sandboxEvent` webhook.
              * @enum {string}
              */
-            type: "sandbox.creating" | "sandbox.provider_failed" | "sandbox.running" | "sandbox.paused" | "sandbox.resumed" | "sandbox.terminated" | "sandbox.failed";
+            type: "sandbox.creating" | "sandbox.provider_failed" | "sandbox.running" | "sandbox.paused" | "sandbox.resumed" | "sandbox.terminated" | "sandbox.failed" | "sandbox.egress_cap_reached";
             /**
              * Format: date-time
              * @description When the event happened.
@@ -5955,6 +6341,16 @@ export interface components {
              */
             max_sandboxes?: number | null;
             /**
+             * @description The most always-on sandboxes (`capabilities: ["always_on"]`) of this project
+             *     that may be alive at once. 0, the default, allows none: a create asking for
+             *     one returns 403 `project_always_on_limit_exceeded`. Raise it to let the
+             *     project's keys create sandboxes that cost money with no end time. They also
+             *     count toward `max_sandboxes`. Lowering it ends no sandbox.
+             * @default 0
+             * @example 2
+             */
+            max_always_on_sandboxes?: number;
+            /**
              * @description The output token cap Meadow sends on a model call made with this project's
              *     keys when the call sets none and the key has no `default_output_cap` of its
              *     own. Null or left out, the default, sends the call unchanged. See
@@ -5962,6 +6358,15 @@ export interface components {
              * @example 20000
              */
             default_output_cap?: number | null;
+            /**
+             * Format: double
+             * @description The most data, in GB (10^9 bytes), one sandbox of this project may send out
+             *     before Meadow blocks its network or ends it, for a key with no
+             *     `max_egress_gb` of its own or above it. Null or left out, the default, sets no cap. See
+             *     `max_egress_gb` on `POST /v1/keys`.
+             * @example 50
+             */
+            max_egress_gb?: number | null;
             /** @description Defaults for every request made with this project's keys. On update it is replaced as a whole. */
             routing?: {
                 /** @description Defaults for model calls. */
@@ -6104,7 +6509,7 @@ export interface components {
             project_id?: string | null;
             /**
              * Format: double
-             * @description What was spent in the current window, from the usage records: model calls at list price, and sandboxes that ended in the window with a cost the vendor reported. A running sandbox adds nothing until it ends and the vendor reports it. The name is OpenRouter's.
+             * @description What was spent in the current window, from the usage records: model calls at list price, and sandboxes that ended in the window with a cost the vendor reported, plus their `egress_cost`. A running sandbox adds nothing until it ends and the vendor reports it. The name is OpenRouter's.
              */
             spend_usd: number;
             /**
@@ -6212,6 +6617,7 @@ export interface components {
              *     | `access.revoked` | Meadow's operators revoked a person's beta access: their open invite to this account was revoked, their membership removed, or both. `actor.type` is `system`. `details` holds `email`, `invite_revoked` and `membership_removed`. |
              *     | `member.joined` | A person accepted an invite. The resource is the invite id, the actor is the person's session, and `details` holds `role`. |
              *     | `sandbox.stopped_at_limit` | Meadow deleted a running sandbox because a key with `limit_action` `stop_sandboxes` spent its `limit`. |
+             *     | `sandbox.stopped_at_egress_cap` | Meadow deleted a running sandbox that reached its `max_egress_gb`, because its provider refused to block its network. |
              * @example api_key.updated
              */
             type: string;
@@ -6324,7 +6730,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[];
+            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect")[];
             /**
              * Format: date-time
              * @description When the key stops working. Must be in the future. Null or left out means it does not expire.
@@ -6436,6 +6842,28 @@ export interface components {
              */
             default_output_cap?: number | null;
             /**
+             * Format: double
+             * @description The most data, in GB (10^9 bytes), one sandbox made with this key may send
+             *     out. Meadow checks it at each reading of the sandbox's network counters,
+             *     about once a minute. When a sandbox reaches it, Meadow blocks the
+             *     sandbox's outbound network, or ends the sandbox where the provider cannot
+             *     block it, and sends the `sandbox.egress_cap_reached` event.
+             *     `network_usage.egress_cap` on the sandbox says which. A sandbox sends what it
+             *     sends between two readings, so it can end above the cap.
+             *
+             *     It wins over the project's `max_egress_gb`, higher or lower. A key minted
+             *     from this one is held to it too: the lowest `max_egress_gb` on the key and
+             *     the keys above it applies, so a minted key's own value can only lower it.
+             *     Once a sandbox reaches it, a change to the sandbox's `network` returns 409.
+             *     It acts only on a sandbox whose provider configuration
+             *     measures network use (`network_usage` in `GET /v1/providers`), and only
+             *     while the feature `sandbox-egress-cap` is on for the account (`features`
+             *     on `GET /v1/key`); until then it is stored and does nothing. Null or left out, the default, sets no cap, or
+             *     uses the project's.
+             * @example 10
+             */
+            max_egress_gb?: number | null;
+            /**
              * @description When the key's `max_requests`, `max_tokens` and `limit` counters go back to zero. The
              *     name, the values and the clock are OpenRouter's `limit_reset`: `daily` resets
              *     at midnight UTC, `weekly` on Monday at midnight UTC (weeks run Monday to
@@ -6506,6 +6934,11 @@ export interface components {
             /** @description The new output token cap for model calls that set none. Null removes it. See `default_output_cap` on `POST /v1/keys`. A call already running keeps the cap it was sent with. */
             default_output_cap?: number | null;
             /**
+             * Format: double
+             * @description The new egress cap per sandbox, in GB. Null removes it. See `max_egress_gb` on `POST /v1/keys`. Running sandboxes of the key get the new cap at their next reading.
+             */
+            max_egress_gb?: number | null;
+            /**
              * @description When the counters reset. Null means no reset. See `limit_reset` on `POST /v1/keys`.
              * @enum {string|null}
              */
@@ -6521,11 +6954,26 @@ export interface components {
             /** @description The new list of model providers, with the rules of `allowed_models` here. Null removes the list. */
             allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek")[] | null;
             /** @description The new list of sandbox providers, with the rules of `allowed_models` here. Null removes the list. */
-            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel")[] | null;
+            allowed_sandbox_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect")[] | null;
         };
         Key: components["schemas"]["KeyCreate"] & {
             /** @description The key id (`key_...`). Use it to read, update or revoke the key. It is not the secret. */
             id: string;
+            /**
+             * @description Only on `GET /v1/key`: the id of the key's account (`acc_...`). Feature flags
+             *     target it as `account_id`, and the key's `project_id` as `project_id`.
+             */
+            account_id?: string;
+            /**
+             * @description Only on `GET /v1/key`: every feature flag and whether it is on for this
+             *     key's account and project, keyed by flag key, such as `sandboxes-create`
+             *     or `provider-e2b`. A route whose flag is off answers 403
+             *     `feature_disabled`. The same map a signed-in person gets from
+             *     `GET /v1/me`.
+             */
+            features?: {
+                [key: string]: boolean;
+            };
             /** @description The last four characters of the secret. */
             last4?: string;
             /**
@@ -6638,6 +7086,12 @@ export interface components {
         Me: {
             /** @enum {string} */
             object: "me";
+            /**
+             * @description The id of the account this request acted in (`acc_...`): the person's account, or
+             *     the one `x-meadow-account` names. Null for a person in no account. Feature flags
+             *     target it as `account_id`.
+             */
+            account_id: string | null;
             user: {
                 /** @description The person's user id. */
                 id: string;
@@ -6650,6 +7104,16 @@ export interface components {
             memberships: components["schemas"]["Membership"][];
             /** @description The open invites to the person's email, oldest first. Empty when the person belongs to an account or the email is not verified. */
             open_invites: components["schemas"]["OpenInvite"][];
+            /**
+             * @description Every feature flag and whether it is on for the person's account, and for the
+             *     project `x-meadow-project` names when the request sends it. Keyed by flag key,
+             *     such as `sandboxes-create` or `provider-e2b`. A route whose flag is off answers
+             *     403 `feature_disabled`. The dashboard hides the sections that are off. The
+             *     Meadow team turns flags on and off; a flag never replaces a role or scope check.
+             */
+            features: {
+                [key: string]: boolean;
+            };
         };
         OpenInvite: {
             /** @description The invite's id. The invite link carries the same value. */
@@ -6802,6 +7266,9 @@ export interface components {
              *     - `e2b`: `{api_key}`, an E2B project API key.
              *     - `blaxel`: `{api_key, workspace}`, a Blaxel API key and the workspace name.
              *     - `vercel`: `{token, team_id, project_id}`, a Vercel access token with access to the team, the team id and the id or name of the project that holds the sandboxes.
+             *     - `instabox`: `{api_key}`, an InstaBox API key.
+             *     - `boat`: `{api_key}`, a Boat API key (`boat_...`).
+             *     - `primeintellect`: `{api_key}`, and optionally `team_id`, a Prime Intellect API key and the team its sandboxes go to.
              *
              *     Any other field returns 400. A string field longer than 8192 bytes returns
              *     400 `parameter_invalid` naming it, before any call to the vendor.
@@ -6992,7 +7459,7 @@ export interface components {
         };
         /**
          * @description What Meadow remembers about recent sandbox creates on this provider with this
-         *     account's key. Present for sandbox providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`) only. It is a circuit breaker.
+         *     account's key. Present for sandbox providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`) only. It is a circuit breaker.
          *     `closed`: the provider is tried in its usual place. `open`: it failed lately, so a
          *     create with another provider in its route tries the other one first, until
          *     `retry_at`. `half_open`: one create is trying it again, and that create's result
@@ -8481,6 +8948,46 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getDesktopStream: {
+        parameters: {
+            query?: {
+                /** @description How long the link works, in seconds, from 60 to 14400. Meadow shortens it to the sandbox's remaining lifetime. A value outside the range returns 400 `parameter_invalid`. */
+                ttl_seconds?: number;
+                /** @description true returns a link that shows the desktop and sends no input to it, enforced in the sandbox. */
+                view_only?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The sandbox `id` returned by `POST /v1/sandboxes`. It must belong to the key's project. */
+                sandbox_id: components["parameters"]["SandboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `no-store`: the body is a credential. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopStream"];
+                };
+            };
+            400: components["responses"]["Unsupported"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenSandboxes"];
+            404: components["responses"]["SandboxNotFound"];
+            409: components["responses"]["SandboxNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["SandboxProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
     listSnapshots: {
         parameters: {
             query?: {
@@ -8775,7 +9282,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel` or `vercel`. */
+                /** @description A sandbox provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat` or `primeintellect`. */
                 provider: string;
             };
             cookie?: never;
