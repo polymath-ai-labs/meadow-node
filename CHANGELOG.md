@@ -4,43 +4,49 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
-Generated from the Meadow API spec at commit `95e1227f142bcfcdc3dfdf7bcd378087df968c3e`.
+## [0.2.0] - 2026-12-04
+
+Generated from the Meadow API spec at commit `530b30529136a925a8bd489a0a44d28ffaf57547`.
 
 ### Added
 
-- `sandboxes.pause(id)` and `sandboxes.resume(id)`, and `pause()` and `resume()` on a `Sandbox`, for a sandbox created with `capabilities: ["pause"]`. A sandbox `status` can be `paused`, with `paused_at`.
-- Snapshots: `sandboxes.snapshot(id, { memory, end_sandbox, name, ttl_seconds, wait })` and `snapshot()` on a `Sandbox`; `snapshots.list`, `get` and `delete`; and `snapshots.waitReady(id)`, which polls until the snapshot is `ready` and throws on `failed`, `deleting` or `deleted`. `create` takes `snapshot_id`.
+- Pause and resume: `sandboxes.pause(id)` and `sandboxes.resume(id)`, also `pause()` and `resume()` on a `Sandbox`, for a sandbox created with `capabilities: ["pause"]`.
+- Snapshots: `sandboxes.snapshot(id, { memory, end_sandbox, name, ttl_seconds, wait })`, also on a `Sandbox`; `snapshots.list`, `get` and `delete`; and `snapshots.waitReady(id)`, which waits until a snapshot is `ready`. Start a sandbox from one with `snapshot_id`.
 - `sandboxes.createBatch({ count, ... })` starts 1 to 20 copies in one call and returns one `Sandbox` per copy.
 - Volumes: `volumes.create`, `list`, `get` and `delete`, and `volumes: [{ id, path, read_only }]` on `create`, `createBatch` and `previewRoute`.
-- The desktop: `sandboxes.getDesktopScreen(id)` returns a PNG, and `sandboxes.sendDesktopInput(id, input)` sends a click, drag, scroll, text or key press. Both are also on a `Sandbox`.
-- `blaxel` and `vercel` are sandbox provider slugs in `ProviderSlug`, `provider.ignore` and `build_on`.
-- `providers.list()` and `providers.get(provider)`: the sandbox providers, their configurations and capabilities, and whether the project has a usable key for each.
-- Agent sign-ins: `agentCredentials.list`, `put(agent, { credential, name })` and `delete(agent, { name })`. Without `name`, `put` and `delete` act on the sign-in named `default`. `create` takes `agent` and `agent_sign_in`.
-- `images.register({ builds: [{ provider, provider_image_ref }] })` registers an image that already exists at a provider. `images.create` stays for a Dockerfile.
+- The desktop: `sandboxes.getDesktopScreen(id)` returns a PNG, `sandboxes.sendDesktopInput(id, input)` sends a click, drag, scroll, text or key press, and `sandboxes.getDesktopStream(id, { ttl_seconds, view_only })` returns a short-lived link to watch or take over the live desktop. All three are also on a `Sandbox`. The link's `url` and `websocket_url` are readable but never printed.
+- `providers.list()` and `providers.get(provider)`: each sandbox provider's configurations, capabilities, egress price, and whether the project has a usable key for it.
+- Agent sign-ins: `agentCredentials.list`, `put(agent, { credential, name })` and `delete(agent, { name })`. `create` takes `agent` and `agent_sign_in`.
+- `images.register({ builds: [{ provider, provider_image_ref }] })` registers an image that already exists at a provider.
 - `providerKeys.listModalEnvironments({ token_id, token_secret })` lists the Modal environments a Modal token can see.
-- `create` and `previewRoute` take `capabilities`, `isolation`, `os`, a top-level `gpu` (a string or `{ type, count }`), and `provider.ignore` and `provider.options`. A create with no image starts each provider's default image.
-- The sandbox object has `image`, `gpu`, `billing`, `paused_at`, `snapshot_id`, `volumes`, `capabilities`, `isolation`, `os`, `region`, `agent` and `agent_sign_in`.
-- `default_output_cap` on `keys.create`, `keys.update`, `projects.create` and `projects.update`. `null` on an update clears it.
-- `SandboxFailedError`, a `MeadowError` with `sandboxId`, `code` (the `failure_reason`), `requestID` and `attempts`, and after `createBatch` `startedSandboxIds`. Its text reads `sandbox sbx_... failed: image_pull_failed (request id req_...): daytona: <attempt detail>`.
-- `details` on `APIStatusError`, such as `excluded` on a 400 `no_eligible_provider`. The error text shows it as JSON before the request id.
+- `invites.resend(inviteId)` emails an open invite again. An `Invite` has `email_status`, `email_sent_at` and `email_error`.
+- `create` and `previewRoute` take `capabilities` (such as `pause`, `desktop` or `always_on`), `isolation`, `os`, `reservation` for macOS, a top-level `gpu`, and `provider.ignore` and `provider.options`. A create with no image starts the provider's default image.
+- New fields on a sandbox: `image`, `gpu`, `billing`, `paused_at`, `snapshot_id`, `volumes`, `capabilities`, `isolation`, `os`, `region`, `agent`, `agent_sign_in`, `timeout_seconds`, `idle_timeout_seconds`, `network_usage`, `always_on`, `status_reason` and `always_on_window`. `cost` has `egress_cost`.
+- `keys.getCurrent()` returns `features` (every feature flag and whether it is on) and `account_id`. `me.get()` returns `account_id` and `features`.
+- `default_output_cap` and `max_egress_gb` on key and project creates and updates; `null` on an update clears them. `max_always_on_sandboxes` on projects.
+- `usage.get()` reports `egress_bytes`, `ingress_bytes`, `egress_cost` and `unknown_network_records` per sandbox provider.
+- `SandboxFailedError`, with `sandboxId`, `code` (the `failure_reason`), `requestID`, `attempts`, `spendCode`, and after `createBatch` `startedSandboxIds`.
+- `FeatureDisabledError`, a `PermissionDeniedError` for a 403 `feature_disabled`, with `feature`, the key of the flag that is off.
+- `details` on every status error, such as `excluded` on a 400 `no_eligible_provider`. The error text shows it.
+- `ProviderKey` has `project_id`, and `providerKeys.set` and `setKey` take it. Project routing has `format_conversion`.
+- Sandbox provider names `e2b`, `blaxel`, `vercel`, `instabox`, `boat` and `primeintellect`.
 
-- `invites.resend(inviteId)` emails an open invite again and returns the invite. It is sent once on a 5xx or a lost connection.
-- `Invite` has `email_status`, `email_sent_at` and `email_error`: Meadow now emails an invite when it is made.
-- `ProviderKey` has `project_id`, the one project the key belongs to. `set` and `setKey` take `project_id`.
-- Project routing has `format_conversion` (`"on"` or `"off"`).
+### Breaking
+
+- `sandboxes.create` throws `SandboxFailedError` when the sandbox it gets back is `failed`. Before, it returned the failed sandbox.
+- `waitRunning` throws `SandboxFailedError` when the sandbox becomes `failed`, in place of a plain `MeadowError`.
+- A provider key belongs to one project. The provider key calls act on the project in context: the API key's own project, or for a session token the project in the `x-meadow-project` header, which a session token must now send.
+- `updateKey` no longer moves a key to other projects. Store the credential in the other project with `setKey`.
+- `providerKeys.delete` and `deleteKey` throw `ConflictError` with `code` `provider_key_in_use` while a sandbox runs on the key.
 
 ### Changed
 
-- `sandboxes.create` throws `SandboxFailedError` when the sandbox in the answer is `failed`. It returned the failed sandbox before. `sandboxes.createBatch` throws it when any copy failed or has an `error`, and leaves the copies that started running: delete them by `startedSandboxIds`.
-- `waitRunning` throws `SandboxFailedError` when the sandbox becomes `failed`, in place of a plain `MeadowError`. It still throws `MeadowError` on `paused`, `terminating` and `terminated`. On a status this SDK does not know it now polls again, where it threw before, and its timeout message names the last status it read.
-- A blocking `exec` with no `timeout_seconds` now waits 630 seconds, and an `execStream` with none may pause 630 seconds between chunks. Both were 90. Since 2026-12-02 Meadow kills such a command after 600 seconds; it was 60.
-- A provider key belongs to one project. `set`, `setKey`, `updateKey`, `verify`, `verifyKey`, `delete`, `deleteKey` and `reorder` act on the keys of the project in context: the API key's own project, or for a session token the project in the `x-meadow-project` header, which a session token must now send on those calls (in `defaultHeaders` or a call's `headers`).
-- `updateKey` no longer changes a key's projects. A key cannot move to another project: to use the same credential in another project, store it there with `setKey`.
-- `delete` and `deleteKey` throw `ConflictError` with `code` `provider_key_in_use` for a `daytona` or `modal` key that still has sandboxes on it.
+- `waitRunning` keeps waiting on a status it does not know, where it threw before, and its timeout message names the last status it saw. It still stops on `paused`, `terminating` and `terminated`.
+- A blocking `exec` with no `timeout_seconds` waits 630 seconds, and `execStream` may pause 630 seconds between chunks. Both were 90. Meadow ends such a command after 600 seconds.
 
 ### Deprecated
 
-- `project_ids` on `ProviderKeyWrite`, `NamedProviderKeyWrite`, `ProviderKeyUpdate` and `ProviderKey`. Send and read `project_id` instead. A write with a list of more than one project is a 400.
+- `project_ids` on provider keys. Send and read `project_id`.
 
 ## [0.1.0] - 2026-12-01
 
