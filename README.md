@@ -9,12 +9,10 @@ Documentation: https://docs.usemeadow.ai. API reference: https://docs.usemeadow.
 ## Install
 
 ```bash
-npm install meadow-node
+npm install meadow-node@0.2.0
 ```
 
-Needs Node.js 22 or newer. See [Supported versions](#supported-versions).
-
-The release on npm is 0.1.0. The changes under Unreleased in [CHANGELOG.md](CHANGELOG.md), such as snapshots, volumes, pause and the desktop, are not in it yet. To use them before the next release, install from this repository's `main` branch. npm builds the package on install, which takes a minute:
+Needs Node.js 22 or newer. See [Supported versions](#supported-versions). To try changes on `main` before they are released, install from GitHub; npm builds the package on install, which takes a minute:
 
 ```bash
 npm install github:polymath-ai-labs/meadow-node
@@ -117,7 +115,7 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 
 ## Sandboxes
 
-`client.sandboxes.create` returns a `Sandbox`: the API object's fields plus `exec`, `execBackground`, `execStream`, `uploadFile`, `downloadFile`, `downloadFileStream`, `pause`, `resume`, `snapshot`, `getDesktopScreen`, `sendDesktopInput`, `refresh`, `waitRunning` and `delete`. See [Sandboxes](https://docs.usemeadow.ai/run-sandboxes/sandboxes) and [Running commands](https://docs.usemeadow.ai/run-sandboxes/running-commands).
+`client.sandboxes.create` returns a `Sandbox`: the API object's fields plus `exec`, `execBackground`, `execStream`, `uploadFile`, `downloadFile`, `downloadFileStream`, `pause`, `resume`, `snapshot`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `refresh`, `waitRunning` and `delete`. See [Sandboxes](https://docs.usemeadow.ai/run-sandboxes/sandboxes) and [Running commands](https://docs.usemeadow.ai/run-sandboxes/running-commands).
 
 - A string command runs through `sh -c`. An array runs as given: `sandbox.exec(["python", "/work/run.py"], { cwd: "/work" })`.
 - `exec` waits for the command to exit and gives it `timeout_seconds` (default 600) plus 30 seconds. A non-zero exit code is not an error.
@@ -126,6 +124,9 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 - `create` with no `image`, `image_id` or `snapshot_id` starts each provider's default image (`daytonaio/sandbox:0.11.0` on Daytona, `python:3.12-slim` on Modal). The sandbox's `image` says which one it got.
 - `create` throws `SandboxFailedError` when the sandbox in the answer is `failed`, and `waitRunning` when it becomes `failed`.
 - `create` takes the routing filters `capabilities` (such as `["pause"]`, `["desktop"]` or `["docker"]`), `isolation` (`container`, `gvisor` or `vm`), `os`, a top-level `gpu` (`"H100"` or `{ type, count }`), and `provider` with `order`, `only`, `ignore` and `options`. When they leave no provider, it throws `BadRequestError` with `code` `no_eligible_provider` and `details.excluded`. `previewRoute` takes the same body and shows the route without creating anything.
+- `capabilities: ["always_on"]` with no `timeout_seconds` makes a sandbox with no end time, which costs money until you delete it. A project allows them with `max_always_on_sandboxes`. The sandbox shows `always_on`, `status_reason` and `always_on_window`.
+- A sandbox shows the data it sent and received in `network_usage`, and `cost.egress_cost`. `max_egress_gb` on a key or a project caps egress. `providers.list()` shows each provider's `egress` price, and `usage.get()` the totals.
+- `os: "macos"` with `reservation: { accept_minimum_charge: true }` buys a Mac on Daytona for 24 hours where the account has macOS turned on. A failed start that a spend limit stopped carries `spendCode` on `SandboxFailedError`.
 - `create` takes `agent` (`codex` or `claude-code`) and `agent_sign_in` to sign the sandbox in to a stored agent sign-in. See [Agent sign-ins](#agent-sign-ins).
 - `delete` returns `null` when the sandbox is gone, or the sandbox in `terminating` when the provider is slow.
 - `downloadFile` reads the whole file into memory. `downloadFileStream` returns a web `ReadableStream` that is not buffered:
@@ -215,6 +216,13 @@ import { writeFile } from "node:fs/promises";
 await writeFile("screen.png", await client.sandboxes.getDesktopScreen(sandboxId));
 await client.sandboxes.sendDesktopInput(sandboxId, { type: "click", x: 512, y: 384 });
 await client.sandboxes.sendDesktopInput(sandboxId, { type: "key", keys: ["ctrl", "c"] });
+```
+
+`getDesktopStream(sandboxId, { ttl_seconds, view_only })` returns a short-lived link to watch the live desktop in a browser, and take it over unless `view_only`. `kind` is `novnc_page` (a page in `url`) or `vnc_websocket` (only `websocket_url`). The link is a bearer credential: `url` and `websocket_url` are readable fields that never print. While the `desktop-stream` feature is off for the account, it throws `FeatureDisabledError`.
+
+```ts
+const link = await client.sandboxes.getDesktopStream(sandboxId, { view_only: true, ttl_seconds: 600 });
+console.log(link.kind, link.expires_at); // open link.url in a browser; do not log it
 ```
 
 A sandbox without a desktop throws `BadRequestError` with `code` `unsupported`; `err.details.missing` names the packages an image lacks. `sendDesktopInput` is sent once on a 5xx, since the input may have reached the desktop. See [Desktop](https://docs.usemeadow.ai/run-sandboxes/desktop).
@@ -340,6 +348,8 @@ try {
 }
 ```
 
+A 403 with `code` `feature_disabled` is a `FeatureDisabledError`, a subclass of `PermissionDeniedError`. Its `feature` is the key of the flag that is off for the account or project, such as `provider-blaxel` or `sandbox-always-on`. `client.keys.getCurrent()` returns every flag in `features`, so you can check one first.
+
 When no response came back the error is `APIConnectionError`, or `APITimeoutError` for a timeout. Aborting your `signal` throws `APIUserAbortError`. A body that is not valid JSON throws `InvalidResponseError`, and a response over its size limit `ResponseTooLargeError`. Every error the SDK throws extends `MeadowError`.
 
 ## Retries
@@ -391,7 +401,7 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
 
 | Group | Methods |
 | --- | --- |
-| `client.sandboxes` | `create`, `createBatch`, `previewRoute`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `snapshot`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPortAccess`, `createSSHAccess`, `getDesktopScreen`, `sendDesktopInput`, `waitRunning` |
+| `client.sandboxes` | `create`, `createBatch`, `previewRoute`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `snapshot`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPortAccess`, `createSSHAccess`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `waitRunning` |
 | `client.snapshots` | `list`, `get`, `delete`, `waitReady` |
 | `client.volumes` | `create`, `list`, `get`, `delete` |
 | `client.providers` | `list`, `get` |

@@ -41,6 +41,18 @@ export type VolumeMount = Schemas["VolumeMount"];
 export type VolumeListParams = Query<"listVolumes">;
 /** The filters of `snapshots.list`. */
 export type SnapshotListParams = Query<"listSnapshots">;
+/** A short-lived link to watch, and unless `view_only` use, a sandbox's desktop live. `url` and `websocket_url` are bearer credentials and do not print. */
+export type DesktopStream = Schemas["DesktopStream"];
+/** The options of `sandboxes.getDesktopStream`: `ttl_seconds` (60 to 14400, default 900) and `view_only`. */
+export type DesktopStreamParams = Query<"getDesktopStream">;
+/** The data a sandbox sent and received, and its egress cap when one was reached. */
+export type SandboxNetworkUsage = Schemas["SandboxNetworkUsage"];
+/** The egress cap a sandbox reached: `limit_gb`, `reached_at` and `action`. */
+export type SandboxEgressCap = Schemas["SandboxEgressCap"];
+/** The current paid window of an always-on sandbox. */
+export type SandboxAlwaysOnWindow = Schemas["SandboxAlwaysOnWindow"];
+/** A provider's egress list price: `status`, `usd_per_gib`, `free_allowance`, `source` and `checked_on`. */
+export type ProviderEgressPrice = Schemas["ProviderEgressPrice"];
 /** One input for a sandbox's desktop: a click, a drag, a scroll, text or a key press. */
 export type DesktopInput = Schemas["DesktopInput"];
 /** A sandbox provider and the ways it can run a sandbox. */

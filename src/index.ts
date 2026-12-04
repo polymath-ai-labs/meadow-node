@@ -15,6 +15,7 @@ export {
   BadRequestError,
   ConflictError,
   ExecStreamError,
+  FeatureDisabledError,
   InternalServerError,
   InvalidResponseError,
   MeadowError,

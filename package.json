@@ -1,6 +1,6 @@
 {
   "name": "meadow-node",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Node.js SDK for the Meadow API: sandboxes, snapshots, volumes, images, projects, keys, provider keys, agent sign-ins, usage, budgets and the audit log.",
   "license": "Apache-2.0",
   "type": "module",

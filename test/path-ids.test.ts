@@ -56,6 +56,7 @@ const METHODS: Method[] = [
   { name: "sandboxes.resume", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.resume(a!) },
   { name: "sandboxes.snapshot", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.snapshot(a!) },
   { name: "sandboxes.getDesktopScreen", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getDesktopScreen(a!) },
+  { name: "sandboxes.getDesktopStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getDesktopStream(a!) },
   { name: "sandboxes.sendDesktopInput", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.sendDesktopInput(a!, { type: "text", text: "x" }) },
   { name: "snapshots.get", params: ["snapshotId"], call: (c, [a]) => c.snapshots.get(a!) },
   { name: "snapshots.delete", params: ["snapshotId"], call: (c, [a]) => c.snapshots.delete(a!) },

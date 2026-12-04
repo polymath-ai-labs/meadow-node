@@ -10,6 +10,8 @@ import { poll, type WaitOptions } from "./wait.js";
 import type {
   Command,
   DesktopInput,
+  DesktopStream,
+  DesktopStreamParams,
   Exec,
   ExecGetParams,
   ExecOptions,
@@ -694,6 +696,35 @@ export class Sandboxes {
   }
 
   /**
+   * A short-lived link to the sandbox's live desktop, for a person or an
+   * agent to watch it and, unless `view_only`, take over the mouse and
+   * keyboard. `kind` is `novnc_page` (a browser page in `url`) or
+   * `vnc_websocket` (only `websocket_url`). The link is a bearer credential:
+   * `url` and `websocket_url` are readable fields that do not print. Safe to
+   * repeat; each call returns a new link.
+   *
+   * @param sandboxId - The sandbox's `id`.
+   * @param params - `ttl_seconds` (60 to 14400, 900 by default; Meadow
+   *   shortens it to the sandbox's remaining lifetime) and `view_only`.
+   * @returns The link, with `kind`, `url`, `websocket_url`, `expires_at` and `view_only`.
+   * @throws {FeatureDisabledError} When the `desktop-stream` feature is off for the account.
+   * @throws {BadRequestError} With `code` `unsupported` when the sandbox has no live desktop, such as a macOS sandbox.
+   *
+   * @example
+   * ```ts
+   * const stream = await client.sandboxes.getDesktopStream(sandboxId, { view_only: true, ttl_seconds: 600 });
+   * console.log(stream.kind, stream.expires_at); // open stream.url in a browser; do not log it
+   * ```
+   */
+  async getDesktopStream(sandboxId: string, params: DesktopStreamParams = {}, options: RequestOptions = {}): Promise<WithRequestID<DesktopStream>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/desktop/stream", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") }, query: params },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(protect(data!, ["url", "websocket_url"]));
+  }
+
+  /**
    * Sends one input to the sandbox's desktop: a `click` (`x`, `y`), a `drag`
    * (`x`, `y`, `to_x`, `to_y`), a `scroll` (`x`, `y`, `direction`,
    * `amount`), `text` (`text`) or a `key` press (`keys`, such as
@@ -796,6 +827,12 @@ export const SANDBOX_FIELDS = [
   "billing",
   "agent",
   "agent_sign_in",
+  "timeout_seconds",
+  "idle_timeout_seconds",
+  "network_usage",
+  "always_on",
+  "status_reason",
+  "always_on_window",
 ] as const satisfies readonly (keyof SandboxData)[];
 
 // A compile-time check that SANDBOX_FIELDS lists every field of SandboxData.
@@ -951,6 +988,11 @@ export class Sandbox implements AsyncDisposable {
   /** A PNG of the sandbox's screen. See `Sandboxes.getDesktopScreen`. */
   getDesktopScreen(options?: RequestOptions): Promise<Uint8Array> {
     return this.#sandboxes.getDesktopScreen(this.id, options);
+  }
+
+  /** A short-lived link to the sandbox's live desktop. See `Sandboxes.getDesktopStream`. */
+  getDesktopStream(params?: DesktopStreamParams, options?: RequestOptions): Promise<WithRequestID<DesktopStream>> {
+    return this.#sandboxes.getDesktopStream(this.id, params, options);
   }
 
   /** Sends one input to the sandbox's desktop. See `Sandboxes.sendDesktopInput`. */
