@@ -287,6 +287,24 @@ export class AuthenticationError extends APIStatusError {
 export class PermissionDeniedError extends APIStatusError {
   override name = "PermissionDeniedError";
 }
+/**
+ * 403 with `code` `feature_disabled`: the feature the call needs is turned
+ * off for the account or project, such as a provider that is off by default
+ * or always-on sandboxes. `feature` is the flag's key, from
+ * `error.details.feature`, such as `provider-blaxel`. `GET /v1/key` lists
+ * every flag in `features`.
+ */
+export class FeatureDisabledError extends PermissionDeniedError {
+  override name = "FeatureDisabledError";
+  /** The feature flag's key, such as `provider-blaxel` or `sandbox-always-on`. Sanitized; `undefined` when the answer named none. */
+  readonly feature: string | undefined;
+
+  constructor(status: number, body: unknown, headers: Headers, options: { message?: string; secrets?: readonly string[] } = {}) {
+    super(status, body, headers, options);
+    const details = this.details;
+    this.feature = sanitizeField(details?.["feature"], MAX_FIELD_CHARS, options.secrets ?? []);
+  }
+}
 /** 404: the object does not exist, or the credential cannot see it. */
 export class NotFoundError extends APIStatusError {
   override name = "NotFoundError";
@@ -496,7 +514,9 @@ function attemptText(attempt: unknown): string | undefined {
   if (a["outcome"] === "served") return undefined;
   const provider = typeof a["provider"] === "string" ? a["provider"] : "provider";
   const what = [a["detail"], a["reason"], a["outcome"]].find((v) => typeof v === "string" && v !== "");
-  return what === undefined ? undefined : `${provider}: ${what as string}`;
+  if (what === undefined) return undefined;
+  const spend = typeof a["spend_code"] === "string" && a["spend_code"] !== "" ? ` (${a["spend_code"]})` : "";
+  return `${provider}: ${what as string}${spend}`;
 }
 
 /**
@@ -538,6 +558,12 @@ export class SandboxFailedError extends MeadowError {
   readonly requestID: string | undefined;
   /** For a batch create: the ids of the copies that did start. Delete them when you do not want them. Empty otherwise. */
   readonly startedSandboxIds: string[];
+  /**
+   * The `spend_code` of the first attempt that has one, such as
+   * `key_spend_limit_exceeded` or `budget_exceeded`: a spend limit stopped
+   * the start. Sanitized; `undefined` when no attempt carries one.
+   */
+  readonly spendCode: string | undefined;
   /** Raw and not sanitized: the providers Meadow tried for the failed sandbox. Not enumerable. */
   declare readonly attempts: Attempt[];
   /** Raw: the failed sandbox as the API returned it, when there was one. Not enumerable. */
@@ -577,6 +603,8 @@ export class SandboxFailedError extends MeadowError {
     this.code = code;
     this.requestID = requestID;
     this.startedSandboxIds = (failure.startedSandboxIds ?? []).map((id) => sanitizeField(id, MAX_FIELD_CHARS, secrets) ?? "");
+    const spent = attempts.find((a) => typeof (a as { spend_code?: unknown }).spend_code === "string") as { spend_code?: unknown } | undefined;
+    this.spendCode = sanitizeField(spent?.spend_code, MAX_FIELD_CHARS, secrets);
     defineHidden(this, "attempts", attempts);
     defineHidden(this, "sandbox", sandbox);
     defineHidden(this, "items", failure.items);
@@ -706,6 +734,8 @@ export function noNextPageError(): MeadowError {
 
 /** The error class for a status, as the OpenAI SDKs map them. `secrets` are removed from the shown fields. */
 export function errorFor(status: number, body: unknown, headers: Headers, secrets: readonly string[] = []): APIStatusError {
+  const code = isErrorBody(body) ? (body.error as { code?: unknown }).code : undefined;
+  if (status === 403 && code === "feature_disabled") return new FeatureDisabledError(status, body, headers, { secrets });
   const ErrorClass = STATUS_ERRORS[status] ?? (status >= 500 ? InternalServerError : APIStatusError);
   return new ErrorClass(status, body, headers, { secrets });
 }

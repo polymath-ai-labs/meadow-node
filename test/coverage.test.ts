@@ -27,6 +27,7 @@ const METHOD_FOR: Record<string, string> = {
   resumeSandbox: "sandboxes.resume",
   createSnapshot: "sandboxes.snapshot",
   getDesktopScreen: "sandboxes.getDesktopScreen",
+  getDesktopStream: "sandboxes.getDesktopStream",
   sendDesktopInput: "sandboxes.sendDesktopInput",
   listSnapshots: "snapshots.list",
   getSnapshot: "snapshots.get",
