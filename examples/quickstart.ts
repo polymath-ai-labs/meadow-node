@@ -20,11 +20,12 @@ await using sandbox = await client.sandboxes.create({
 if (sandbox.status !== "running") await sandbox.waitRunning();
 console.log("sandbox", sandbox.id, "running on", sandbox.provider);
 
-const result = await sandbox.exec("python --version && echo hello from the sandbox");
+// check: true throws ExecError when the command exits with a code other than 0.
+const result = await sandbox.exec("python --version && echo hello from the sandbox", { check: true });
 console.log("exit code", result.exit_code);
 console.log(result.stdout);
 
-await sandbox.uploadFile("/tmp/hello.txt", "hello from my machine\n");
-const file = await sandbox.downloadFile("/tmp/hello.txt");
-console.log(new TextDecoder().decode(file));
+await sandbox.files.write("/tmp/hello.txt", "hello from my machine\n");
+console.log(await sandbox.files.readText("/tmp/hello.txt"));
+console.log("size", (await sandbox.files.read("/tmp/hello.txt")).byteLength, "bytes");
 // The sandbox is deleted when this module ends, because of `await using`.

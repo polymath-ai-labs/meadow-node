@@ -241,3 +241,192 @@ export type ExecEvent =
   | { event: "stdout"; data: string }
   | { event: "stderr"; data: string }
   | { event: "exit"; exit_code: number; timed_out: boolean };
+
+/** One entry of a sandbox directory: a file, a directory or a link. */
+export type FileEntry = Schemas["FileEntry"];
+/** One page of a sandbox directory's entries. */
+export type FileList = Schemas["FileList"];
+/** The query of `files.list`, without `path`. */
+export type FileListParams = Omit<Query<"listFiles">, "path">;
+/** The body of `files.setPermissions`. */
+export type FilePermissionsRequest = Schemas["FilePermissionsRequest"];
+/** The body of `files.symlink`. */
+export type FileSymlinkRequest = Schemas["FileSymlinkRequest"];
+/** The body of `files.copy`. */
+export type FileCopyRequest = Schemas["FileCopyRequest"];
+/** The answer to `files.searchContents`. */
+export type FileContentSearchResult = Schemas["FileContentSearchResult"];
+/** The body of `files.search`. */
+export type FileSearchRequest = Schemas["FileSearchRequest"];
+/** The answer to `files.search`. */
+export type FileSearchResult = Schemas["FileSearchResult"];
+/** The body of `files.find`. */
+export type FileFindRequest = Schemas["FileFindRequest"];
+/** The answer to `files.find`. */
+export type FileFindResult = Schemas["FileFindResult"];
+/** The body of `files.replace`. */
+export type FileReplaceRequest = Schemas["FileReplaceRequest"];
+/** The answer to `files.replace`. */
+export type FileReplaceResult = Schemas["FileReplaceResult"];
+/** The body of `files.writeMany`. */
+export type FileBulkWriteRequest = Schemas["FileBulkWriteRequest"];
+/** The answer to `files.writeMany`. */
+export type FileBulkWriteResponse = Schemas["FileBulkWriteResponse"];
+/** The answer to `files.readMany`. */
+export type FileBulkReadResponse = Schemas["FileBulkReadResponse"];
+/** The body of `files.signLink`. */
+export type FileLinkRequest = Schemas["FileLinkRequest"];
+/** A signed link to read or write one file. `url`, `ticket` and `header` are readable fields that do not print. */
+export type FileLink = Schemas["FileLink"];
+/** The answer to `files.revokeLinks`. */
+export type FileLinkRevocation = Schemas["FileLinkRevocation"];
+/**
+ * What `files.watch` yields: `ready` first, then one event per changed
+ * entry, then `end`.
+ */
+export type FileWatchEvent =
+  | { event: "ready"; path: string; entries: number }
+  | { event: "created" | "modified" | "deleted"; entry: FileEntry }
+  | { event: "end"; reason: string };
+
+/** The body of `ports.publish`. */
+export type PortPublishRequest = Schemas["PortPublishRequest"];
+/** The ports a background command listens on. */
+export type ExecPortList = Schemas["ExecPortList"];
+
+/** One model of Meadow's catalog. */
+export type Model = Schemas["Model"];
+/** The answer to `models.list`. */
+export type ModelList = operations["listModels"]["responses"][200]["content"]["application/json"];
+/** One model in the Gemini API format. */
+export type GeminiModel = Schemas["GeminiModel"];
+/** The answer to `models.listGemini`: one page in the Gemini API format. */
+export type GeminiModelList = operations["listGeminiModels"]["responses"][200]["content"]["application/json"];
+/** The query of `models.listGemini`. */
+export type GeminiModelListParams = Query<"listGeminiModels">;
+
+/** `exec` options: the exec fields, plus `check`, which the SDK reads and does not send. */
+export type ExecCallOptions = ExecOptions & {
+  /** Throw `ExecError` when the command exits with a code other than 0 or times out. Off by default. */
+  check?: boolean;
+};
+
+/** `execStream` options: the `exec` options, plus callbacks for the output as it arrives. */
+export type ExecStreamOptions = ExecCallOptions & {
+  /** Called with each stdout chunk while the stream is read. */
+  onStdout?: (data: string) => void;
+  /** Called with each stderr chunk while the stream is read. */
+  onStderr?: (data: string) => void;
+};
+
+/** `sandboxes.fork`: the body, plus `wait` and `wait_timeout_seconds`. */
+export type SandboxForkParams = Schemas["SandboxForkCreate"] & Query<"forkSandbox">;
+/** The answer to `sandboxes.fork`. */
+export type SandboxFork = Schemas["SandboxFork"];
+/** The time range of `sandboxes.getMetrics`. */
+export type SandboxMetricsParams = Query<"getSandboxMetrics">;
+/** The answer to `sandboxes.getMetrics`. */
+export type SandboxMetrics = Schemas["SandboxMetrics"];
+/** The filters of `sandboxes.getLogs`. */
+export type SandboxLogParams = Query<"getSandboxLogs">;
+/** One page of `sandboxes.getLogs`. */
+export type SandboxLogPage = Schemas["SandboxLogPage"];
+/** The query of `sandboxes.attachExec`. */
+export type ExecAttachParams = Query<"attachExec">;
+/** The answer to `sandboxes.attachExec`. `websocket_url` and `ticket` do not print. */
+export type ExecAttach = Schemas["ExecAttach"];
+/** The body of `sandboxes.mountSnapshot`. */
+export type SandboxMountCreate = Schemas["SandboxMountCreate"];
+/** The answer to `sandboxes.createMCPToken`. `url` and `token` do not print. */
+export type MCPGatewayToken = Schemas["MCPGatewayToken"];
+/** The body of `sandboxes.runCode`, without `stream`. */
+export type CodeRunParams = Omit<Schemas["CodeRunRequest"], "stream">;
+/** The answer to `sandboxes.runCode`. */
+export type CodeRunResult = Schemas["CodeRunResult"];
+/** The answer to `sandboxes.listCodeContexts`. */
+export type CodeContextList = Schemas["CodeContextList"];
+/** The answer to `sandboxes.getDesktopInfo`. */
+export type DesktopInfo = Schemas["DesktopInfo"];
+/** The query of `sandboxes.listDesktopWindows`. */
+export type DesktopWindowListParams = Query<"listDesktopWindows">;
+/** The answer to `sandboxes.listDesktopWindows`. */
+export type DesktopWindowList = Schemas["DesktopWindowList"];
+/** The query of `sandboxes.getDesktopA11yTree`. */
+export type DesktopA11yTreeParams = Query<"getDesktopA11yTree">;
+/** The answer to `sandboxes.getDesktopA11yTree`. */
+export type DesktopA11yTree = Schemas["DesktopA11yTree"];
+/** The body of `sandboxes.findDesktopA11yNodes`. */
+export type DesktopA11yFindRequest = Schemas["DesktopA11yFindRequest"];
+/** The answer to `sandboxes.findDesktopA11yNodes`. */
+export type DesktopA11yFindResult = Schemas["DesktopA11yFindResult"];
+/** The body of `sandboxes.runDesktopA11yAction`. */
+export type DesktopA11yActionRequest = Schemas["DesktopA11yActionRequest"];
+/** A desktop recording. */
+export type DesktopRecording = Schemas["DesktopRecording"];
+/** The answer to `sandboxes.listDesktopRecordings`. */
+export type DesktopRecordingList = Schemas["DesktopRecordingList"];
+/** The body of `sandboxes.startDesktopRecording`. */
+export type DesktopRecordingStart = Schemas["DesktopRecordingStart"];
+
+/** A sidecar container of a sandbox. */
+export type SandboxSidecar = Schemas["SandboxSidecar"];
+/** The answer to `sandboxes.sidecars.list`. */
+export type SandboxSidecarList = Schemas["SandboxSidecarList"];
+/** The body of `sandboxes.sidecars.start`. */
+export type SandboxSidecarCreate = Schemas["SandboxSidecarCreate"];
+/** The body of `sandboxes.sidecars.exec`. */
+export type SandboxSidecarExec = Schemas["SandboxSidecarExec"];
+/** The answer to `sandboxes.sidecars.exec`. */
+export type SandboxSidecarExecResult = Schemas["SandboxSidecarExecResult"];
+/** A private network. */
+export type SandboxNetwork = Schemas["SandboxNetwork"];
+/** The body of `networks.create`. */
+export type SandboxNetworkCreate = Schemas["SandboxNetworkCreate"];
+/** The answer to `networks.list`. */
+export type SandboxNetworkList = Schemas["SandboxNetworkList"];
+/** An egress secret, without its value. */
+export type EgressSecret = Schemas["EgressSecret"];
+/** The body of `egressSecrets.set`. */
+export type EgressSecretPut = Schemas["EgressSecretPut"];
+/** The answer to `egressSecrets.list`. */
+export type EgressSecretList = operations["listEgressSecrets"]["responses"][200]["content"]["application/json"];
+/** An MCP secret, without its value. */
+export type MCPSecret = Schemas["MCPSecret"];
+/** The body of `mcpSecrets.set`. */
+export type MCPSecretPut = Schemas["MCPSecretPut"];
+/** The answer to `mcpSecrets.list`. */
+export type MCPSecretList = operations["listMCPSecrets"]["responses"][200]["content"]["application/json"];
+/** The answer to `providerWebhooks.listE2B`. */
+export type ProviderWebhookList = operations["listE2BWebhooks"]["responses"][200]["content"]["application/json"];
+/** The answer to `providerWebhooks.createE2B`. */
+export type ProviderWebhookCreated = Schemas["ProviderWebhookCreated"];
+/** The body of `volumes.fork`. */
+export type VolumeFork = Schemas["VolumeFork"];
+/** The query of `providers.getAccount`. */
+export type ProviderAccountFactsParams = Query<"getProviderAccountFacts">;
+/** The answer to `providers.getAccount`. */
+export type ProviderAccountFacts = Schemas["ProviderAccountFacts"];
+/** The query of `providers.listTemplates`. */
+export type ProviderTemplateListParams = Query<"listProviderTemplates">;
+/** The answer to `providers.listTemplates`. */
+export type ProviderTemplateList = Schemas["ProviderTemplateList"];
+/** The body of `providers.cleanupTemplates`. */
+export type ProviderTemplateCleanupRequest = Schemas["ProviderTemplateCleanupRequest"];
+/** The answer to `providers.cleanupTemplates`. */
+export type ProviderTemplateCleanupResult = Schemas["ProviderTemplateCleanupResult"];
+/** The answer to `providers.listTemplateTags`. */
+export type ProviderTemplateTagList = Schemas["ProviderTemplateTagList"];
+/** The body of `providers.assignTemplateTags`. */
+export type ProviderTemplateTagsAssignRequest = Schemas["ProviderTemplateTagsAssignRequest"];
+/** The answer to `providers.assignTemplateTags`. */
+export type ProviderTemplateTagsAssignResult = Schemas["ProviderTemplateTagsAssignResult"];
+/** The body of `providers.deleteTemplateTags`. */
+export type ProviderTemplateTagsDeleteRequest = Schemas["ProviderTemplateTagsDeleteRequest"];
+/** The query of `images.getBuildLogs`. */
+export type ImageBuildLogParams = Query<"getImageBuildLogs">;
+/** The answer to `images.getBuildLogs`. */
+export type ImageBuildLogList = Schemas["ImageBuildLogList"];
+/** The body of `providerKeys.setZDR`. */
+export type ProviderKeyZDRAttestationWrite = Schemas["ProviderKeyZDRAttestationWrite"];
+/** A sandbox provider that builds images, the path value of `images.getBuildLogs`. */
+export type ImageBuildProvider = operations["getImageBuildLogs"]["parameters"]["path"]["provider"];

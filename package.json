@@ -45,6 +45,7 @@
   ],
   "scripts": {
     "generate": "openapi-typescript openapi.yaml --output src/generated/schema.ts --default-non-nullable false",
+    "check:generated": "node scripts/check-generated.mjs",
     "clean": "node -e \"for (const d of ['dist', 'dist-test', 'dist-examples']) require('node:fs').rmSync(d, { recursive: true, force: true })\"",
     "build": "node scripts/build.mjs",
     "build:examples": "tsc -p tsconfig.examples.json",

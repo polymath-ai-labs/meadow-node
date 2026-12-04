@@ -3,7 +3,7 @@ import { bufferedJSON } from "../body.js";
 import { pathId } from "../ids.js";
 import { protect } from "../protect.js";
 import { cursorList, type PagePromise, withCursor } from "../pagination.js";
-import type { BuildContext, Image, ImageCreateParams, ImageListParams, ImageRegisterParams } from "../types.js";
+import type { BuildContext, Image, ImageBuildLogList, ImageBuildLogParams, ImageBuildProvider, ImageCreateParams, ImageListParams, ImageRegisterParams } from "../types.js";
 import { FILE_TRANSFER_TIMEOUT_MS, serverWaitTimeout } from "./timeouts.js";
 
 /** The server's default `wait_timeout_seconds` for an image create with `wait: true`. */
@@ -152,5 +152,14 @@ export class Images {
     // openapi-fetch sets the request id on the other calls; this one is read here.
     setRequestID(context, response);
     return withRequestID(context);
+  }
+
+  /** The build log lines of an image on one provider. The `image-build-logs` feature may be off for the account. Safe to repeat. */
+  async getBuildLogs(imageId: string, provider: ImageBuildProvider, params: ImageBuildLogParams = {}, options: RequestOptions = {}): Promise<WithRequestID<ImageBuildLogList>> {
+    const { data } = await this.#core.api.GET("/v1/images/{image_id}/builds/{provider}/logs", {
+      params: { path: { image_id: pathId(imageId, "imageId"), provider: pathId(provider, "provider") as ImageBuildProvider }, query: params },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
   }
 }

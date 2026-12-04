@@ -85,8 +85,12 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - run: npm ci
+      - name: src/generated/schema.ts equals a fresh generation from openapi.yaml
+        run: npm run check:generated
       - run: scripts/generate
       - name: No file changed or appeared
         run: |
           git status --porcelain
+          git diff --stat
           test -z "$(git status --porcelain)"

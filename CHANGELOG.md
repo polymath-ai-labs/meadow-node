@@ -4,6 +4,33 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+Generated from the Meadow API spec at commit `cf15c35f47a5bb09c1deb8871c0845f0854f8667`.
+
+### Added
+
+- `sandbox.files` and `client.sandboxes.files`: every file operation of a sandbox. `write`, `read`, `readText`, `readStream`, `list` (paged), `stat`, `mkdir`, `move`, `copy`, `delete`, `chmod`, `setPermissions`, `symlink`, `search`, `searchContents`, `find`, `replace`, `readMany`, `writeMany`, `signLink`, `revokeLinks` and `watch`. The operations behind a feature flag say so in their TSDoc. A signed link's `url`, `ticket` and `header` never print.
+- `files.watch(path)` returns a `FileWatch` that yields `ready`, `created`, `modified`, `deleted` and `end` events, and throws `FileWatchError` on an `error` event.
+- `client.sandboxes.ports`: `get`, `publish`, `unpublish` and `listForExec`. A `Sandbox` has `getPort`, `publishPort` and `unpublishPort`.
+- `client.models`: `list`, `get`, `listGemini` and `getGemini`, and `openAIBaseURL()`, `anthropicBaseURL()` and `googleBaseURL()` to point the OpenAI, Anthropic and Google SDKs at Meadow.
+- `exec(command, { check: true })` throws `ExecError`, with `exitCode`, `timedOut`, `stdout` and `stderr`, when the command exits with a code other than 0 or times out. Its message names only the exit code.
+- `execStream` takes `onStdout`, `onStderr` and `check`. `ExecStream.wait()` reads the stream to the end and returns `{ exit_code, timed_out }`.
+- `hint` and `docsURL` on `APIStatusError`, from `error.hint` and `error.docs_url` when the API sends them. The error text shows them. A `docs_url` that is not `https` is dropped.
+- `StreamError`, the base class of `ExecStreamError` and `FileWatchError`.
+- The other new operations of the spec: `sandboxes.recover`, `fork`, `getMetrics`, `getLogs`, `attachExec`, `revokeSSHAccess`, `reloadVolumes`, `mountSnapshot`, `unmountSnapshot`, `createMCPToken`, `runCode` and the code contexts, the desktop info, windows and accessibility calls, desktop recordings; `client.sandboxes.sidecars`; `volumes.fork`; `providers.getAccount` and the provider template calls; `images.getBuildLogs`; `providerKeys.setZDR` and `deleteZDR`; and the new groups `client.networks`, `client.egressSecrets`, `client.mcpSecrets` and `client.providerWebhooks`.
+- New sandbox fields: `provider_secrets`, `bucket_mounts`, `workload_identity`, `sidecars`, `mcp_servers` and `persistent_storage`.
+- `npm run check:generated` fails when `src/generated/schema.ts` differs from a fresh generation from `openapi.yaml`. `scripts/test` and CI run it.
+- `test/coverage.test.ts` names every spec operation that has no SDK method, and fails when the list and the gaps differ.
+
+### Changed
+
+- `openapi.yaml` keeps the model catalog reads of the Models tag (`listModels`, `getModel`, `listGeminiModels`, `getGeminiModel`). Model calls stay out.
+- `uploadFile`, `downloadFile` and `downloadFileStream` are now the same as `files.write`, `files.read` and `files.readStream`, and `getPortAccess` the same as `ports.get`. They keep working.
+
+### Fixed
+
+- The spec import drops a recording note on an example even when the note holds a parenthesis.
+- `providers.list()` is tested against the spec's own example response.
+
 ## [0.2.0] - 2026-12-04
 
 Generated from the Meadow API spec at commit `530b30529136a925a8bd489a0a44d28ffaf57547`.

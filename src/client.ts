@@ -9,6 +9,10 @@ import { Invites } from "./resources/invites.js";
 import { Keys } from "./resources/keys.js";
 import { Me } from "./resources/me.js";
 import { Members } from "./resources/members.js";
+import { Models } from "./resources/models.js";
+import { Networks } from "./resources/networks.js";
+import { ProviderWebhooks } from "./resources/provider-webhooks.js";
+import { EgressSecrets, MCPSecrets } from "./resources/secrets.js";
 import { Projects } from "./resources/projects.js";
 import { ProviderKeys } from "./resources/provider-keys.js";
 import { Providers } from "./resources/providers.js";
@@ -26,11 +30,12 @@ import { Usage } from "./resources/usage.js";
  * to call as a signed-in person, which the `members`, `invites` and `me`
  * calls need.
  *
- * Model calls go through the official OpenAI and Anthropic SDKs with
- * Meadow's base URL. This client covers the rest: sandboxes, snapshots,
- * volumes, sandbox providers, images, projects, keys, provider keys, agent sign-ins,
- * usage, budgets, the audit log, and the people, invites and access
- * requests.
+ * Model calls go through the official OpenAI, Anthropic and Google SDKs
+ * with Meadow's base URL: `client.models` returns the base URL for each, and
+ * reads the model catalog. This client covers the rest: sandboxes,
+ * snapshots, volumes, sandbox providers, images, projects, keys, provider
+ * keys, agent sign-ins, usage, budgets, the audit log, and the people,
+ * invites and access requests.
  *
  * `console.log(client)` and `JSON.stringify(client)` show the credential as
  * `[redacted]` and only the origin of the base URL.
@@ -54,6 +59,16 @@ export class Meadow {
   readonly volumes: Volumes;
   /** The sandbox providers, the ways each can run a sandbox, and the capability names. */
   readonly providers: Providers;
+  /** The model catalog, and the base URLs for the OpenAI, Anthropic and Google SDKs. */
+  readonly models: Models;
+  /** Private networks that sandboxes of one provider join. */
+  readonly networks: Networks;
+  /** Secrets Meadow adds to a sandbox's outbound calls, so the sandbox never holds them. */
+  readonly egressSecrets: EgressSecrets;
+  /** Secrets the MCP gateway of a sandbox sends to an MCP server. */
+  readonly mcpSecrets: MCPSecrets;
+  /** The addresses a sandbox provider sends its own events to. */
+  readonly providerWebhooks: ProviderWebhooks;
   /** Images built from a Dockerfile or registered from a provider, and their build contexts. */
   readonly images: Images;
   /** Projects and the people added to them. */
@@ -93,6 +108,11 @@ export class Meadow {
     this.snapshots = new Snapshots(this.#core);
     this.volumes = new Volumes(this.#core);
     this.providers = new Providers(this.#core);
+    this.models = new Models(this.#core);
+    this.networks = new Networks(this.#core);
+    this.egressSecrets = new EgressSecrets(this.#core);
+    this.mcpSecrets = new MCPSecrets(this.#core);
+    this.providerWebhooks = new ProviderWebhooks(this.#core);
     this.images = new Images(this.#core);
     this.projects = new Projects(this.#core);
     this.keys = new Keys(this.#core);
