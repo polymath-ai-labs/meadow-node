@@ -159,6 +159,14 @@ export type Budget = Schemas["Budget"];
 export type BudgetWrite = Schemas["BudgetWrite"];
 /** The webhook event sent when spend crosses a budget's alert threshold (`budget.threshold_crossed`). */
 export type BudgetEvent = Schemas["BudgetEvent"];
+/** The webhook event sent when an API key's dollar limit is reached (`key.spend_limit_exceeded`). */
+export type KeySpendLimitEvent = Schemas["KeySpendLimitEvent"];
+/** How many objects stored at providers Meadow records for a project, by type. */
+export type ZDRStoredObjects = Schemas["ZDRStoredObjects"];
+/** How a model call ended, such as `succeeded`, `failed`, `cut_by_limit` or `cancelled_by_client`. */
+export type CallOutcome = Schemas["CallOutcome"];
+/** One provider try recorded on a model call's `attempts_detail`. */
+export type AttemptTrailEntry = Schemas["AttemptTrailEntry"];
 /** One audit log entry. */
 export type AuditLog = Schemas["AuditLog"];
 /** The body of `keys.rotate`. */

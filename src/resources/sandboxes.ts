@@ -1018,6 +1018,7 @@ export const SANDBOX_FIELDS = [
   "terminated_at",
   "cost",
   "paused_at",
+  "paused_delete_at",
   "image",
   "gpu",
   "os",
