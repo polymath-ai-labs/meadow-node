@@ -191,6 +191,8 @@ const NOT_WRAPPED: readonly string[] = [
   // A browser sign-in flow: a person opens the start link, and the provider redirects to the callback.
   "startBoatOAuth",
   "finishBoatOAuth",
+  // Dashboard session only, for the hosted playground's ephemeral one-call keys; an API key gets 403.
+  "createPlaygroundKey",
   // Service probes and the spec itself, for load balancers and tooling.
   "getHealth",
   "getReady",

@@ -4,7 +4,7 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
-Generated from the Meadow API spec at commit `cf15c35f47a5bb09c1deb8871c0845f0854f8667`.
+Generated from the Meadow API spec at commit `6cee86475a80e74a99b2e51672732d5c9bd261ff`.
 
 ### Added
 
@@ -17,7 +17,9 @@ Generated from the Meadow API spec at commit `cf15c35f47a5bb09c1deb8871c0845f085
 - `hint` and `docsURL` on `APIStatusError`, from `error.hint` and `error.docs_url` when the API sends them. The error text shows them. A `docs_url` that is not `https` is dropped.
 - `StreamError`, the base class of `ExecStreamError` and `FileWatchError`.
 - The other new operations of the spec: `sandboxes.recover`, `fork`, `getMetrics`, `getLogs`, `attachExec`, `revokeSSHAccess`, `reloadVolumes`, `mountSnapshot`, `unmountSnapshot`, `createMCPToken`, `runCode` and the code contexts, the desktop info, windows and accessibility calls, desktop recordings; `client.sandboxes.sidecars`; `volumes.fork`; `providers.getAccount` and the provider template calls; `images.getBuildLogs`; `providerKeys.setZDR` and `deleteZDR`; and the new groups `client.networks`, `client.egressSecrets`, `client.mcpSecrets` and `client.providerWebhooks`.
-- New sandbox fields: `provider_secrets`, `bucket_mounts`, `workload_identity`, `sidecars`, `mcp_servers` and `persistent_storage`.
+- New sandbox fields: `provider_secrets`, `bucket_mounts`, `workload_identity`, `sidecars`, `mcp_servers`, `persistent_storage` and `paused_delete_at` (with `status_reason` `spend_limit`).
+- New key fields and filter: `keys.list` takes `source` (`api` or `playground`); `keys.create` and `keys.update` take `spend_headers`, `tool_hold` and `limit_action` `"pause_sandboxes"`; `Key` adds `source`, `limit_reserved`, `limit_available`, `tool_hold_effect` and `zdr_stored_objects`.
+- Usage and webhook additions: `usage.listRequests` takes `outcome`; `UsageRequest` and `Generation` add `outcome`, `attempts_detail`, `committed_early`, `last_provider_status` and `provider_key_name`; `UsageTotals` adds cut and cancelled counts; `Project` adds `zdr_stored_objects`; exported types `KeySpendLimitEvent` (`key.spend_limit_exceeded`), `CallOutcome`, `AttemptTrailEntry` and `ZDRStoredObjects`.
 - `npm run check:generated` fails when `src/generated/schema.ts` differs from a fresh generation from `openapi.yaml`. `scripts/test` and CI run it.
 - `test/coverage.test.ts` names every spec operation that has no SDK method, and fails when the list and the gaps differ.
 
