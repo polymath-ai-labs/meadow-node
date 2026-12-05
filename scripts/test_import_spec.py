@@ -29,6 +29,9 @@ SPEC = {
         "/v1/chat/completions": {
             "post": {"tags": ["Models"], "responses": {"200": {"$ref": "#/components/responses/ModelOnly"}}}
         },
+        "/v1/models": {
+            "get": {"tags": ["Models"], "operationId": "listModels", "responses": {"200": {"$ref": "#/components/responses/Catalog"}}}
+        },
         "/v1/sandboxes": {
             "parameters": [{"$ref": "#/components/parameters/Shared"}],
             "get": {"tags": ["Sandboxes"], "responses": {"200": {"$ref": "#/components/responses/Sandboxes"}}},
@@ -40,11 +43,13 @@ SPEC = {
         "parameters": {"Shared": {"name": "x", "in": "query"}},
         "responses": {
             "ModelOnly": {"description": "m", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ModelThing"}}}},
+            "Catalog": {"description": "c", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogThing"}}}},
             "Sandboxes": {"description": "s", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Sandbox"}}}},
         },
         "requestBodies": {"Event": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Event"}}}}},
         "schemas": {
             "ModelThing": {"type": "object"},
+            "CatalogThing": {"type": "object"},
             "Sandbox": {"type": "object", "properties": {"status": {"$ref": "#/components/schemas/Status"}}},
             "Status": {"type": "string"},
             "Event": {"type": "object"},
@@ -56,12 +61,12 @@ SPEC = {
 class FilterSpecTest(unittest.TestCase):
     def test_drops_the_model_routes_and_what_only_they_use(self) -> None:
         out = spec_tool.filter_spec(SPEC)
-        self.assertEqual(list(out["paths"]), ["/v1/sandboxes"])
-        self.assertEqual(sorted(out["components"]["schemas"]), ["Event", "Sandbox", "Status"])
-        self.assertEqual(list(out["components"]["responses"]), ["Sandboxes"])
+        self.assertEqual(list(out["paths"]), ["/v1/models", "/v1/sandboxes"])
+        self.assertEqual(sorted(out["components"]["schemas"]), ["CatalogThing", "Event", "Sandbox", "Status"])
+        self.assertEqual(sorted(out["components"]["responses"]), ["Catalog", "Sandboxes"])
         self.assertIn("Shared", out["components"]["parameters"])
         self.assertIn("bearer", out["components"]["securitySchemes"])
-        self.assertEqual([t["name"] for t in out["tags"]], ["Sandboxes"])
+        self.assertEqual([t["name"] for t in out["tags"]], ["Models", "Sandboxes"])
         self.assertIn("sandboxEvent", out["webhooks"])
 
     def test_a_dangling_reference_fails(self) -> None:
@@ -204,6 +209,7 @@ class SyntheticTest(unittest.TestCase):
             "No usable key for the allowed vendors (not captured live)": "No usable key for the allowed vendors",
             "Two builds just started. The status field was added by hand and not captured live.": "Two builds just started.",
             "Not captured live": "Example",
+            "One model. The list fields (object, created) were added by hand and not captured live.": "One model.",
             "A command that exited with code 3": "A command that exited with code 3",
         }
         for given, want in cases.items():

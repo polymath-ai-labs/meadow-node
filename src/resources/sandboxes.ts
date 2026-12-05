@@ -1,22 +1,52 @@
 import { bufferedBytes } from "../body.js";
 import { type Core, type RequestOptions, type WithRequestID, requestIDOf, withRequestID } from "../core.js";
-import { NotFoundError, SandboxFailedError, sandboxFailedError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
+import { ExecError, NotFoundError, SandboxFailedError, sandboxFailedError, sandboxStateError, sandboxWaitTimeoutError } from "../errors.js";
 import { ExecStream } from "../exec-stream.js";
-import { pathId, pathPort, pathSegment } from "../ids.js";
+import { pathId, pathSegment } from "../ids.js";
 import { cursorList, type PagePromise, withCursor } from "../pagination.js";
 import { protect } from "../protect.js";
+import { type FileContent, type FileOptions, Files, SandboxFiles } from "./files.js";
+import { Ports } from "./ports.js";
+import { Sidecars } from "./sidecars.js";
 import { FILE_TRANSFER_TIMEOUT_MS, serverWaitTimeout } from "./timeouts.js";
 import { poll, type WaitOptions } from "./wait.js";
 import type {
+  CodeContextList,
+  CodeRunParams,
+  CodeRunResult,
+  DesktopA11yActionRequest,
+  DesktopA11yFindRequest,
+  DesktopA11yFindResult,
+  DesktopA11yTree,
+  DesktopA11yTreeParams,
+  DesktopInfo,
+  DesktopRecording,
+  DesktopRecordingList,
+  DesktopRecordingStart,
+  DesktopWindowList,
+  DesktopWindowListParams,
+  ExecAttach,
+  ExecAttachParams,
+  MCPGatewayToken,
+  SandboxFork,
+  SandboxForkParams,
+  SandboxLogPage,
+  SandboxLogParams,
+  SandboxMetrics,
+  SandboxMetricsParams,
+  SandboxMountCreate,
   Command,
   DesktopInput,
   DesktopStream,
   DesktopStreamParams,
   Exec,
+  ExecCallOptions,
   ExecGetParams,
   ExecOptions,
   ExecResult,
+  ExecStreamOptions,
   PortAccess,
+  PortPublishRequest,
   SandboxBatch,
   SandboxBatchCreateParams,
   SandboxBatchItem,
@@ -32,6 +62,7 @@ import type {
 } from "../types.js";
 
 export type { WaitOptions } from "./wait.js";
+export type { FileOptions } from "./files.js";
 
 /** The server's default `wait_timeout_seconds` for a sandbox create with `wait: true`. */
 const CREATE_WAIT_SECONDS = 300;
@@ -43,14 +74,6 @@ const EXEC_TIMEOUT_SECONDS = 600;
 const WAIT_RUNNING_TIMEOUT_MS = 300_000;
 /** How often `waitRunning` polls unless `interval` is set: every second. */
 const WAIT_RUNNING_INTERVAL_MS = 1000;
-
-/** Options of a file upload or download, on top of the per-call options. */
-export interface FileOptions extends RequestOptions {
-  /** `tar`: the body is a tar archive, unpacked into (or packed from) the directory at `path`. */
-  archive?: "tar";
-  /** For downloads only: the most bytes to read. Defaults to the client's `maxDownloadBytes` (2 GiB). An upload ignores it. */
-  maxBytes?: number;
-}
 
 /**
  * Statuses from which a sandbox does not become `running` on its own, so
@@ -89,10 +112,19 @@ function output<T>(value: T): T {
  */
 export class Sandboxes {
   readonly #core: Core;
+  /** Every file operation on a sandbox: read, write, list, stat, move, copy, delete, search, watch and more. `sandbox.files` is the same without the id. */
+  readonly files: Files;
+  /** The ports of a sandbox: their addresses, publishing, and the ports a background command listens on. */
+  readonly ports: Ports;
+  /** Extra containers next to a sandbox, on Modal. The `modal-sidecars` feature may be off for the account. */
+  readonly sidecars: Sidecars;
 
   /** The client builds this group. Use `client.sandboxes`. */
   constructor(core: Core) {
     this.#core = core;
+    this.files = new Files(core);
+    this.ports = new Ports(core);
+    this.sidecars = new Sidecars(core);
   }
 
   /**
@@ -325,10 +357,13 @@ export class Sandboxes {
    *
    * @param sandboxId - The sandbox's `id`.
    * @param command - A string runs through `sh -c`; an array runs as given.
-   * @param params - `cwd`, `env`, `timeout_seconds` and the other exec fields.
+   * @param params - `cwd`, `env`, `timeout_seconds` and the other exec
+   *   fields, and `check`: with `check: true` a non-zero exit code or a
+   *   timeout throws `ExecError`, which carries the exit code and the output.
    * @returns The exit code and the output. `stdout` and `stderr` are readable
    *   fields that print as their length.
    * @throws {ConflictError} With `code` `sandbox_not_running` when the sandbox is not running.
+   * @throws {ExecError} With `check: true`, when the command exits with a code other than 0 or times out.
    *
    * @example
    * ```ts
@@ -336,14 +371,25 @@ export class Sandboxes {
    * console.log(result.exit_code, result.stdout);
    * ```
    */
-  async exec(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<WithRequestID<ExecResult>> {
-    const timeout = options.timeout ?? serverWaitTimeout(params.timeout_seconds ?? EXEC_TIMEOUT_SECONDS);
+  async exec(sandboxId: string, command: Command, params: ExecCallOptions = {}, options: RequestOptions = {}): Promise<WithRequestID<ExecResult>> {
+    const { check, ...wire } = params;
+    const timeout = options.timeout ?? serverWaitTimeout(wire.timeout_seconds ?? EXEC_TIMEOUT_SECONDS);
     const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/exec", {
       params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
-      body: { ...params, command },
+      body: { ...wire, command },
       fetch: this.#core.fetchFor({ ...options, timeout, safe: false }),
     });
-    return withRequestID(output(data as ExecResult));
+    const result = withRequestID(output(data as ExecResult));
+    if (check && (result.exit_code !== 0 || result.timed_out === true)) {
+      throw new ExecError({
+        exitCode: result.exit_code,
+        timedOut: result.timed_out === true,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        requestID: result._request_id,
+      });
+    }
+    return result;
   }
 
   /**
@@ -386,8 +432,13 @@ export class Sandboxes {
    *
    * @param sandboxId - The sandbox's `id`.
    * @param command - A string runs through `sh -c`; an array runs as given.
-   * @param params - `cwd`, `env`, `timeout_seconds` and the other exec fields.
-   * @returns An `ExecStream` that yields `stdout` and `stderr` events, then one `exit` event.
+   * @param params - `cwd`, `env`, `timeout_seconds` and the other exec
+   *   fields. `onStdout` and `onStderr` are called with each chunk as the
+   *   stream is read. With `check: true`, reading the stream throws
+   *   `ExecError` after the `exit` event when the exit code is not 0 or the
+   *   command timed out; the stream then keeps the output in memory for it.
+   * @returns An `ExecStream` that yields `stdout` and `stderr` events, then
+   *   one `exit` event. `await stream.wait()` reads it to the end and returns the exit.
    *
    * @example
    * ```ts
@@ -398,18 +449,19 @@ export class Sandboxes {
    * }
    * ```
    */
-  async execStream(sandboxId: string, command: Command, params: ExecOptions = {}, options: RequestOptions = {}): Promise<ExecStream> {
+  async execStream(sandboxId: string, command: Command, params: ExecStreamOptions = {}, options: RequestOptions = {}): Promise<ExecStream> {
+    const { check, onStdout, onStderr, ...wire } = params;
     const controller = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-    const body = { ...params, command, stream: true };
+    const body = { ...wire, command, stream: true };
     const req = this.#core.request("POST", `/v1/sandboxes/${pathSegment(sandboxId, "sandboxId")}/exec`, {
       body: JSON.stringify(body),
       contentType: "application/json",
     });
     // The server ends the command after timeout_seconds, so the stream never pauses for longer.
-    const streamPause = serverWaitTimeout(params.timeout_seconds ?? EXEC_TIMEOUT_SECONDS);
+    const streamPause = serverWaitTimeout(wire.timeout_seconds ?? EXEC_TIMEOUT_SECONDS);
     const response = await this.#core.send(req, { ...options, signal, safe: false, stream: true, streamPause });
-    return new ExecStream(response, controller, this.#core.sentSecrets(req.url, body, options), signal);
+    return new ExecStream(response, controller, this.#core.sentSecrets(req.url, body, options), signal, { check, onStdout, onStderr });
   }
 
   /**
@@ -463,119 +515,24 @@ export class Sandboxes {
     });
   }
 
-  /**
-   * Writes a file, or with `archive: "tar"` unpacks a tar archive into a
-   * directory. The call may take 10 minutes unless `timeout` is set. Safe to
-   * repeat.
-   *
-   * @param sandboxId - The sandbox's `id`.
-   * @param path - The file's path in the sandbox, or the directory to unpack into.
-   * @param content - The bytes or text to write.
-   * @param options - Per-call options, and `archive`.
-   *
-   * @example
-   * ```ts
-   * await client.sandboxes.uploadFile(sandboxId, "/work/data.csv", await readFile("data.csv"));
-   * ```
-   */
-  async uploadFile(
-    sandboxId: string,
-    path: string,
-    content: string | Uint8Array | ArrayBuffer | Blob,
-    options: FileOptions = {},
-  ): Promise<void> {
-    // maxBytes limits a download; it is taken out so it is not sent on.
-    const { archive, maxBytes: _downloadOnly, ...rest } = options;
-    void _downloadOnly;
-    const req = this.#core.request("PUT", `/v1/sandboxes/${pathSegment(sandboxId, "sandboxId")}/files`, {
-      query: { path, archive },
-      body: content as BodyInit,
-      contentType: "application/octet-stream",
-    });
-    await this.#core.send(req, { ...rest, timeout: rest.timeout ?? FILE_TRANSFER_TIMEOUT_MS, safe: true });
+  /** Writes a file, or unpacks a tar archive. The same as `files.write`, kept for code written before `files`. */
+  uploadFile(sandboxId: string, path: string, content: FileContent, options: FileOptions = {}): Promise<void> {
+    return this.files.write(sandboxId, path, content, options);
   }
 
-  /**
-   * Reads a file, or with `archive: "tar"` a directory as a tar archive, into
-   * memory. The call may take 10 minutes unless `timeout` is set. Safe to
-   * repeat. For a large file use `downloadFileStream`.
-   *
-   * @param sandboxId - The sandbox's `id`.
-   * @param path - The file's path in the sandbox, or the directory to pack.
-   * @param options - Per-call options, `archive`, and `maxBytes` (the
-   *   client's `maxDownloadBytes`, 2 GiB, by default).
-   * @returns The file's bytes.
-   * @throws {ResponseTooLargeError} When the file is larger than `maxBytes`.
-   *
-   * @example
-   * ```ts
-   * const bytes = await client.sandboxes.downloadFile(sandboxId, "/work/out.txt");
-   * console.log(new TextDecoder().decode(bytes));
-   * ```
-   */
-  async downloadFile(sandboxId: string, path: string, options: FileOptions = {}): Promise<Uint8Array> {
-    const { archive, maxBytes, ...rest } = options;
-    const req = this.#core.request("GET", `/v1/sandboxes/${pathSegment(sandboxId, "sandboxId")}/files`, {
-      query: { path, archive },
-    });
-    const response = await this.#core.send(req, {
-      ...rest,
-      timeout: rest.timeout ?? FILE_TRANSFER_TIMEOUT_MS,
-      safe: true,
-      maxBytes: maxBytes ?? this.#core.maxDownloadBytes,
-      headers: { Accept: "application/octet-stream, application/json", ...rest.headers },
-    });
-    return bufferedBytes(response);
+  /** Reads a file, or a directory as a tar archive, into memory. The same as `files.read`, kept for code written before `files`. */
+  downloadFile(sandboxId: string, path: string, options: FileOptions = {}): Promise<Uint8Array> {
+    return this.files.read(sandboxId, path, options);
   }
 
-  /**
-   * Reads a file, or with `archive: "tar"` a directory as a tar archive, as a
-   * web `ReadableStream` that is not buffered. The stream has no timeout once
-   * its headers arrived. Cancel the stream, or abort `signal`, to close the
-   * connection.
-   *
-   * @param sandboxId - The sandbox's `id`.
-   * @param path - The file's path in the sandbox, or the directory to pack.
-   * @param options - Per-call options, `archive`, and `maxBytes` (the
-   *   client's `maxDownloadBytes`, 2 GiB, by default).
-   * @returns The body. It errors with `ResponseTooLargeError` past `maxBytes`,
-   *   and with `APIConnectionError` when the connection fails.
-   *
-   * @example
-   * ```ts
-   * const stream = await client.sandboxes.downloadFileStream(sandboxId, "/work", { archive: "tar" });
-   * await stream.pipeTo(Writable.toWeb(createWriteStream("work.tar")));
-   * ```
-   */
-  async downloadFileStream(sandboxId: string, path: string, options: FileOptions = {}): Promise<ReadableStream<Uint8Array>> {
-    const { archive, maxBytes, ...rest } = options;
-    const req = this.#core.request("GET", `/v1/sandboxes/${pathSegment(sandboxId, "sandboxId")}/files`, {
-      query: { path, archive },
-    });
-    const response = await this.#core.send(req, {
-      ...rest,
-      safe: true,
-      stream: true,
-      maxBytes: maxBytes ?? this.#core.maxDownloadBytes,
-      phase: "download",
-      headers: { Accept: "application/octet-stream, application/json", ...rest.headers },
-    });
-    return response.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+  /** Reads a file, or a directory as a tar archive, as a stream. The same as `files.readStream`, kept for code written before `files`. */
+  downloadFileStream(sandboxId: string, path: string, options: FileOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    return this.files.readStream(sandboxId, path, options);
   }
 
-  /**
-   * The public address of a port the sandbox exposes. Safe to repeat.
-   *
-   * @param sandboxId - The sandbox's `id`.
-   * @param port - An integer from 1 to 65535. Anything else throws `MeadowError` before a request.
-   * @returns The address. `url` and `headers` are readable fields that do not print.
-   */
-  async getPortAccess(sandboxId: string, port: number, options: RequestOptions = {}): Promise<WithRequestID<PortAccess>> {
-    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/ports/{port}", {
-      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), port: pathPort(port) } },
-      fetch: this.#core.fetchFor({ ...options, safe: true }),
-    });
-    return withRequestID(protect(data!, ["url", "headers"]));
+  /** The address of a port the sandbox exposes. The same as `ports.get`, kept for code written before `ports`. */
+  getPortAccess(sandboxId: string, port: number, options: RequestOptions = {}): Promise<WithRequestID<PortAccess>> {
+    return this.ports.get(sandboxId, port, options);
   }
 
   /**
@@ -751,6 +708,251 @@ export class Sandboxes {
     });
   }
 
+  /** Revokes the SSH access of a sandbox: every key `createSSHAccess` returned stops working. Safe to repeat. */
+  async revokeSSHAccess(sandboxId: string, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.DELETE("/v1/sandboxes/{sandbox_id}/ssh", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+  }
+
+  /**
+   * Starts a sandbox that stopped on its provider again, on the same
+   * provider. The `sandbox-recover` feature may be off for the account.
+   * Safe to repeat.
+   */
+  async recover(sandboxId: string, options: RequestOptions = {}): Promise<Sandbox> {
+    const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/recover", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return new Sandbox(this, data!);
+  }
+
+  /**
+   * Copies a running sandbox, files and all, into `count` new sandboxes. The
+   * call carries an `Idempotency-Key`, so a retry cannot make more copies.
+   * The `sandbox-fork` feature may be off for the account.
+   *
+   * @returns The copies as the API returns them, in `data`.
+   */
+  async fork(sandboxId: string, params: SandboxForkParams = {}, options: RequestOptions = {}): Promise<WithRequestID<SandboxFork>> {
+    const { wait, wait_timeout_seconds, ...body } = params;
+    const timeout = options.timeout ?? (wait ? serverWaitTimeout(wait_timeout_seconds ?? CREATE_WAIT_SECONDS) : undefined);
+    const idempotencyKey = this.#core.idempotencyKeyFor(options);
+    const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/fork", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") }, query: { wait, wait_timeout_seconds } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, timeout, safe: idempotencyKey !== undefined, idempotencyKey }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** CPU, memory, disk and network samples of a sandbox over a time range. The `sandbox-metrics` feature may be off for the account. */
+  async getMetrics(sandboxId: string, params: SandboxMetricsParams = {}, options: RequestOptions = {}): Promise<WithRequestID<SandboxMetrics>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/metrics", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") }, query: params },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** One page of a sandbox's logs. The `sandbox-logs` feature may be off for the account. */
+  async getLogs(sandboxId: string, params: SandboxLogParams = {}, options: RequestOptions = {}): Promise<WithRequestID<SandboxLogPage>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/logs", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") }, query: params },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(output(data!));
+  }
+
+  /**
+   * A short-lived WebSocket address and ticket to attach a terminal to a
+   * background command. `websocket_url` and `ticket` are readable fields that
+   * do not print. The `sandbox-pty` feature may be off for the account.
+   */
+  async attachExec(sandboxId: string, execId: string, params: ExecAttachParams = {}, options: RequestOptions = {}): Promise<WithRequestID<ExecAttach>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/execs/{exec_id}/attach", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), exec_id: pathId(execId, "execId") }, query: params },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(protect(data!, ["websocket_url", "ticket"]));
+  }
+
+  /** Makes the sandbox see the latest content of its mounted volumes. The `volume-reload` feature may be off for the account. */
+  async reloadVolumes(sandboxId: string, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/volumes/reload", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+  }
+
+  /** Mounts a snapshot at a path in a running sandbox. The `modal-runtime-mount` feature may be off for the account. */
+  async mountSnapshot(sandboxId: string, body: SandboxMountCreate, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/mounts", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: false }),
+    });
+  }
+
+  /** Unmounts what `mountSnapshot` mounted at `path`. Safe to repeat. The `modal-runtime-mount` feature may be off for the account. */
+  async unmountSnapshot(sandboxId: string, path: string, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.DELETE("/v1/sandboxes/{sandbox_id}/mounts", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") }, query: { path } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+  }
+
+  /** A token for the sandbox's MCP gateway. `url` and `token` are readable fields that do not print. */
+  async createMCPToken(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<MCPGatewayToken>> {
+    const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/mcp/token", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(protect(data!, ["url", "token"]));
+  }
+
+  /**
+   * Runs code in a stateful interpreter in the sandbox and waits for the
+   * result. Sent once on a 5xx, because the code may have run. The
+   * `sandbox-code-interpreter` feature may be off for the account.
+   */
+  async runCode(sandboxId: string, body: CodeRunParams, options: RequestOptions = {}): Promise<WithRequestID<CodeRunResult>> {
+    const timeout = options.timeout ?? (body.timeout_seconds ? serverWaitTimeout(body.timeout_seconds) : undefined);
+    const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/code", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      body: { ...body, stream: false },
+      fetch: this.#core.fetchFor({ ...options, timeout, safe: false }),
+    });
+    return withRequestID(output(data as CodeRunResult));
+  }
+
+  /** Lists the interpreter contexts of a sandbox. The `sandbox-code-extras` feature may be off for the account. */
+  async listCodeContexts(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<CodeContextList>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/code/contexts", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** Deletes an interpreter context. Safe to repeat. The `sandbox-code-extras` feature may be off for the account. */
+  async deleteCodeContext(sandboxId: string, contextId: string, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.DELETE("/v1/sandboxes/{sandbox_id}/code/contexts/{context_id}", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), context_id: pathId(contextId, "contextId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+  }
+
+  /** Restarts an interpreter context, which clears its state. The `sandbox-code-extras` feature may be off for the account. */
+  async restartCodeContext(sandboxId: string, contextId: string, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/code/contexts/{context_id}/restart", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), context_id: pathId(contextId, "contextId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+  }
+
+  /** The desktop's screen size and session. The `desktop-extras` feature may be off for the account. */
+  async getDesktopInfo(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<DesktopInfo>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/desktop/info", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** The windows open on the desktop. The `desktop-extras` feature may be off for the account. */
+  async listDesktopWindows(sandboxId: string, params: DesktopWindowListParams = {}, options: RequestOptions = {}): Promise<WithRequestID<DesktopWindowList>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/desktop/windows", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") }, query: params },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** The desktop's accessibility tree. The `desktop-extras` feature may be off for the account. */
+  async getDesktopA11yTree(sandboxId: string, params: DesktopA11yTreeParams = {}, options: RequestOptions = {}): Promise<WithRequestID<DesktopA11yTree>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/desktop/a11y/tree", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") }, query: params },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** Finds accessibility nodes on the desktop. The `desktop-extras` feature may be off for the account. */
+  async findDesktopA11yNodes(sandboxId: string, body: DesktopA11yFindRequest, options: RequestOptions = {}): Promise<WithRequestID<DesktopA11yFindResult>> {
+    const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/desktop/a11y/find", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** Runs an accessibility action, such as a press, on a desktop node. Sent once on a 5xx. The `desktop-extras` feature may be off for the account. */
+  async runDesktopA11yAction(sandboxId: string, body: DesktopA11yActionRequest, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/desktop/a11y/action", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: false }),
+    });
+  }
+
+  /** Lists the desktop recordings of a sandbox. The `desktop-recordings` feature may be off for the account. */
+  async listDesktopRecordings(sandboxId: string, options: RequestOptions = {}): Promise<WithRequestID<DesktopRecordingList>> {
+    const { data } = await this.#core.api.GET("/v1/sandboxes/{sandbox_id}/desktop/recordings", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** Starts recording the desktop. Sent once on a 5xx. The `desktop-recordings` feature may be off for the account. */
+  async startDesktopRecording(sandboxId: string, body: DesktopRecordingStart = {}, options: RequestOptions = {}): Promise<WithRequestID<DesktopRecording>> {
+    const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/desktop/recordings", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: false }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** Stops a desktop recording. Safe to repeat. The `desktop-recordings` feature may be off for the account. */
+  async stopDesktopRecording(sandboxId: string, recordingId: string, options: RequestOptions = {}): Promise<WithRequestID<DesktopRecording>> {
+    const { data } = await this.#core.api.POST("/v1/sandboxes/{sandbox_id}/desktop/recordings/{recording_id}/stop", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), recording_id: pathId(recordingId, "recordingId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /** Deletes a desktop recording. Safe to repeat. The `desktop-recordings` feature may be off for the account. */
+  async deleteDesktopRecording(sandboxId: string, recordingId: string, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.DELETE("/v1/sandboxes/{sandbox_id}/desktop/recordings/{recording_id}", {
+      params: { path: { sandbox_id: pathId(sandboxId, "sandboxId"), recording_id: pathId(recordingId, "recordingId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+  }
+
+  /** Reads a finished desktop recording, an MP4, into memory. The `desktop-recordings` feature may be off for the account. */
+  async downloadDesktopRecording(sandboxId: string, recordingId: string, options: FileOptions = {}): Promise<Uint8Array> {
+    const { maxBytes, archive: _unused, ...rest } = options;
+    void _unused;
+    const req = this.#core.request(
+      "GET",
+      `/v1/sandboxes/${pathSegment(sandboxId, "sandboxId")}/desktop/recordings/${pathSegment(recordingId, "recordingId")}/download`,
+    );
+    const response = await this.#core.send(req, {
+      ...rest,
+      timeout: rest.timeout ?? FILE_TRANSFER_TIMEOUT_MS,
+      safe: true,
+      maxBytes: maxBytes ?? this.#core.maxDownloadBytes,
+      headers: { Accept: "video/mp4, application/json", ...rest.headers },
+    });
+    return bufferedBytes(response);
+  }
+
   /**
    * Polls until the sandbox is `running`. `timeout` bounds the whole wait:
    * each poll may take only the time left (and at most the client's
@@ -816,6 +1018,7 @@ export const SANDBOX_FIELDS = [
   "terminated_at",
   "cost",
   "paused_at",
+  "paused_delete_at",
   "image",
   "gpu",
   "os",
@@ -833,6 +1036,12 @@ export const SANDBOX_FIELDS = [
   "always_on",
   "status_reason",
   "always_on_window",
+  "provider_secrets",
+  "bucket_mounts",
+  "workload_identity",
+  "sidecars",
+  "mcp_servers",
+  "persistent_storage",
 ] as const satisfies readonly (keyof SandboxData)[];
 
 // A compile-time check that SANDBOX_FIELDS lists every field of SandboxData.
@@ -909,8 +1118,34 @@ export class Sandbox implements AsyncDisposable {
     return out as unknown as SandboxData;
   }
 
+  /**
+   * Every file operation on this sandbox: `read`, `readText`, `readStream`,
+   * `write`, `list`, `stat`, `mkdir`, `move`, `copy`, `delete`, `chmod`,
+   * `setPermissions`, `symlink`, `search`, `searchContents`, `find`,
+   * `replace`, `readMany`, `writeMany`, `signLink`, `revokeLinks` and
+   * `watch`. See `Files`.
+   */
+  get files(): SandboxFiles {
+    return new SandboxFiles(this.#sandboxes.files, this.id);
+  }
+
+  /** The address of a port this sandbox exposes. See `Ports.get`. (`sandbox.ports` is the API's list of ports set at create.) */
+  getPort(port: number, options?: RequestOptions): Promise<WithRequestID<PortAccess>> {
+    return this.#sandboxes.ports.get(this.id, port, options);
+  }
+
+  /** Makes a port public. The `sandbox-public-ports` feature may be off for the account. See `Ports.publish`. */
+  publishPort(port: number, body?: PortPublishRequest, options?: RequestOptions): Promise<WithRequestID<PortAccess>> {
+    return this.#sandboxes.ports.publish(this.id, port, body, options);
+  }
+
+  /** Makes a public port private. The `sandbox-public-ports` feature may be off for the account. See `Ports.unpublish`. */
+  unpublishPort(port: number, options?: RequestOptions): Promise<void> {
+    return this.#sandboxes.ports.unpublish(this.id, port, options);
+  }
+
   /** Runs a command and waits for it to exit. See `Sandboxes.exec`. */
-  exec(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<WithRequestID<ExecResult>> {
+  exec(command: Command, params?: ExecCallOptions, options?: RequestOptions): Promise<WithRequestID<ExecResult>> {
     return this.#sandboxes.exec(this.id, command, params, options);
   }
 
@@ -920,23 +1155,23 @@ export class Sandbox implements AsyncDisposable {
   }
 
   /** Runs a command and streams its output. See `Sandboxes.execStream`. */
-  execStream(command: Command, params?: ExecOptions, options?: RequestOptions): Promise<ExecStream> {
+  execStream(command: Command, params?: ExecStreamOptions, options?: RequestOptions): Promise<ExecStream> {
     return this.#sandboxes.execStream(this.id, command, params, options);
   }
 
-  /** Writes a file, or unpacks a tar archive. See `Sandboxes.uploadFile`. */
-  uploadFile(path: string, content: string | Uint8Array | ArrayBuffer | Blob, options?: FileOptions): Promise<void> {
-    return this.#sandboxes.uploadFile(this.id, path, content, options);
+  /** Writes a file, or unpacks a tar archive. The same as `files.write`. */
+  uploadFile(path: string, content: FileContent, options?: FileOptions): Promise<void> {
+    return this.#sandboxes.files.write(this.id, path, content, options);
   }
 
-  /** Reads a file, or a directory as a tar archive, into memory. See `Sandboxes.downloadFile`. */
+  /** Reads a file, or a directory as a tar archive, into memory. The same as `files.read`. */
   downloadFile(path: string, options?: FileOptions): Promise<Uint8Array> {
-    return this.#sandboxes.downloadFile(this.id, path, options);
+    return this.#sandboxes.files.read(this.id, path, options);
   }
 
-  /** Reads a file, or a directory as a tar archive, as a stream. See `Sandboxes.downloadFileStream`. */
+  /** Reads a file, or a directory as a tar archive, as a stream. The same as `files.readStream`. */
   downloadFileStream(path: string, options?: FileOptions): Promise<ReadableStream<Uint8Array>> {
-    return this.#sandboxes.downloadFileStream(this.id, path, options);
+    return this.#sandboxes.files.readStream(this.id, path, options);
   }
 
   /** Reads the sandbox again and updates these fields and `_request_id`. Returns this sandbox. */

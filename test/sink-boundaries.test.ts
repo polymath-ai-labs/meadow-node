@@ -30,6 +30,8 @@ export const NON_TEXT_FIRST_ARGUMENT: Record<string, string> = {
   RequestBodyError: "the raw read failure, kept behind rawCause(); the message is fixed",
   ResponseTooLargeError: "the limit, a number",
   ExecStreamError: "the server's message, which the constructor sanitizes with the call's secrets",
+  FileWatchError: "the server's message, which the constructor sanitizes with the call's secrets",
+  ExecError: "the command's result; the message names only the exit code, and the output stays in fields that do not print",
 };
 
 const NON_TEXT = Object.keys(NON_TEXT_FIRST_ARGUMENT).join("|");

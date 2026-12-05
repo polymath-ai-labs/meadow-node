@@ -88,15 +88,43 @@ function defineHidden(target: object, name: string, value: unknown): void {
  * the request id are left out when the answer had none, and an empty message
  * reads `(no message)`. When the error has `details`, they follow the
  * message as compact JSON: `400 no_eligible_provider: ... details:
- * {"excluded":[...]} (request_id: req_123)`. Each part is sanitized and cut
+ * {"excluded":[...]} (request_id: req_123)`. Then `hint: ...` and
+ * `docs: URL` when the answer has `hint` and `docs_url`. Each part is sanitized and cut
  * before it goes in, so the request id is never cut off.
  */
-function statusErrorText(status: number, code: string | undefined, message: string, requestID: string | undefined, details?: string): string {
+function statusErrorText(
+  status: number,
+  code: string | undefined,
+  message: string,
+  requestID: string | undefined,
+  details?: string,
+  hint?: string,
+  docsURL?: string,
+): string {
   let text = code ? `${status} ${code}: ` : `${status}: `;
   text += message || "(no message)";
   if (details) text += ` details: ${details}`;
+  if (hint) text += ` hint: ${hint}`;
+  if (docsURL) text += ` docs: ${docsURL}`;
   if (requestID) text += ` (request_id: ${requestID})`;
   return text;
+}
+
+/** The most characters of `docs_url` an error carries. */
+const MAX_URL_CHARS = 2048;
+
+/**
+ * `docs_url` when it is an `https` URL, sanitized; else `undefined`. A
+ * value that is not a URL, or uses another scheme, is dropped rather than shown.
+ */
+function shownDocsURL(value: unknown, secrets: readonly string[]): string | undefined {
+  if (typeof value !== "string" || !value.startsWith("https://")) return undefined;
+  try {
+    new URL(value);
+  } catch {
+    return undefined;
+  }
+  return sanitizeField(value, MAX_URL_CHARS, secrets);
 }
 
 /** `details` as compact JSON, sanitized and cut to 500 characters, or `undefined` when there are none. */
@@ -191,6 +219,10 @@ export class APIStatusError extends APIError {
   readonly param: string | undefined;
   /** Meadow's id for the request, the same as the `x-request-id` header. Quote it to support. */
   readonly requestID: string | undefined;
+  /** What to do about the error, from `error.hint`, when the answer has one. Sanitized and cut to 500 characters. */
+  readonly hint: string | undefined;
+  /** A docs page about the error, from `error.docs_url`, when the answer has an `https` one. Sanitized. */
+  readonly docsURL: string | undefined;
   /** Raw and not sanitized: the providers Meadow tried, when it tried any. Not enumerable. */
   declare readonly attempts: Attempt[] | undefined;
   /**
@@ -222,7 +254,11 @@ export class APIStatusError extends APIError {
     const requestID = sanitizeField(envelope?.request_id ?? headers.get("x-request-id") ?? undefined, MAX_FIELD_CHARS, secrets);
     const message = options.message ?? fromServer;
     const details = err?.["details"];
-    const text = statusErrorText(status, code, message, requestID, shownDetails(details, secrets));
+    // `hint` and `docs_url` sit in `error`; a body that puts them next to it is read too.
+    const top = envelope as Record<string, unknown> | undefined;
+    const hint = sanitizeField(err?.["hint"] ?? top?.["hint"], MAX_MESSAGE_CHARS, secrets) || undefined;
+    const docsURL = shownDocsURL(err?.["docs_url"] ?? top?.["docs_url"], secrets);
+    const text = statusErrorText(status, code, message, requestID, shownDetails(details, secrets), hint, docsURL);
     super(text);
     this.message = message;
     this.#text = text;
@@ -232,6 +268,8 @@ export class APIStatusError extends APIError {
     this.code = code;
     this.param = sanitizeField(err?.["param"], MAX_FIELD_CHARS, secrets);
     this.requestID = requestID;
+    this.hint = hint;
+    this.docsURL = docsURL;
     defineHidden(this, "attempts", err?.["attempts"]);
     defineHidden(this, "details", typeof details === "object" && details !== null ? details : undefined);
     defineHidden(this, "headers", headers);
@@ -480,12 +518,13 @@ export class APIUserAbortError extends APIError {
 }
 
 /**
- * A streamed command ended with an `error` event, without its `exit` event,
- * or with a line or an event larger than the stream allows. The fields are
- * sanitized like those of `APIStatusError`.
+ * A stream of server-sent events ended with an `error` event, ended early,
+ * or sent a line or an event larger than a stream allows. `ExecStreamError`
+ * and `FileWatchError` are the kinds. The fields are sanitized like those
+ * of `APIStatusError`.
  */
-export class ExecStreamError extends MeadowError {
-  override name = "ExecStreamError";
+export class StreamError extends MeadowError {
+  override name = "StreamError";
   /** The class of the failure from the `error` event, when it had one. */
   readonly type: string | undefined;
   /** A stable name for the failure from the `error` event, when it had one. */
@@ -504,6 +543,59 @@ export class ExecStreamError extends MeadowError {
     this.type = sanitizeField(details.type, MAX_FIELD_CHARS, secrets);
     this.code = sanitizeField(details.code, MAX_FIELD_CHARS, secrets);
     this.requestID = sanitizeField(details.requestID, MAX_FIELD_CHARS, secrets);
+  }
+}
+
+/**
+ * A streamed command ended with an `error` event, without its `exit` event,
+ * or with a line or an event larger than the stream allows.
+ */
+export class ExecStreamError extends StreamError {
+  override name = "ExecStreamError";
+}
+
+/** A file watch (`files.watch`) ended with an `error` event, or without its `end` event. */
+export class FileWatchError extends StreamError {
+  override name = "FileWatchError";
+}
+
+/**
+ * A command run with `check: true` exited with a code other than 0, or timed
+ * out. The message names only the exit code: it never holds the command or
+ * its output. `stdout` and `stderr` are readable fields that printing and
+ * serializing the error leave out.
+ *
+ * @example
+ * ```ts
+ * try {
+ *   await sandbox.exec("make test", { check: true });
+ * } catch (err) {
+ *   if (err instanceof ExecError) console.error(err.exitCode, err.stderr);
+ *   else throw err;
+ * }
+ * ```
+ */
+export class ExecError extends MeadowError {
+  override name = "ExecError";
+  /** The command's exit code. */
+  readonly exitCode: number;
+  /** True when the command ran past its `timeout_seconds` and was stopped. */
+  readonly timedOut: boolean;
+  /** Meadow's id for the request that ran the command, or `undefined`. */
+  readonly requestID: string | undefined;
+  /** What the command wrote to stdout. Not enumerable. */
+  declare readonly stdout: string;
+  /** What the command wrote to stderr. Not enumerable. */
+  declare readonly stderr: string;
+
+  /** The SDK builds this error from the command's result. */
+  constructor(result: { exitCode: number; timedOut?: boolean; stdout?: string; stderr?: string; requestID?: string | null }) {
+    super(result.timedOut ? `The command timed out (exit code ${result.exitCode}).` : `The command exited with code ${result.exitCode}.`);
+    this.exitCode = result.exitCode;
+    this.timedOut = result.timedOut === true;
+    this.requestID = sanitizeField(result.requestID ?? undefined, MAX_FIELD_CHARS);
+    defineHidden(this, "stdout", result.stdout ?? "");
+    defineHidden(this, "stderr", result.stderr ?? "");
   }
 }
 
@@ -639,7 +731,12 @@ export type IdParam =
   | "token"
   | "snapshotId"
   | "volumeId"
-  | "agent";
+  | "agent"
+  | "contextId"
+  | "recordingId"
+  | "sidecarName"
+  | "networkId"
+  | "webhookId";
 
 /** An id failed the path check. The message names the parameter and never the value. */
 export function invalidIdError(param: IdParam): MeadowError {

@@ -2,7 +2,16 @@ import { type Core, type RequestOptions, type WithRequestID, withRequestID } fro
 import { pathId } from "../ids.js";
 import { type ListEnvelope, onePageList, type PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
-import type { ModalEnvironment, ModalEnvironmentsRequest, NamedProviderKeyWrite, ProviderKey, ProviderKeyUpdate, ProviderKeyWrite, ProviderSlug } from "../types.js";
+import type {
+  ModalEnvironment,
+  ModalEnvironmentsRequest,
+  NamedProviderKeyWrite,
+  ProviderKey,
+  ProviderKeyUpdate,
+  ProviderKeyWrite,
+  ProviderKeyZDRAttestationWrite,
+  ProviderSlug,
+} from "../types.js";
 
 /**
  * `/v1/provider-keys`: the provider credentials Meadow stores for the
@@ -231,6 +240,28 @@ export class ProviderKeys {
         fetch: this.#core.fetchFor({ ...options, safe: true }),
       });
       return data as ListEnvelope<ModalEnvironment>;
+    });
+  }
+
+  /**
+   * Records that a named key is covered by the provider's zero data
+   * retention terms. The `zero-data-retention` feature may be off for the
+   * account. Safe to repeat.
+   */
+  async setZDR(provider: ProviderSlug, name: string, body: ProviderKeyZDRAttestationWrite, options: RequestOptions = {}): Promise<WithRequestID<ProviderKey>> {
+    const { data } = await this.#core.api.PUT("/v1/provider-keys/{provider}/keys/{name}/zdr", {
+      params: { path: { provider: pathId(provider, "provider") as ProviderSlug, name: pathId(name, "name") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(protect(data!));
+  }
+
+  /** Removes the zero data retention record of a named key. Safe to repeat. */
+  async deleteZDR(provider: ProviderSlug, name: string, options: RequestOptions = {}): Promise<void> {
+    await this.#core.api.DELETE("/v1/provider-keys/{provider}/keys/{name}/zdr", {
+      params: { path: { provider: pathId(provider, "provider") as ProviderSlug, name: pathId(name, "name") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
   }
 }

@@ -1,7 +1,7 @@
 import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { pathId } from "../ids.js";
 import { cursorList, type PagePromise, withCursor } from "../pagination.js";
-import type { Volume, VolumeCreate, VolumeListParams } from "../types.js";
+import type { Volume, VolumeCreate, VolumeFork, VolumeListParams } from "../types.js";
 
 /**
  * `/v1/volumes`: named storage that outlives a sandbox. Mount a volume with
@@ -100,5 +100,20 @@ export class Volumes {
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
     return response.status === 204 || !data ? null : withRequestID(data);
+  }
+
+  /**
+   * Copies a volume into a new one with its own name. The call carries an
+   * `Idempotency-Key`, so a retry cannot make a second copy. The
+   * `sandbox-volume-advanced` feature may be off for the account.
+   */
+  async fork(volumeId: string, body: VolumeFork, options: RequestOptions = {}): Promise<WithRequestID<Volume>> {
+    const idempotencyKey = this.#core.idempotencyKeyFor(options);
+    const { data } = await this.#core.api.POST("/v1/volumes/{volume_id}/fork", {
+      params: { path: { volume_id: pathId(volumeId, "volumeId") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: idempotencyKey !== undefined, idempotencyKey }),
+    });
+    return withRequestID(data!);
   }
 }

@@ -164,7 +164,7 @@ describe("error fields are sanitized", () => {
     assert.deepEqual(err.body, body);
     assert.equal(err.headers.get("x-request-id"), "req_000000000000000000000002");
     assert.equal(err.attempts?.length, 1);
-    assert.deepEqual(Object.keys(err).sort(), ["code", "name", "param", "requestID", "status", "type"].sort());
+    assert.deepEqual(Object.keys(err).sort(), ["code", "docsURL", "hint", "name", "param", "requestID", "status", "type"].sort());
     for (const text of [inspect(err, { depth: 10 }), JSON.stringify(err)]) assert.ok(!text.includes(KEY), text);
   });
 

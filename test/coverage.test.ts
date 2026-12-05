@@ -19,10 +19,31 @@ const METHOD_FOR: Record<string, string> = {
   getExec: "sandboxes.getExec",
   killExec: "sandboxes.killExec",
   writeExecStdin: "sandboxes.writeStdin",
-  getPort: "sandboxes.getPortAccess",
+  getPort: "sandboxes.ports.get",
+  publishPort: "sandboxes.ports.publish",
+  unpublishPort: "sandboxes.ports.unpublish",
+  listExecPorts: "sandboxes.ports.listForExec",
   createSshAccess: "sandboxes.createSSHAccess",
-  uploadFile: "sandboxes.uploadFile",
-  downloadFile: "sandboxes.downloadFile",
+  uploadFile: "sandboxes.files.write",
+  downloadFile: "sandboxes.files.read",
+  deleteFile: "sandboxes.files.delete",
+  listFiles: "sandboxes.files.list",
+  statFile: "sandboxes.files.stat",
+  moveFile: "sandboxes.files.move",
+  makeDirectory: "sandboxes.files.mkdir",
+  chmodFile: "sandboxes.files.chmod",
+  setFilePermissions: "sandboxes.files.setPermissions",
+  createSymlink: "sandboxes.files.symlink",
+  copyFile: "sandboxes.files.copy",
+  searchFileContents: "sandboxes.files.searchContents",
+  searchFiles: "sandboxes.files.search",
+  findInFiles: "sandboxes.files.find",
+  replaceInFiles: "sandboxes.files.replace",
+  bulkWriteFiles: "sandboxes.files.writeMany",
+  bulkReadFiles: "sandboxes.files.readMany",
+  signFileLink: "sandboxes.files.signLink",
+  revokeFileLinks: "sandboxes.files.revokeLinks",
+  watchFiles: "sandboxes.files.watch",
   pauseSandbox: "sandboxes.pause",
   resumeSandbox: "sandboxes.resume",
   createSnapshot: "sandboxes.snapshot",
@@ -98,31 +119,112 @@ const METHOD_FOR: Record<string, string> = {
   getMyPreferences: "me.getPreferences",
   putMyPreferences: "me.setPreferences",
   createAccessRequest: "accessRequests.create",
+  listModels: "models.list",
+  getModel: "models.get",
+  listGeminiModels: "models.listGemini",
+  getGeminiModel: "models.getGemini",
+  attachExec: "sandboxes.attachExec",
+  revokeSshAccess: "sandboxes.revokeSSHAccess",
+  recoverSandbox: "sandboxes.recover",
+  forkSandbox: "sandboxes.fork",
+  getSandboxMetrics: "sandboxes.getMetrics",
+  getSandboxLogs: "sandboxes.getLogs",
+  reloadSandboxVolumes: "sandboxes.reloadVolumes",
+  mountSandboxSnapshot: "sandboxes.mountSnapshot",
+  unmountSandboxSnapshot: "sandboxes.unmountSnapshot",
+  createMCPToken: "sandboxes.createMCPToken",
+  runSandboxCode: "sandboxes.runCode",
+  listSandboxCodeContexts: "sandboxes.listCodeContexts",
+  deleteSandboxCodeContext: "sandboxes.deleteCodeContext",
+  restartSandboxCodeContext: "sandboxes.restartCodeContext",
+  getDesktopInfo: "sandboxes.getDesktopInfo",
+  listDesktopWindows: "sandboxes.listDesktopWindows",
+  getDesktopA11yTree: "sandboxes.getDesktopA11yTree",
+  findDesktopA11yNodes: "sandboxes.findDesktopA11yNodes",
+  runDesktopA11yAction: "sandboxes.runDesktopA11yAction",
+  listDesktopRecordings: "sandboxes.listDesktopRecordings",
+  startDesktopRecording: "sandboxes.startDesktopRecording",
+  stopDesktopRecording: "sandboxes.stopDesktopRecording",
+  deleteDesktopRecording: "sandboxes.deleteDesktopRecording",
+  downloadDesktopRecording: "sandboxes.downloadDesktopRecording",
+  listSandboxSidecars: "sandboxes.sidecars.list",
+  startSandboxSidecar: "sandboxes.sidecars.start",
+  getSandboxSidecar: "sandboxes.sidecars.get",
+  terminateSandboxSidecar: "sandboxes.sidecars.terminate",
+  execInSandboxSidecar: "sandboxes.sidecars.exec",
+  downloadSandboxSidecarFile: "sandboxes.sidecars.readFile",
+  uploadSandboxSidecarFile: "sandboxes.sidecars.writeFile",
+  forkVolume: "volumes.fork",
+  getProviderAccountFacts: "providers.getAccount",
+  listProviderTemplates: "providers.listTemplates",
+  cleanupProviderTemplates: "providers.cleanupTemplates",
+  listProviderTemplateTags: "providers.listTemplateTags",
+  assignProviderTemplateTags: "providers.assignTemplateTags",
+  deleteProviderTemplateTags: "providers.deleteTemplateTags",
+  getImageBuildLogs: "images.getBuildLogs",
+  createSandboxNetwork: "networks.create",
+  listSandboxNetworks: "networks.list",
+  getSandboxNetwork: "networks.get",
+  deleteSandboxNetwork: "networks.delete",
+  listEgressSecrets: "egressSecrets.list",
+  putEgressSecret: "egressSecrets.set",
+  deleteEgressSecret: "egressSecrets.delete",
+  listMCPSecrets: "mcpSecrets.list",
+  putMCPSecret: "mcpSecrets.set",
+  deleteMCPSecret: "mcpSecrets.delete",
+  listE2BWebhooks: "providerWebhooks.listE2B",
+  createE2BWebhook: "providerWebhooks.createE2B",
+  deleteE2BWebhook: "providerWebhooks.deleteE2B",
+  putProviderKeyZDR: "providerKeys.setZDR",
+  deleteProviderKeyZDR: "providerKeys.deleteZDR",
 };
+
+/**
+ * Every operation in openapi.yaml that no SDK method sends yet. The test
+ * fails when this list and the gaps differ, both ways: wrapping an
+ * operation means taking it off this list, and a new spec operation must
+ * be wrapped or named here.
+ */
+const NOT_WRAPPED: readonly string[] = [
+  // The provider calls this address with its own events; a client never does.
+  "receiveE2BWebhook",
+  // A browser sign-in flow: a person opens the start link, and the provider redirects to the callback.
+  "startBoatOAuth",
+  "finishBoatOAuth",
+  // Dashboard session only, for the hosted playground's ephemeral one-call keys; an API key gets 403.
+  "createPlaygroundKey",
+  // Service probes and the spec itself, for load balancers and tooling.
+  "getHealth",
+  "getReady",
+  "getOpenAPISpec",
+];
 
 function specOperations(): string[] {
   const spec = readFileSync(new URL("../../openapi.yaml", import.meta.url), "utf8");
-  return [...spec.matchAll(/^\s+operationId:\s*([A-Za-z]+)\s*$/gm)].map((m) => m[1]!);
+  return [...spec.matchAll(/^\s+operationId:\s*([A-Za-z0-9]+)\s*$/gm)].map((m) => m[1]!);
 }
 
 describe("coverage", () => {
-  it("wraps every operation in openapi.yaml", () => {
+  it("names every operation in openapi.yaml that has no SDK method", () => {
     const ops = specOperations();
     assert.ok(ops.length > 50, `only ${ops.length} operations found`);
-    const unwrapped = ops.filter((op) => !(op in METHOD_FOR));
-    assert.deepEqual(unwrapped, []);
+    const unwrapped = ops.filter((op) => !(op in METHOD_FOR)).sort();
+    assert.deepEqual(unwrapped, [...NOT_WRAPPED].sort(), "an operation has no SDK method: wrap it, or add it to NOT_WRAPPED");
   });
 
-  it("names no operation the spec does not have", () => {
+  it("names no operation the spec does not have, and none twice", () => {
     const ops = new Set(specOperations());
     assert.deepEqual(Object.keys(METHOD_FOR).filter((op) => !ops.has(op)), []);
+    assert.deepEqual(NOT_WRAPPED.filter((op) => !ops.has(op)), []);
+    assert.deepEqual(NOT_WRAPPED.filter((op) => op in METHOD_FOR), []);
   });
 
   it("each named method exists on the client", () => {
-    const c = client(async () => reply(200, {})) as unknown as Record<string, Record<string, unknown>>;
+    const c = client(async () => reply(200, {})) as unknown as Record<string, unknown>;
     for (const [op, path] of Object.entries(METHOD_FOR)) {
-      const [group, method] = path.split(".") as [string, string];
-      assert.equal(typeof c[group]?.[method], "function", `${op}: ${path} is not a method`);
+      let target: unknown = c;
+      for (const part of path.split(".")) target = (target as Record<string, unknown> | undefined)?.[part];
+      assert.equal(typeof target, "function", `${op}: ${path} is not a method`);
     }
   });
 });

@@ -1,8 +1,8 @@
 # Meadow Node.js SDK
 
-The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): sandboxes, snapshots, volumes, sandbox providers, images, projects, keys, provider keys, agent sign-ins, usage, budgets, the audit log, and the people and invites of an account. It covers every operation of the API outside the model calls. It is written in TypeScript and works from ES modules and CommonJS.
+The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): sandboxes and their files and ports, snapshots, volumes, networks, sandbox providers, images, projects, keys, provider keys, secrets, agent sign-ins, the model catalog, usage, budgets, the audit log, and the people and invites of an account. It covers every operation of the API outside the model calls (see [API reference](#api-reference) for the few it leaves out). It is written in TypeScript and works from ES modules and CommonJS.
 
-Model calls do not need this SDK. Meadow speaks the OpenAI and Anthropic formats, so keep the official `openai` and `@anthropic-ai/sdk` packages and set their base URL to Meadow. See [Use your existing tools](https://docs.usemeadow.ai/call-models/use-your-existing-tools).
+Model calls do not need this SDK. Meadow speaks the OpenAI, Anthropic and Gemini formats, so keep the official `openai`, `@anthropic-ai/sdk` and `@google/genai` packages and set their base URL to Meadow. `client.models` gives the base URL for each (see [Models](#models)). See [Use your existing tools](https://docs.usemeadow.ai/call-models/use-your-existing-tools).
 
 Documentation: https://docs.usemeadow.ai. API reference: https://docs.usemeadow.ai/reference/api-reference.
 
@@ -37,8 +37,8 @@ await using sandbox = await client.sandboxes.create({ name: "my-first-sandbox", 
 const result = await sandbox.exec("python --version && echo hello from the sandbox");
 console.log(result.exit_code, result.stdout);
 
-await sandbox.uploadFile("/tmp/hello.txt", "hello from my machine\n");
-console.log(new TextDecoder().decode(await sandbox.downloadFile("/tmp/hello.txt")));
+await sandbox.files.write("/tmp/hello.txt", "hello from my machine\n");
+console.log(await sandbox.files.readText("/tmp/hello.txt"));
 // `await using` deletes the sandbox when this module ends.
 ```
 
@@ -115,10 +115,10 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 
 ## Sandboxes
 
-`client.sandboxes.create` returns a `Sandbox`: the API object's fields plus `exec`, `execBackground`, `execStream`, `uploadFile`, `downloadFile`, `downloadFileStream`, `pause`, `resume`, `snapshot`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `refresh`, `waitRunning` and `delete`. See [Sandboxes](https://docs.usemeadow.ai/run-sandboxes/sandboxes) and [Running commands](https://docs.usemeadow.ai/run-sandboxes/running-commands).
+`client.sandboxes.create` returns a `Sandbox`: the API object's fields plus `files` (see [Files](#files)), `exec`, `execBackground`, `execStream`, `getPort`, `publishPort`, `unpublishPort`, `pause`, `resume`, `snapshot`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `refresh`, `waitRunning` and `delete`. `uploadFile`, `downloadFile` and `downloadFileStream` still work: they are the same as `files.write`, `files.read` and `files.readStream`. See [Sandboxes](https://docs.usemeadow.ai/run-sandboxes/sandboxes) and [Running commands](https://docs.usemeadow.ai/run-sandboxes/running-commands).
 
 - A string command runs through `sh -c`. An array runs as given: `sandbox.exec(["python", "/work/run.py"], { cwd: "/work" })`.
-- `exec` waits for the command to exit and gives it `timeout_seconds` (default 600) plus 30 seconds. A non-zero exit code is not an error.
+- `exec` waits for the command to exit and gives it `timeout_seconds` (default 600) plus 30 seconds. A non-zero exit code is not an error, unless you pass `check: true`: then a non-zero exit or a timeout throws `ExecError`, with `exitCode`, `timedOut`, `stdout` and `stderr`. Its message names only the exit code.
 - `execBackground` returns at once with an exec id. Read the output with `client.sandboxes.getExec(sandbox.id, exec.id, { stdout_offset, stderr_offset, wait_seconds })`.
 - `create` without `wait: true` returns the sandbox in `creating`. `sandbox.waitRunning()` polls until it runs. A status the SDK does not know is polled like `creating`, since the API can add statuses.
 - `create` with no `image`, `image_id` or `snapshot_id` starts each provider's default image (`daytonaio/sandbox:0.11.0` on Daytona, `python:3.12-slim` on Modal). The sandbox's `image` says which one it got.
@@ -129,14 +129,58 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 - `os: "macos"` with `reservation: { accept_minimum_charge: true }` buys a Mac on Daytona for 24 hours where the account has macOS turned on. A failed start that a spend limit stopped carries `spendCode` on `SandboxFailedError`.
 - `create` takes `agent` (`codex` or `claude-code`) and `agent_sign_in` to sign the sandbox in to a stored agent sign-in. See [Agent sign-ins](#agent-sign-ins).
 - `delete` returns `null` when the sandbox is gone, or the sandbox in `terminating` when the provider is slow.
-- `downloadFile` reads the whole file into memory. `downloadFileStream` returns a web `ReadableStream` that is not buffered:
+
+```ts
+import { ExecError } from "meadow-node";
+
+try {
+  await sandbox.exec("make test", { check: true });
+} catch (err) {
+  if (err instanceof ExecError) console.error("exit", err.exitCode, err.stderr);
+  else throw err;
+}
+```
+
+### Files
+
+`sandbox.files` holds every file operation of a sandbox, and `client.sandboxes.files` the same with the sandbox id first.
+
+```ts
+await sandbox.files.write("/work/hello.txt", "hello\n");
+console.log(await sandbox.files.readText("/work/hello.txt"));
+console.log((await sandbox.files.stat("/work/hello.txt")).size);
+await sandbox.files.mkdir("/work/out");
+await sandbox.files.copy("/work/hello.txt", "/work/out/hello.txt");
+await sandbox.files.move("/work/out/hello.txt", "/work/out/hi.txt", { overwrite: true });
+for await (const entry of sandbox.files.list("/work")) console.log(entry.type, entry.name);
+await sandbox.files.delete("/work/out", { recursive: true });
+```
+
+- `write` takes text, bytes or a `Blob`. `read` returns bytes, `readText` UTF-8 text, and `readStream` a web `ReadableStream` that is not buffered. With `archive: "tar"`, `write` unpacks a tar archive into a directory and the reads pack a directory.
+- `list`, `stat`, `mkdir`, `move`, `copy`, `delete`, `chmod`, `setPermissions`, `symlink`, `search` (by name), `searchContents` and `find` (by text), `replace`, `readMany`, `writeMany`, `signLink`, `revokeLinks` and `watch` are newer. Each sits behind a feature flag that may be off for the account: the method's TSDoc names it, and while it is off the call throws `FeatureDisabledError`.
+- `signLink` returns a short-lived link to read or write one file without a key. Its `url`, `ticket` and `header` are bearer credentials that never print.
+- `watch` yields `ready`, then a `created`, `modified` or `deleted` event per changed entry of one directory, then `end`. An `error` event, or a stream without `end`, throws `FileWatchError`.
 
 ```ts
 import { createWriteStream } from "node:fs";
 import { Writable } from "node:stream";
 
-const stream = await sandbox.downloadFileStream("/work", { archive: "tar" });
+const stream = await sandbox.files.readStream("/work", { archive: "tar" });
 await stream.pipeTo(Writable.toWeb(createWriteStream("work.tar")));
+
+for await (const event of await sandbox.files.watch("/work", { idle_timeout_seconds: 60 })) {
+  if (event.event === "created") console.log("new", event.entry.path);
+}
+```
+
+### Ports
+
+`sandbox.getPort(8080)` returns the address of a port the sandbox listens on, with the `headers` to send. `publishPort` makes it public for anyone with the address, and `unpublishPort` private again (the `sandbox-public-ports` feature may be off for the account). `client.sandboxes.ports` has the same as `get`, `publish` and `unpublish`, and `listForExec` for the ports a background command listens on. A sandbox's own `ports` field stays the list of ports set at create.
+
+```ts
+const access = await sandbox.getPort(8080);
+const response = await fetch(access.url, { headers: access.headers });
+console.log(response.status);
 ```
 
 ### Streaming
@@ -153,6 +197,18 @@ for await (const event of stream) {
 ```
 
 The last event is `exit`, with `exit_code` and `timed_out`. A stream that ends with an `error` event, or without `exit`, throws `ExecStreamError`. A stream is never sent again once it started. Leaving the loop early, `stream.abort()` and your own `signal` close the connection.
+
+`onStdout` and `onStderr` get each chunk as it arrives, and `stream.wait()` reads the stream to the end and returns the exit. With `check: true`, a non-zero exit or a timeout throws `ExecError` after the `exit` event; the stream then keeps the output in memory for the error.
+
+```ts
+const run = await sandbox.execStream("make test", {
+  onStdout: (text) => process.stdout.write(text),
+  onStderr: (text) => process.stderr.write(text),
+  check: true,
+});
+const { exit_code } = await run.wait();
+console.log("exit code", exit_code);
+```
 
 ### Pause and resume
 
@@ -237,6 +293,24 @@ for (const p of providers) console.log(p.id, p.access, p.configurations.map((c) 
 console.log(capabilities.map((c) => c.name));
 ```
 
+## Models
+
+Model calls go through the official SDKs. `client.models` gives the base URL for each, from the client's own base URL, and reads Meadow's model catalog.
+
+```ts
+const urls = {
+  openai: client.models.openAIBaseURL(), // https://api.usemeadow.ai/v1, for new OpenAI({ baseURL, apiKey })
+  anthropic: client.models.anthropicBaseURL(), // https://api.usemeadow.ai, for new Anthropic({ baseURL, apiKey })
+  google: client.models.googleBaseURL(), // https://api.usemeadow.ai, for new GoogleGenAI({ apiKey, httpOptions: { baseUrl } })
+};
+console.log(urls);
+
+const { data } = await client.models.list();
+for (const model of data) console.log(model.id, model.providers?.map((p) => p.provider));
+```
+
+Use a Meadow key as each SDK's API key. `models.get(id)` reads one model, and `models.listGemini()` and `models.getGemini(id)` read the catalog in the Gemini format. `models.get` and the Gemini reads sit behind the `model-catalog-v2` feature, and the provider model lists in `models.list` behind `provider-model-lists`; either may be off for the account.
+
 ## Agent sign-ins
 
 A project can store a Codex sign-in and up to 20 Claude Code sign-ins. A sandbox created with `agent: "codex"` or `agent: "claude-code"` starts signed in, so the agent runs on that plan. `agent_sign_in` picks a Claude Code sign-in by name. The calls need the `admin` scope. No call returns a stored sign-in; `last4` shows its last four characters.
@@ -319,7 +393,7 @@ A status outside 2xx throws a subclass of `APIStatusError`, named as in the Open
 | 5xx | `InternalServerError` |
 | Any other, such as 402 | `APIStatusError` |
 
-Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `details`, `attempts`, `headers` and `body`. Branch on `status` and `code`. `message` is the server's message alone. `String(err)` gives the class, the status, the code, the server's message and the request id, the same text the Python and Go SDKs give after the class name: `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code or the request id is left out when the answer had none, and an empty message reads `(no message)`. When the error has `details`, such as `excluded` on a 400 `no_eligible_provider`, the text shows them as JSON before the request id: `BadRequestError: 400 no_eligible_provider: no provider in the route can serve this request: ... details: {"excluded":[...]} (request_id: req_123)`. The first line of `err.stack`, and so of `console.log(err)` and an uncaught error, shows the same text. The codes are listed in [Errors](https://docs.usemeadow.ai/reference/errors).
+Each carries `status`, `type`, `code`, `param`, `message`, `requestID`, `hint`, `docsURL`, `details`, `attempts`, `headers` and `body`. Branch on `status` and `code`. `message` is the server's message alone. `String(err)` gives the class, the status, the code, the server's message and the request id, the same text the Python and Go SDKs give after the class name: `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code or the request id is left out when the answer had none, and an empty message reads `(no message)`. When the error has `details`, such as `excluded` on a 400 `no_eligible_provider`, the text shows them as JSON before the request id: `BadRequestError: 400 no_eligible_provider: no provider in the route can serve this request: ... details: {"excluded":[...]} (request_id: req_123)`. When the answer has `hint` (what to do) and `docs_url` (a page about the error), they are `err.hint` and `err.docsURL`, and the text shows them before the request id: `... hint: Drop the gpu filter. docs: https://... (request_id: req_123)`. Both are `undefined` when the answer has none, and a `docs_url` that is not `https` is dropped. The first line of `err.stack`, and so of `console.log(err)` and an uncaught error, shows the same text. The codes are listed in [Errors](https://docs.usemeadow.ai/reference/errors).
 
 ```ts
 import { ConflictError } from "meadow-node";
@@ -350,6 +424,8 @@ try {
 
 A 403 with `code` `feature_disabled` is a `FeatureDisabledError`, a subclass of `PermissionDeniedError`. Its `feature` is the key of the flag that is off for the account or project, such as `provider-blaxel` or `sandbox-always-on`. `client.keys.getCurrent()` returns every flag in `features`, so you can check one first.
 
+`ExecError` comes from `exec` and `execStream` with `check: true`, and `FileWatchError` from `files.watch`. `FileWatchError` and `ExecStreamError` extend `StreamError`.
+
 When no response came back the error is `APIConnectionError`, or `APITimeoutError` for a timeout. Aborting your `signal` throws `APIUserAbortError`. A body that is not valid JSON throws `InvalidResponseError`, and a response over its size limit `ResponseTooLargeError`. Every error the SDK throws extends `MeadowError`.
 
 ## Retries
@@ -376,7 +452,7 @@ const key = await client.keys.getCurrent();
 console.log(key._request_id); // "req_..."
 ```
 
-Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`), bytes (`downloadFile`, `getDesktopScreen`) or a stream (`downloadFileStream`) have no object to carry it.
+Calls that return nothing (`delete` on a key, `files.write`, `sendDesktopInput`), bytes (`files.read`, `getDesktopScreen`) or a stream (`files.readStream`, `files.watch`) have no object to carry it.
 
 ## Security
 
@@ -386,12 +462,13 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
   - `secret` on `keys.create` and `keys.rotate`, typed `CreatedKey` and `RotatedKey`
   - `webhook_secret` on projects
   - `username` and `private_key` on `sandboxes.createSSHAccess`
-  - `url` and `headers` on `sandboxes.getPortAccess`
+  - `url` and `headers` on `sandboxes.ports.get` and `publish`
+  - `url`, `ticket` and `header` on `files.signLink`; `websocket_url` and `ticket` on `sandboxes.attachExec`; `url` and `token` on `sandboxes.createMCPToken`
   - `secret`, `webhook_secret`, `private_key`, `password` and `credentials` at any depth of any response
   - `stdout` and `stderr` of a command, and the `data` of a streamed `stdout` or `stderr` event, which print as their length.
 
   Copy a field out explicitly to store it. The response holds the secret: do not log what you copy.
-- An error's `message`, `type`, `code`, `param` and `requestID` are sanitized. Anything that is not a string is dropped. Your key or session token, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The server's message is cut at 500 characters before it goes into `message`, and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out. A `SandboxFailedError`'s text, `sandboxId`, `code` and `requestID` are sanitized the same way, with the strings its create sent; its `attempts`, `sandbox` and `items` are raw and not enumerable.
+- An error's `message`, `type`, `code`, `param`, `requestID`, `hint` and `docsURL` are sanitized. Anything that is not a string is dropped. Your key or session token, every string of 8 or more characters the request sent, and anything shaped like a key or a private key become `[redacted]`. The strings a request sent are its JSON body fields at any depth (provider credentials, registry passwords, env values, commands), its header values other than `Accept` and `Content-Type`, and its query values. A secret the request did not send is caught only when it has one of those shapes. Control characters are escaped as `\uXXXX`. The server's message is cut at 500 characters before it goes into `message`, and the other fields at 128. `error.body`, `error.headers` and `error.attempts` are raw and not sanitized. They are not enumerable, so printing the error leaves them out. A `SandboxFailedError`'s text, `sandboxId`, `code` and `requestID` are sanitized the same way, with the strings its create sent; its `attempts`, `sandbox` and `items` are raw and not enumerable.
 - A connection error or a timeout (`APIConnectionError`, `APITimeoutError`) has a fixed message by kind: "Connection failed.", "Connection reset." or "Request timed out." ("The stream connection failed." and "The download failed." for a body read). It never holds text from the failure. The error from `fetch`, which can carry request details, is not the standard `cause`: read it with `error.rawCause()`. A request body the SDK cannot read, such as a `Blob` whose file went away, throws `RequestBodyError` before anything is sent, with the raw failure behind `rawCause()`. Aborting your `signal`, also during `waitRunning`'s wait between polls, throws `APIUserAbortError`, never your signal's own reason. A body that is not valid JSON throws `InvalidResponseError`, which does not quote the body.
 - A JSON response larger than `maxResponseBytes` (32 MiB), counted after decompression while reading, and a file larger than `maxDownloadBytes` (2 GiB), throw `ResponseTooLargeError` and close the connection. A download or stream read that fails is an `APIConnectionError`, with the raw failure behind `rawCause()`.
 - Ids that go into a URL path must be 1 to 256 characters of letters, digits, `.`, `_`, `:` and `-`, and not `.` or `..`, and a port must be an integer from 1 to 65535. Anything else throws `MeadowError` before a request is sent. The error names the parameter and never repeats the value. A wait that runs out of time says "the sandbox" without its id; `SandboxFailedError` names the id the server sent, sanitized. Each id is checked as given, then percent-encoded once.
@@ -401,14 +478,22 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
 
 | Group | Methods |
 | --- | --- |
-| `client.sandboxes` | `create`, `createBatch`, `previewRoute`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `snapshot`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `uploadFile`, `downloadFile`, `downloadFileStream`, `getPortAccess`, `createSSHAccess`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `waitRunning` |
+| `client.sandboxes` | `create`, `createBatch`, `previewRoute`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `recover`, `fork`, `snapshot`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `attachExec`, `createSSHAccess`, `revokeSSHAccess`, `getMetrics`, `getLogs`, `reloadVolumes`, `mountSnapshot`, `unmountSnapshot`, `createMCPToken`, `runCode`, `listCodeContexts`, `deleteCodeContext`, `restartCodeContext`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `getDesktopInfo`, `listDesktopWindows`, `getDesktopA11yTree`, `findDesktopA11yNodes`, `runDesktopA11yAction`, `listDesktopRecordings`, `startDesktopRecording`, `stopDesktopRecording`, `deleteDesktopRecording`, `downloadDesktopRecording`, `waitRunning`; and `uploadFile`, `downloadFile`, `downloadFileStream`, `getPortAccess`, the same as the `files` and `ports` methods |
+| `client.sandboxes.files` | `write`, `read`, `readText`, `readStream`, `list`, `stat`, `mkdir`, `move`, `copy`, `delete`, `chmod`, `setPermissions`, `symlink`, `search`, `searchContents`, `find`, `replace`, `readMany`, `writeMany`, `signLink`, `revokeLinks`, `watch` |
+| `client.sandboxes.ports` | `get`, `publish`, `unpublish`, `listForExec` |
+| `client.sandboxes.sidecars` | `list`, `start`, `get`, `terminate`, `exec`, `readFile`, `writeFile` |
 | `client.snapshots` | `list`, `get`, `delete`, `waitReady` |
-| `client.volumes` | `create`, `list`, `get`, `delete` |
-| `client.providers` | `list`, `get` |
-| `client.images` | `create`, `register`, `list`, `get`, `delete`, `createBuildContext` |
+| `client.volumes` | `create`, `list`, `get`, `delete`, `fork` |
+| `client.networks` | `create`, `list`, `get`, `delete` |
+| `client.providers` | `list`, `get`, `getAccount`, `listTemplates`, `cleanupTemplates`, `listTemplateTags`, `assignTemplateTags`, `deleteTemplateTags` |
+| `client.providerWebhooks` | `listE2B`, `createE2B`, `deleteE2B` |
+| `client.models` | `list`, `get`, `listGemini`, `getGemini`, `openAIBaseURL`, `anthropicBaseURL`, `googleBaseURL` |
+| `client.images` | `create`, `register`, `list`, `get`, `delete`, `createBuildContext`, `getBuildLogs` |
 | `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
 | `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke` |
-| `client.providerKeys` | `list`, `set`, `verify`, `delete` for a provider's first key; `setKey`, `updateKey`, `verifyKey`, `deleteKey` for one key by name; `reorder`; `listModalEnvironments` |
+| `client.providerKeys` | `list`, `set`, `verify`, `delete` for a provider's first key; `setKey`, `updateKey`, `verifyKey`, `deleteKey`, `setZDR`, `deleteZDR` for one key by name; `reorder`; `listModalEnvironments` |
+| `client.egressSecrets` | `list`, `set`, `delete` |
+| `client.mcpSecrets` | `list`, `set`, `delete` |
 | `client.agentCredentials` | `list`, `put`, `delete` |
 | `client.usage` | `get`, `listRequests`, `getGeneration`, `getPricing`, `getRetention` |
 | `client.budgets` | `get`, `set`, `delete` for the account budget; `getProject`, `setProject`, `deleteProject` for a project's |
@@ -418,7 +503,7 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
 | `client.me` | `get`, `getPreferences`, `setPreferences` (session token) |
 | `client.accessRequests` | `create` (no key) |
 
-Every method has TSDoc, which your editor shows. `sandboxes.previewRoute(body)` takes the body of `create` and shows the providers a create would try, in order, without creating anything or calling a provider. `providerKeys.verify(provider)` checks a stored provider credential again. The method names are the same in the Python and Go SDKs, in each language's casing: `client.sandboxes.createSSHAccess` here is `client.sandboxes.create_ssh_access` in Python and `client.Sandboxes.CreateSSHAccess` in Go.
+Every method has TSDoc, which your editor shows. A method whose operation sits behind a feature flag says so: the feature may be off for the account, and the call then throws `FeatureDisabledError`. The SDK leaves out the address a provider sends its webhooks to, the browser sign-in for Boat, the dashboard playground key route, and the service probes (`/health`, `/ready`, `/openapi.yaml`); `test/coverage.test.ts` names them. `sandboxes.previewRoute(body)` takes the body of `create` and shows the providers a create would try, in order, without creating anything or calling a provider. `providerKeys.verify(provider)` checks a stored provider credential again. The method names are the same in the Python and Go SDKs, in each language's casing: `client.sandboxes.createSSHAccess` here is `client.sandboxes.create_ssh_access` in Python and `client.Sandboxes.CreateSSHAccess` in Go.
 
 Request and response objects use the API's field names, such as `timeout_seconds` and `exit_code`. Their types come from the OpenAPI spec and are exported: `SandboxData`, `SandboxCreate`, `ExecResult`, `Image`, `Key` and the rest. The full set is the `components` type.
 
