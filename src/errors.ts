@@ -9,12 +9,12 @@ import type { components } from "./generated/schema.js";
 
 /** Meadow's error envelope: `{ "error": { type, code, message, param, details, attempts }, "request_id" }`. */
 export type ErrorBody = components["schemas"]["Error"];
-/** One provider Meadow tried for a sandbox, as listed in `error.attempts` and a sandbox's `attempts`. */
+/** One provider Meadow tried for a machine, as listed in `error.attempts` and a machine's `attempts`. */
 export type Attempt = components["schemas"]["Attempt"];
 /** One copy of a batch create, as the API returns it. */
-type BatchItem = components["schemas"]["SandboxBatchItem"];
-/** A sandbox as the API returns it. */
-type SandboxBody = components["schemas"]["Sandbox"];
+type BatchItem = components["schemas"]["MachineBatchItem"];
+/** A machine as the API returns it. */
+type MachineBody = components["schemas"]["Machine"];
 
 /** The most characters of the server's `error.message` an error carries. */
 export const MAX_MESSAGE_CHARS = 500;
@@ -84,7 +84,7 @@ function defineHidden(target: object, name: string, value: unknown): void {
 
 /**
  * The text of a status error, the same in every Meadow SDK:
- * `404 sandbox_not_found: no such sandbox (request_id: req_123)`. The code and
+ * `404 machine_not_found: no such machine (request_id: req_123)`. The code and
  * the request id are left out when the answer had none, and an empty message
  * reads `(no message)`. When the error has `details`, they follow the
  * message as compact JSON: `400 no_eligible_provider: ... details:
@@ -124,9 +124,9 @@ function isErrorBody(body: unknown): body is ErrorBody {
  * @example
  * ```ts
  * try {
- *   await client.sandboxes.get(id);
+ *   await client.machines.get(id);
  * } catch (err) {
- *   if (err instanceof NotFoundError) console.log("no such sandbox");
+ *   if (err instanceof NotFoundError) console.log("no such machine");
  *   else if (err instanceof MeadowError) console.log("the call failed:", String(err));
  *   else throw err;
  * }
@@ -152,7 +152,7 @@ export class APIError extends MeadowError {
  *
  * `message` is the server's message alone, as in the other Meadow SDKs.
  * `String(err)` and `err.toString()` read
- * `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`:
+ * `NotFoundError: 404 machine_not_found: no such machine (request_id: req_123)`:
  * the class, then the status, the code, the server's message and the request
  * id, the same text the other Meadow SDKs give. The first line of `err.stack`,
  * and so of `console.log(err)` and an uncaught error, shows that text too.
@@ -169,10 +169,10 @@ export class APIError extends MeadowError {
  * @example
  * ```ts
  * try {
- *   await sandbox.exec("true");
+ *   await machine.exec("true");
  * } catch (err) {
- *   if (err instanceof ConflictError && err.code === "sandbox_not_running") {
- *     console.log("the sandbox ended", err.requestID);
+ *   if (err instanceof ConflictError && err.code === "machine_not_running") {
+ *     console.log("the machine ended", err.requestID);
  *   } else {
  *     throw err;
  *   }
@@ -238,7 +238,7 @@ export class APIStatusError extends APIError {
     defineHidden(this, "body", body);
   }
 
-  /** The class and the status error text: `NotFoundError: 404 sandbox_not_found: no such sandbox (request_id: req_123)`. */
+  /** The class and the status error text: `NotFoundError: 404 machine_not_found: no such machine (request_id: req_123)`. */
   override toString(): string {
     return `${this.name}: ${this.#text}`;
   }
@@ -290,7 +290,7 @@ export class PermissionDeniedError extends APIStatusError {
 /**
  * 403 with `code` `feature_disabled`: the feature the call needs is turned
  * off for the account or project, such as a provider that is off by default
- * or always-on sandboxes. `feature` is the flag's key, from
+ * or always-on machines. `feature` is the flag's key, from
  * `error.details.feature`, such as `provider-blaxel`. `GET /v1/key` lists
  * every flag in `features`.
  */
@@ -309,7 +309,7 @@ export class FeatureDisabledError extends PermissionDeniedError {
 export class NotFoundError extends APIStatusError {
   override name = "NotFoundError";
 }
-/** 409: the object is in a state that does not allow the call, such as a command on a sandbox that is not running. */
+/** 409: the object is in a state that does not allow the call, such as a command on a machine that is not running. */
 export class ConflictError extends APIStatusError {
   override name = "ConflictError";
 }
@@ -520,78 +520,78 @@ function attemptText(attempt: unknown): string | undefined {
 }
 
 /**
- * A sandbox ended as `failed`, or a copy of a batch create did not start.
- * `sandboxes.create` throws it when the sandbox it returns is `failed`,
- * `sandboxes.waitRunning` when the sandbox becomes `failed`, and
- * `sandboxes.createBatch` when any copy failed or has an `error`.
+ * A machine ended as `failed`, or a copy of a batch create did not start.
+ * `machines.create` throws it when the machine it returns is `failed`,
+ * `machines.waitRunning` when the machine becomes `failed`, and
+ * `machines.createBatch` when any copy failed or has an `error`.
  *
- * `String(err)` reads `SandboxFailedError: sandbox sbx_... failed:
+ * `String(err)` reads `MachineFailedError: machine mch_... failed:
  * image_pull_failed (request id req_...): daytona: <attempt detail>`.
- * `sandboxId`, `code`, `requestID` and the text are sanitized like the
+ * `machineId`, `code`, `requestID` and the text are sanitized like the
  * fields of `APIStatusError`: the client's credential, every string of 8 or
  * more characters the create sent (such as `env` values and a registry
  * password) and anything shaped like a key become `[redacted]`. `attempts`,
- * `sandbox` and `items` are the raw values, not sanitized and not
+ * `machine` and `items` are the raw values, not sanitized and not
  * enumerable.
  *
- * After a batch create, `startedSandboxIds` lists the copies that did start
+ * After a batch create, `startedMachineIds` lists the copies that did start
  * (any copy not `failed`). They run, and cost money, until they end: delete
  * them when you do not want them.
  *
  * @example
  * ```ts
  * try {
- *   await client.sandboxes.create({ image: "python:3.12-slim", wait: true });
+ *   await client.machines.create({ image: "python:3.12-slim", wait: true });
  * } catch (err) {
- *   if (err instanceof SandboxFailedError) console.log(err.code, err.requestID, err.attempts);
+ *   if (err instanceof MachineFailedError) console.log(err.code, err.requestID, err.attempts);
  *   else throw err;
  * }
  * ```
  */
-export class SandboxFailedError extends MeadowError {
-  override name = "SandboxFailedError";
-  /** The failed sandbox's `id`, or `undefined` for a batch copy that never got a sandbox. */
-  readonly sandboxId: string | undefined;
-  /** The sandbox's `failure_reason`, such as `image_pull_failed`, or the batch copy's `error.code`. */
+export class MachineFailedError extends MeadowError {
+  override name = "MachineFailedError";
+  /** The failed machine's `id`, or `undefined` for a batch copy that never got a machine. */
+  readonly machineId: string | undefined;
+  /** The machine's `failure_reason`, such as `image_pull_failed`, or the batch copy's `error.code`. */
   readonly code: string | undefined;
   /** Meadow's id for the request whose answer showed the failure, from `x-request-id`. Quote it to support. */
   readonly requestID: string | undefined;
   /** For a batch create: the ids of the copies that did start. Delete them when you do not want them. Empty otherwise. */
-  readonly startedSandboxIds: string[];
+  readonly startedMachineIds: string[];
   /**
    * The `spend_code` of the first attempt that has one, such as
    * `key_spend_limit_exceeded` or `budget_exceeded`: a spend limit stopped
    * the start. Sanitized; `undefined` when no attempt carries one.
    */
   readonly spendCode: string | undefined;
-  /** Raw and not sanitized: the providers Meadow tried for the failed sandbox. Not enumerable. */
+  /** Raw and not sanitized: the providers Meadow tried for the failed machine. Not enumerable. */
   declare readonly attempts: Attempt[];
-  /** Raw: the failed sandbox as the API returned it, when there was one. Not enumerable. */
-  declare readonly sandbox: SandboxBody | undefined;
+  /** Raw: the failed machine as the API returned it, when there was one. Not enumerable. */
+  declare readonly machine: MachineBody | undefined;
   /** Raw: for a batch create, every copy as the API returned it. Not enumerable. */
   declare readonly items: BatchItem[] | undefined;
 
   /**
-   * @param failure - The failed `sandbox`, or the batch copy's `error`, the
+   * @param failure - The failed `machine`, or the batch copy's `error`, the
    *   request id, for a batch the copies and the started ids, and `secrets`,
    *   the strings the request sent, redacted from every shown field.
    */
   constructor(failure: {
-    sandbox?: SandboxBody | null | undefined;
+    machine?: MachineBody | null | undefined;
     error?: { code?: unknown; message?: unknown } | null | undefined;
     index?: number;
     requestID?: string | null | undefined;
-    startedSandboxIds?: string[];
+    startedMachineIds?: string[];
     items?: BatchItem[];
     secrets?: readonly string[];
   }) {
     const secrets = failure.secrets ?? [];
-    const sandbox = failure.sandbox ?? undefined;
-    const sandboxId = sanitizeField(sandbox?.id, MAX_FIELD_CHARS, secrets);
-    const code = sanitizeField(sandbox?.failure_reason ?? failure.error?.code, MAX_FIELD_CHARS, secrets);
+    const machine = failure.machine ?? undefined;
+    const machineId = sanitizeField(machine?.id, MAX_FIELD_CHARS, secrets);
+    const code = sanitizeField(machine?.failure_reason ?? failure.error?.code, MAX_FIELD_CHARS, secrets);
     const requestID = sanitizeField(failure.requestID ?? undefined, MAX_FIELD_CHARS, secrets);
-    const attempts = Array.isArray(sandbox?.attempts) ? sandbox.attempts : [];
-    const who = sandboxId ? `sandbox ${sandboxId}` : failure.index !== undefined ? `sandbox copy ${failure.index}` : "sandbox";
+    const attempts = Array.isArray(machine?.attempts) ? machine.attempts : [];
+    const who = machineId ? `machine ${machineId}` : failure.index !== undefined ? `machine copy ${failure.index}` : "machine";
     let head = `${who} failed`;
     if (code) head += `: ${code}`;
     if (requestID) head += ` (request id ${requestID})`;
@@ -599,24 +599,24 @@ export class SandboxFailedError extends MeadowError {
     if (detail.length === 0 && typeof failure.error?.message === "string") detail.push(failure.error.message);
     const tail = sanitize(detail.join("; "), secrets);
     super(tail ? `${head}: ${tail}` : head);
-    this.sandboxId = sandboxId;
+    this.machineId = machineId;
     this.code = code;
     this.requestID = requestID;
-    this.startedSandboxIds = (failure.startedSandboxIds ?? []).map((id) => sanitizeField(id, MAX_FIELD_CHARS, secrets) ?? "");
+    this.startedMachineIds = (failure.startedMachineIds ?? []).map((id) => sanitizeField(id, MAX_FIELD_CHARS, secrets) ?? "");
     const spent = attempts.find((a) => typeof (a as { spend_code?: unknown }).spend_code === "string") as { spend_code?: unknown } | undefined;
     this.spendCode = sanitizeField(spent?.spend_code, MAX_FIELD_CHARS, secrets);
     defineHidden(this, "attempts", attempts);
-    defineHidden(this, "sandbox", sandbox);
+    defineHidden(this, "machine", machine);
     defineHidden(this, "items", failure.items);
   }
 }
 
-/** What a `SandboxFailedError` is built from. */
-export type SandboxFailure = ConstructorParameters<typeof SandboxFailedError>[0];
+/** What a `MachineFailedError` is built from. */
+export type MachineFailure = ConstructorParameters<typeof MachineFailedError>[0];
 
-/** A `SandboxFailedError` for a failed sandbox or batch copy. The constructor sanitizes every shown field. */
-export function sandboxFailedError(failure: SandboxFailure): SandboxFailedError {
-  return new SandboxFailedError(failure);
+/** A `MachineFailedError` for a failed machine or batch copy. The constructor sanitizes every shown field. */
+export function machineFailedError(failure: MachineFailure): MachineFailedError {
+  return new MachineFailedError(failure);
 }
 
 /** The reason a call's controller is aborted with when its deadline passes. */
@@ -627,7 +627,7 @@ export const STREAM_CANCELLED = new MeadowError("The stream was cancelled.");
 
 /** The path parameters an id is checked for. */
 export type IdParam =
-  | "sandboxId"
+  | "machineId"
   | "execId"
   | "imageId"
   | "projectId"
@@ -639,6 +639,7 @@ export type IdParam =
   | "token"
   | "snapshotId"
   | "volumeId"
+  | "networkId"
   | "agent";
 
 /** An id failed the path check. The message names the parameter and never the value. */
@@ -651,20 +652,20 @@ export function invalidPortError(): MeadowError {
   return new MeadowError("port must be an integer from 1 to 65535.");
 }
 
-/** A sandbox stopped before it ran. The status and reason come from the server and are sanitized; the id is never shown. */
-export function sandboxStateError(status: unknown, reason: unknown): MeadowError {
+/** A machine stopped before it ran. The status and reason come from the server and are sanitized; the id is never shown. */
+export function machineStateError(status: unknown, reason: unknown): MeadowError {
   const shownStatus = sanitizeField(status, MAX_FIELD_CHARS) ?? "in an unknown state";
   const shownReason = sanitizeField(reason, MAX_FIELD_CHARS);
-  return new MeadowError(`The sandbox is ${shownStatus}${shownReason ? `: ${shownReason}` : ""}.`);
+  return new MeadowError(`The machine is ${shownStatus}${shownReason ? `: ${shownReason}` : ""}.`);
 }
 
 /**
- * A wait for a sandbox to run ended before it ran. `status` is the last
+ * A wait for a machine to run ended before it ran. `status` is the last
  * status a poll read (sanitized), `creating` when no poll answered.
  */
-export function sandboxWaitTimeoutError(status: unknown = "creating"): MeadowError {
+export function machineWaitTimeoutError(status: unknown = "creating"): MeadowError {
   const shown = sanitizeField(status, MAX_FIELD_CHARS) || "creating";
-  return new MeadowError(`The sandbox was still ${shown} when the wait ended.`);
+  return new MeadowError(`The machine was still ${shown} when the wait ended.`);
 }
 
 /** A snapshot ended in a status other than `ready`. The status and error come from the server and are sanitized; the id is never shown. */

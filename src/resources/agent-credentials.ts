@@ -6,7 +6,7 @@ import type { Agent, AgentCredential, AgentCredentialPut } from "../types.js";
 
 /**
  * `/v1/agent-credentials`: the agent sign-ins a project stores, so a
- * sandbox created with `agent` runs Codex or Claude Code on your own plan.
+ * machine created with `agent` runs Codex or Claude Code on your own plan.
  * Reach it as `client.agentCredentials`. Every call needs the `admin`
  * scope, acts on the project in context, and is safe to repeat. No call
  * returns a stored sign-in: `last4` shows its last four characters.
@@ -37,7 +37,7 @@ export class AgentCredentials {
 
   /**
    * Stores a sign-in, encrypted, in place of any earlier one with the same
-   * name. Sandboxes that already started keep the copy they were given.
+   * name. Machines that already started keep the copy they were given.
    *
    * @param agent - `codex` or `claude-code`.
    * @param body - `credential`: for `codex` the content of the `auth.json`
@@ -71,8 +71,8 @@ export class AgentCredentials {
   }
 
   /**
-   * Deletes a stored sign-in. New sandboxes with this agent are refused once
-   * the project stores none; sandboxes that already started keep their copy
+   * Deletes a stored sign-in. New machines with this agent are refused once
+   * the project stores none; machines that already started keep their copy
    * until they end.
    *
    * @param agent - `codex` or `claude-code`.

@@ -12,14 +12,16 @@ import { Members } from "./resources/members.js";
 import { Projects } from "./resources/projects.js";
 import { ProviderKeys } from "./resources/provider-keys.js";
 import { Providers } from "./resources/providers.js";
-import { Sandboxes } from "./resources/sandboxes.js";
+import { EgressSecrets } from "./resources/egress-secrets.js";
+import { Machines } from "./resources/machines.js";
+import { Networks } from "./resources/networks.js";
 import { Snapshots } from "./resources/snapshots.js";
 import { Volumes } from "./resources/volumes.js";
 import { Usage } from "./resources/usage.js";
 
 /**
  * The Meadow API client. Each property is one group of operations, such as
- * `client.sandboxes` or `client.keys`.
+ * `client.machines` or `client.keys`.
  *
  * With no options it reads `MEADOW_API_KEY`, and `MEADOW_BASE_URL` when set
  * (default `https://api.usemeadow.ai`). Pass `sessionToken` in place of a key
@@ -27,10 +29,10 @@ import { Usage } from "./resources/usage.js";
  * calls need.
  *
  * Model calls go through the official OpenAI and Anthropic SDKs with
- * Meadow's base URL. This client covers the rest: sandboxes, snapshots,
- * volumes, sandbox providers, images, projects, keys, provider keys, agent sign-ins,
- * usage, budgets, the audit log, and the people, invites and access
- * requests.
+ * Meadow's base URL. This client covers the rest: machines, snapshots,
+ * volumes, networks, egress secrets, providers, images, projects, keys,
+ * provider keys, agent sign-ins, usage, budgets, the audit log, and the
+ * people, invites and access requests.
  *
  * `console.log(client)` and `JSON.stringify(client)` show the credential as
  * `[redacted]` and only the origin of the base URL.
@@ -40,19 +42,23 @@ import { Usage } from "./resources/usage.js";
  * import Meadow from "meadow-node";
  *
  * const client = new Meadow(); // reads MEADOW_API_KEY
- * for await (const sandbox of client.sandboxes.list({ status: "running" })) {
- *   console.log(sandbox.id);
+ * for await (const machine of client.machines.list({ status: "running" })) {
+ *   console.log(machine.id);
  * }
  * ```
  */
 export class Meadow {
-  /** Sandboxes: create, list, read, update, pause, resume, snapshot and delete them, run commands, move files, and use the desktop. */
-  readonly sandboxes: Sandboxes;
-  /** Snapshots of sandboxes: list, read, wait for and delete them. */
+  /** Machines: create, fork, pause, resume, snapshot and delete them, run commands and code, manage files and ports, read logs and metrics, and use the desktop. */
+  readonly machines: Machines;
+  /** Snapshots of machines: list, read, wait for and delete them. */
   readonly snapshots: Snapshots;
-  /** Volumes: named storage that outlives a sandbox. */
+  /** Volumes: named storage that outlives a machine. */
   readonly volumes: Volumes;
-  /** The sandbox providers, the ways each can run a sandbox, and the capability names. */
+  /** Private networks that machines of one project join at create. */
+  readonly networks: Networks;
+  /** Header values a provider adds to a machine's outbound requests, so the machine never holds them. */
+  readonly egressSecrets: EgressSecrets;
+  /** The machine providers, the ways each can run a machine, and the capability names. */
   readonly providers: Providers;
   /** Images built from a Dockerfile or registered from a provider, and their build contexts. */
   readonly images: Images;
@@ -62,7 +68,7 @@ export class Meadow {
   readonly keys: Keys;
   /** The provider credentials Meadow stores for each project. */
   readonly providerKeys: ProviderKeys;
-  /** The Codex and Claude Code sign-ins a project stores for sandboxes created with `agent`. */
+  /** The Codex and Claude Code sign-ins a project stores for machines created with `agent`. */
   readonly agentCredentials: AgentCredentials;
   /** Usage totals, per-call records, list prices and retention. */
   readonly usage: Usage;
@@ -89,9 +95,11 @@ export class Meadow {
    */
   constructor(options: ClientOptions = {}) {
     this.#core = new Core(options);
-    this.sandboxes = new Sandboxes(this.#core);
+    this.machines = new Machines(this.#core);
     this.snapshots = new Snapshots(this.#core);
     this.volumes = new Volumes(this.#core);
+    this.networks = new Networks(this.#core);
+    this.egressSecrets = new EgressSecrets(this.#core);
     this.providers = new Providers(this.#core);
     this.images = new Images(this.#core);
     this.projects = new Projects(this.#core);

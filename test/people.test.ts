@@ -161,7 +161,7 @@ describe("me", () => {
 
 describe("access requests", () => {
   it("sends the form with no credential and once on a 5xx", async () => {
-    const body = { email: "ada@example.com", name: "Ada", company: "Engines", use_case: "Agents that run tests in sandboxes", needs: "both" } as const;
+    const body = { email: "ada@example.com", name: "Ada", company: "Engines", use_case: "Agents that run tests in machines", needs: "both" } as const;
     const ok = scripted(reply(202, { status: "received" }, { "x-request-id": "req_ar" }));
     const got = await session(ok.fetch).accessRequests.create(body);
     assert.equal(got.status, "received");

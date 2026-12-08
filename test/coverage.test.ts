@@ -9,26 +9,49 @@ import { client, reply } from "./helpers.js";
  * missing here is an operation the SDK does not wrap.
  */
 const METHOD_FOR: Record<string, string> = {
-  createSandbox: "sandboxes.create",
-  listSandboxes: "sandboxes.list",
-  routeSandbox: "sandboxes.previewRoute",
-  getSandbox: "sandboxes.get",
-  updateSandbox: "sandboxes.update",
-  deleteSandbox: "sandboxes.delete",
-  execInSandbox: "sandboxes.exec",
-  getExec: "sandboxes.getExec",
-  killExec: "sandboxes.killExec",
-  writeExecStdin: "sandboxes.writeStdin",
-  getPort: "sandboxes.getPortAccess",
-  createSshAccess: "sandboxes.createSSHAccess",
-  uploadFile: "sandboxes.uploadFile",
-  downloadFile: "sandboxes.downloadFile",
-  pauseSandbox: "sandboxes.pause",
-  resumeSandbox: "sandboxes.resume",
-  createSnapshot: "sandboxes.snapshot",
-  getDesktopScreen: "sandboxes.getDesktopScreen",
-  getDesktopStream: "sandboxes.getDesktopStream",
-  sendDesktopInput: "sandboxes.sendDesktopInput",
+  createMachine: "machines.create",
+  listMachines: "machines.list",
+  routeMachine: "machines.previewRoute",
+  getMachine: "machines.get",
+  updateMachine: "machines.update",
+  deleteMachine: "machines.delete",
+  execInMachine: "machines.exec",
+  getExec: "machines.getExec",
+  killExec: "machines.killExec",
+  writeExecStdin: "machines.writeStdin",
+  getPort: "machines.getPortAccess",
+  createSshAccess: "machines.createSSHAccess",
+  uploadFile: "machines.uploadFile",
+  downloadFile: "machines.downloadFile",
+  pauseMachine: "machines.pause",
+  resumeMachine: "machines.resume",
+  createSnapshot: "machines.snapshot",
+  getDesktopScreen: "machines.getDesktopScreen",
+  getDesktopStream: "machines.getDesktopStream",
+  sendDesktopInput: "machines.sendDesktopInput",
+  runDesktopActions: "machines.desktopActions",
+  attachMachineAgentSignIn: "machines.attachAgentSignIn",
+  forkMachine: "machines.fork",
+  recoverMachine: "machines.recover",
+  getMachineLogs: "machines.logs",
+  getMachineMetrics: "machines.metrics",
+  reloadMachineVolumes: "machines.reloadVolumes",
+  publishPort: "machines.publishPort",
+  unpublishPort: "machines.unpublishPort",
+  revokeSshAccess: "machines.revokeSSHAccess",
+  listFiles: "machines.listFiles",
+  statFile: "machines.statFile",
+  deleteFile: "machines.deleteFile",
+  moveFile: "machines.moveFile",
+  makeDirectory: "machines.makeDirectory",
+  runMachineCode: "machines.runCode",
+  createMachineNetwork: "networks.create",
+  listMachineNetworks: "networks.list",
+  getMachineNetwork: "networks.get",
+  deleteMachineNetwork: "networks.delete",
+  listEgressSecrets: "egressSecrets.list",
+  putEgressSecret: "egressSecrets.set",
+  deleteEgressSecret: "egressSecrets.delete",
   listSnapshots: "snapshots.list",
   getSnapshot: "snapshots.get",
   deleteSnapshot: "snapshots.delete",
@@ -100,17 +123,128 @@ const METHOD_FOR: Record<string, string> = {
   createAccessRequest: "accessRequests.create",
 };
 
+/**
+ * Operations in openapi.yaml this SDK does not wrap yet. Their types are in
+ * `components` and `operations`. A new operation in the spec must go in
+ * METHOD_FOR or here, so none is skipped by accident.
+ */
+const NOT_WRAPPED: ReadonlySet<string> = new Set([
+  // Machine sidecars.
+  "downloadMachineSidecarFile",
+  "execInMachineSidecar",
+  "getMachineSidecar",
+  "listMachineSidecars",
+  "startMachineSidecar",
+  "terminateMachineSidecar",
+  "uploadMachineSidecarFile",
+  // Desktop recordings, windows, display info and accessibility calls.
+  "deleteDesktopRecording",
+  "downloadDesktopRecording",
+  "getDesktopInfo",
+  "listDesktopRecordings",
+  "listDesktopWindows",
+  "startDesktopRecording",
+  "stopDesktopRecording",
+  "getDesktopA11yTree",
+  "findDesktopA11yNodes",
+  "runDesktopA11yAction",
+  // Code interpreter contexts.
+  "deleteMachineCodeContext",
+  "listMachineCodeContexts",
+  "restartMachineCodeContext",
+  // File search, bulk, link, permission, copy and watch calls.
+  "bulkReadFiles",
+  "bulkWriteFiles",
+  "chmodFile",
+  "copyFile",
+  "createSymlink",
+  "findInFiles",
+  "replaceInFiles",
+  "revokeFileLinks",
+  "searchFileContents",
+  "searchFiles",
+  "setFilePermissions",
+  "signFileLink",
+  "watchFiles",
+  // Exec attach and exec ports.
+  "attachExec",
+  "listExecPorts",
+  // Snapshot mounts, volume forks and image build logs.
+  "forkVolume",
+  "getImageBuildLogs",
+  "mountMachineSnapshot",
+  "unmountMachineSnapshot",
+  // MCP tokens and secrets.
+  "createMCPToken",
+  "deleteMCPSecret",
+  "listMCPSecrets",
+  "putMCPSecret",
+  // Provider templates, account facts and ZDR attestations.
+  "assignProviderTemplateTags",
+  "cleanupProviderTemplates",
+  "deleteProviderKeyZDR",
+  "deleteProviderTemplateTags",
+  "getProviderAccountFacts",
+  "listProviderTemplateTags",
+  "listProviderTemplates",
+  "putProviderKeyZDR",
+  // StarSling provider tools.
+  "deleteStarSlingDisk",
+  "diagnoseStarSlingFailure",
+  "exchangeStarSlingDeviceCode",
+  "getStarSlingBill",
+  "getStarSlingInfo",
+  "getStarSlingJob",
+  "getStarSlingLogs",
+  "getStarSlingMe",
+  "getStarSlingRun",
+  "getStarSlingSkillPin",
+  "getStarSlingTime",
+  "getStarSlingTop",
+  "getStarSlingUsage",
+  "getStarSlingWhoami",
+  "listStarSlingBillHistory",
+  "listStarSlingDiskPresets",
+  "listStarSlingDisks",
+  "listStarSlingJobs",
+  "listStarSlingLabels",
+  "listStarSlingOrgs",
+  "listStarSlingRuns",
+  "listStarSlingUnclaimedInstallations",
+  "requestStarSlingDeviceCode",
+  "resolveStarSlingTarget",
+  // Provider webhooks and OAuth redirects, which a provider or a browser calls, not a client.
+  "createE2BWebhook",
+  "deleteE2BWebhook",
+  "finishBoatOAuth",
+  "listE2BWebhooks",
+  "receiveE2BWebhook",
+  "startBoatOAuth",
+  // Dashboard calls: playground keys and sign-out.
+  "createPlaygroundKey",
+  "signOut",
+  // Health checks and the spec itself.
+  "getHealth",
+  "getOpenAPISpec",
+  "getReady",
+]);
+
 function specOperations(): string[] {
   const spec = readFileSync(new URL("../../openapi.yaml", import.meta.url), "utf8");
-  return [...spec.matchAll(/^\s+operationId:\s*([A-Za-z]+)\s*$/gm)].map((m) => m[1]!);
+  return [...spec.matchAll(/^\s+operationId:\s*([A-Za-z0-9]+)\s*$/gm)].map((m) => m[1]!);
 }
 
 describe("coverage", () => {
   it("wraps every operation in openapi.yaml", () => {
     const ops = specOperations();
     assert.ok(ops.length > 50, `only ${ops.length} operations found`);
-    const unwrapped = ops.filter((op) => !(op in METHOD_FOR));
+    const unwrapped = ops.filter((op) => !(op in METHOD_FOR) && !NOT_WRAPPED.has(op));
     assert.deepEqual(unwrapped, []);
+  });
+
+  it("lists no operation as not wrapped that it wraps or the spec does not have", () => {
+    const ops = new Set(specOperations());
+    assert.deepEqual([...NOT_WRAPPED].filter((op) => op in METHOD_FOR || !ops.has(op)), []);
   });
 
   it("names no operation the spec does not have", () => {

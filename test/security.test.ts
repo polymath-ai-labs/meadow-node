@@ -59,7 +59,7 @@ describe("redirects are never followed", () => {
   it("a 307 on a call with the bearer key is an error and reaches no other host", async () => {
     status = 307;
     const c = new Meadow({ apiKey: KEY, baseURL: originURL, maxRetries: 2 });
-    const err = await c.sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
+    const err = await c.machines.get("mch_0000000000000000000000a1").catch((e: unknown) => e);
     assert.ok(err instanceof APIStatusError);
     assert.equal(err.status, 307);
     assert.match(err.message, /redirect \(307\) to http:\/\/127\.0\.0\.1:\d+; redirects are not followed/);
@@ -91,16 +91,16 @@ describe("redirects are never followed", () => {
   it("asks fetch not to follow redirects", async () => {
     const { fetch } = scripted((req) => {
       assert.equal(req.redirect, "manual");
-      return reply(200, { id: "sbx_0000000000000000000000a1", status: "running" });
+      return reply(200, { id: "mch_0000000000000000000000a1", status: "running" });
     });
-    await client(fetch).sandboxes.get("sbx_0000000000000000000000a1");
+    await client(fetch).machines.get("mch_0000000000000000000000a1");
   });
 });
 
 describe("the key never appears when the client is printed", () => {
   it("redacts it in util.inspect and JSON", () => {
     const c = new Meadow({ apiKey: KEY, baseURL: "https://meadow.test" });
-    for (const text of [inspect(c), inspect(c, { depth: 10, showHidden: true }), JSON.stringify(c), String(inspect(c.sandboxes, { depth: 10 })), inspect({ c })]) {
+    for (const text of [inspect(c), inspect(c, { depth: 10, showHidden: true }), JSON.stringify(c), String(inspect(c.machines, { depth: 10 })), inspect({ c })]) {
       assert.ok(!text.includes(KEY), text);
     }
     assert.match(inspect(c), /\[redacted\]/);
@@ -158,7 +158,7 @@ describe("base URL", () => {
 describe("error text", () => {
   it("cuts the server message at 500 characters", async () => {
     const { fetch } = scripted(reply(400, { error: { type: "invalid_request", message: "x".repeat(2000) } }));
-    const err = await client(fetch).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
+    const err = await client(fetch).machines.get("mch_0000000000000000000000a1").catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError);
     assert.ok(err.message.length <= "400 ".length + 500 + 3, String(err.message.length));
   });
@@ -176,7 +176,7 @@ describe("error text", () => {
     const body = { error: { type: "invalid_request", message } };
     const { fetch } = scripted(reply(400, body));
     const c = new Meadow({ apiKey: KEY, baseURL: "https://meadow.test", fetch });
-    const err = await c.sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
+    const err = await c.machines.get("mch_0000000000000000000000a1").catch((e: unknown) => e);
     assert.ok(err instanceof BadRequestError);
     for (const secret of [KEY, "mdw_otherkey", "sk-ant-api03", "sk-0000000000000000", "abc.def", "ghp_0000", "AKIA0000"]) {
       assert.ok(!err.message.includes(secret), `${secret} in ${err.message}`);
@@ -187,7 +187,7 @@ describe("error text", () => {
 
   it("redacts a body that is not JSON", async () => {
     const { fetch } = scripted(new Response(`bad gateway for ${KEY}`, { status: 502 }));
-    const err = await client(fetch, { maxRetries: 0 }).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
+    const err = await client(fetch, { maxRetries: 0 }).machines.get("mch_0000000000000000000000a1").catch((e: unknown) => e);
     assert.ok(err instanceof APIStatusError);
     assert.ok(!err.message.includes(KEY));
   });
@@ -198,6 +198,6 @@ describe("error text", () => {
   });
 
   it("sanitize leaves ordinary text alone", () => {
-    assert.equal(sanitize("sandbox is not running"), "sandbox is not running");
+    assert.equal(sanitize("machine is not running"), "machine is not running");
   });
 });

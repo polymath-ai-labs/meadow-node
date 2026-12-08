@@ -24,12 +24,15 @@ export class Keys {
    * once on a 5xx or a lost connection. A 429 is retried.
    *
    * @param body - The key's `name`, `project_id`, `scopes` and limits.
+   *   `limit` caps model calls and machines together. `model_limit` and
+   *   `machine_limit` each cap one kind of spend inside it, and share its
+   *   `limit_reset`.
    * @param options - Per-call options. `idempotencyKey` sets the key.
    * @returns The key with its `secret`, which no other call returns.
    *
    * @example
    * ```ts
-   * const key = await client.keys.create({ name: "ci", project_id: projectId, scopes: ["sandboxes"] });
+   * const key = await client.keys.create({ name: "ci", project_id: projectId, scopes: ["machines"], model_limit: 20, machine_limit: 50 });
    * await saveSecret(key.secret); // store it now: it is not shown again
    * ```
    */
@@ -86,7 +89,8 @@ export class Keys {
   }
 
   /**
-   * Changes a key's name, scopes or limits. Safe to repeat.
+   * Changes a key's name, scopes or limits, `model_limit` and
+   * `machine_limit` included. Safe to repeat.
    *
    * @param keyId - The key's `id`.
    * @param body - The fields to change.

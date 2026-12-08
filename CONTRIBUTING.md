@@ -24,7 +24,7 @@ scripts/smoke-package.sh   # packs the SDK and loads it from an ES module and a 
 python3 scripts/test_import_spec.py   # tests of the spec import (needs Python 3.10 or newer)
 ```
 
-`scripts/contract` (or `npm run contract`) runs the README quickstart against a live Meadow. It needs `MEADOW_CONTRACT_TEST=1` and `MEADOW_API_KEY`, and `MEADOW_BASE_URL` for a host other than the hosted API. It makes one sandbox named `meadow-test-sdk-node` and deletes it, also when the run fails part way.
+`scripts/contract` (or `npm run contract`) runs the README quickstart against a live Meadow. It needs `MEADOW_CONTRACT_TEST=1` and `MEADOW_API_KEY`, and `MEADOW_BASE_URL` for a host other than the hosted API. It makes one machine named `meadow-test-sdk-node` and deletes it, also when the run fails part way.
 
 ## Regenerate
 

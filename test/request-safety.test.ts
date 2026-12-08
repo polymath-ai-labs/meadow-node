@@ -17,8 +17,8 @@ import { Core, type Fetch } from "../src/core.js";
 import { client, eventually, json, reply, scripted } from "./helpers.js";
 
 const KEY = "mdw_test_0000000000000000";
-const SANDBOX = "sbx_0000000000000000000000a1";
-const running = json("sandbox-running.json") as Record<string, unknown>;
+const MACHINE = "mch_0000000000000000000000a1";
+const running = json("machine-running.json") as Record<string, unknown>;
 
 /** Values with no secret shape: only the request-value rule can remove them. */
 const VENDOR_TOKEN = "vendor-opaque-credential-value";
@@ -93,10 +93,10 @@ describe("server errors redact what the request sent", () => {
       reply(404, { error: { type: "not_found", message: "no file at /tmp/opaque-file-name" } }),
     );
     const c = client(fetch, { defaultHeaders: { "X-Proxy-Auth": HEADER_VALUE }, maxRetries: 0 });
-    const denied = await c.sandboxes.get(SANDBOX).catch((e: unknown) => e);
+    const denied = await c.machines.get(MACHINE).catch((e: unknown) => e);
     assert.ok(denied instanceof PermissionDeniedError, String(denied));
     assert.equal(String(denied), "PermissionDeniedError: 403: proxy header [redacted] refused");
-    const missing = await c.sandboxes.downloadFile(SANDBOX, "/tmp/opaque-file-name").catch((e: unknown) => e);
+    const missing = await c.machines.downloadFile(MACHINE, "/tmp/opaque-file-name").catch((e: unknown) => e);
     assert.ok(missing instanceof NotFoundError, String(missing));
     assert.equal(String(missing), "NotFoundError: 404: no file at [redacted]");
   });
@@ -105,7 +105,7 @@ describe("server errors redact what the request sent", () => {
     const command = "deploy --secret command-opaque-argument";
     const event = JSON.stringify({ error: { type: "exec_failed", message: `sh: ${command}: not found` } });
     const { fetch } = scripted(new Response(`event: error\ndata: ${event}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } }));
-    const stream = await client(fetch).sandboxes.execStream(SANDBOX, command);
+    const stream = await client(fetch).machines.execStream(MACHINE, command);
     const err = await (async () => {
       for await (const _ of stream) void _;
     })().catch((e: unknown) => e);
@@ -125,7 +125,7 @@ describe("transport errors carry a fixed message by kind", () => {
   it("an opaque string in a transport error never appears", async () => {
     const raw = new TypeError(`fetch failed: ${OPAQUE}`, { cause: Object.assign(new Error(OPAQUE), { code: "ENOTSUP" }) });
     const { fetch } = scripted(raw);
-    const err = await client(fetch, { maxRetries: 0 }).sandboxes.exec(SANDBOX, "true").catch((e: unknown) => e);
+    const err = await client(fetch, { maxRetries: 0 }).machines.exec(MACHINE, "true").catch((e: unknown) => e);
     assert.ok(err instanceof APIConnectionError, String(err));
     assert.equal(err.message, "Connection failed.");
     assertHidden(err, OPAQUE);
@@ -136,7 +136,7 @@ describe("transport errors carry a fixed message by kind", () => {
   it("a reset says only that the connection was reset", async () => {
     const raw = new TypeError(`fetch failed: ${OPAQUE}`, { cause: Object.assign(new Error(OPAQUE), { code: "ECONNRESET" }) });
     const { fetch } = scripted(raw);
-    const err = await client(fetch, { maxRetries: 0 }).sandboxes.exec(SANDBOX, "true").catch((e: unknown) => e);
+    const err = await client(fetch, { maxRetries: 0 }).machines.exec(MACHINE, "true").catch((e: unknown) => e);
     assert.ok(err instanceof APIConnectionError, String(err));
     assert.equal(err.message, "Connection reset.");
     assertHidden(err, OPAQUE);
@@ -145,19 +145,19 @@ describe("transport errors carry a fixed message by kind", () => {
   it("a timeout says only that the request timed out", async () => {
     const fetch = (req: Request) =>
       new Promise<Response>((_resolve, reject) => req.signal.addEventListener("abort", () => reject(new Error(OPAQUE)), { once: true }));
-    const err = await client(fetch, { maxRetries: 0, timeout: 30 }).sandboxes.get(SANDBOX).catch((e: unknown) => e);
+    const err = await client(fetch, { maxRetries: 0, timeout: 30 }).machines.get(MACHINE).catch((e: unknown) => e);
     assert.ok(err instanceof APITimeoutError, String(err));
     assert.equal(err.message, "Request timed out.");
     assertHidden(err, OPAQUE);
   });
 });
 
-describe("sandbox polling", () => {
+describe("machine polling", () => {
   it("an abort during the polling delay is APIUserAbortError, not the caller's reason", async () => {
     const reason = { token: VENDOR_TOKEN };
     const { fetch, seen } = scripted(reply(200, { ...running, status: "creating" }));
     const controller = new AbortController();
-    const waiting = client(fetch).sandboxes.waitRunning(SANDBOX, { interval: 60_000, signal: controller.signal });
+    const waiting = client(fetch).machines.waitRunning(MACHINE, { interval: 60_000, signal: controller.signal });
     assert.ok(await eventually(() => seen.length === 1));
     // The first poll is answered at once; after it, the only listener left is the polling delay's.
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -176,7 +176,7 @@ describe("sandbox polling", () => {
       controller.abort({ token: VENDOR_TOKEN });
       return reply(200, { ...running, status: "creating" });
     };
-    const err = await client(fetch).sandboxes.waitRunning(SANDBOX, { interval: 60_000, signal: controller.signal }).catch((e: unknown) => e);
+    const err = await client(fetch).machines.waitRunning(MACHINE, { interval: 60_000, signal: controller.signal }).catch((e: unknown) => e);
     assert.ok(err instanceof APIUserAbortError, String(err));
     assertHidden(err, VENDOR_TOKEN);
     assert.equal(getEventListeners(controller.signal, "abort").length, 0);
@@ -275,14 +275,14 @@ describe("cleanup after a primary error", () => {
         throw new Error(`cleanup said ${OPAQUE}`);
       }),
     );
-    const err = await within(client(fetch).sandboxes.downloadFile(SANDBOX, "/tmp/x", { maxBytes: 4 }).catch((e: unknown) => e));
+    const err = await within(client(fetch).machines.downloadFile(MACHINE, "/tmp/x", { maxBytes: 4 }).catch((e: unknown) => e));
     assert.ok(err instanceof ResponseTooLargeError, String(err));
     assertHidden(err, OPAQUE);
   });
 
   it("a cancel that never settles does not hold back ResponseTooLargeError", async () => {
     const { fetch } = scripted(oversized(() => new Promise<void>(() => undefined)));
-    const err = await within(client(fetch).sandboxes.downloadFile(SANDBOX, "/tmp/x", { maxBytes: 4 }).catch((e: unknown) => e));
+    const err = await within(client(fetch).machines.downloadFile(MACHINE, "/tmp/x", { maxBytes: 4 }).catch((e: unknown) => e));
     assert.ok(err instanceof ResponseTooLargeError, String(err));
   });
 });

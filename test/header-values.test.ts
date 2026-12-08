@@ -116,10 +116,10 @@ describe("a header value that cannot be sent", () => {
     const { fetch, seen } = scripted(reply(200, {}), reply(204));
     const meadow = client(fetch);
     await assert.rejects(
-      meadow.sandboxes.get("sbx_1", { headers: { "X-Trace": value } }),
+      meadow.machines.get("mch_1", { headers: { "X-Trace": value } }),
       (e) => assertHidden(e, "SECRETVALUE") && /X-Trace/.test((e as Error).message),
     );
-    await assert.rejects(meadow.sandboxes.uploadFile("sbx_1", "/a.txt", "hi", { headers: { "X-Trace": value } }), (e) =>
+    await assert.rejects(meadow.machines.uploadFile("mch_1", "/a.txt", "hi", { headers: { "X-Trace": value } }), (e) =>
       assertHidden(e, "SECRETVALUE"),
     );
     assert.equal(seen.length, 0);

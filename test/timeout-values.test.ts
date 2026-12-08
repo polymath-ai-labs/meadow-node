@@ -35,14 +35,14 @@ describe("an invalid timeout", () => {
 
   it("taken from a server wait rejects before a request", async () => {
     const { fetch, seen } = scripted(reply(200, {}));
-    await assert.rejects(client(fetch).sandboxes.exec("sbx_0000000000000000000000a1", "true", { timeout_seconds: 3_000_000 }), invalidTimeout);
+    await assert.rejects(client(fetch).machines.exec("mch_0000000000000000000000a1", "true", { timeout_seconds: 3_000_000 }), invalidTimeout);
     assert.equal(seen.length, 0);
   });
 
   it("or interval of waitRunning rejects before a poll", async () => {
     const { fetch, seen } = scripted(reply(200, {}));
     for (const options of [{ timeout: Number.NaN }, { interval: 0 }, { interval: Number.POSITIVE_INFINITY }]) {
-      await assert.rejects(client(fetch).sandboxes.waitRunning("sbx_0000000000000000000000a1", options), invalidTimeout);
+      await assert.rejects(client(fetch).machines.waitRunning("mch_0000000000000000000000a1", options), invalidTimeout);
     }
     assert.equal(seen.length, 0);
   });

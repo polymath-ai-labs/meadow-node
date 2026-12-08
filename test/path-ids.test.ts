@@ -3,9 +3,9 @@ import { describe, it } from "node:test";
 import { MeadowError, type Meadow } from "../src/index.js";
 import { client, reply, type Seen } from "./helpers.js";
 
-const GOOD = "sbx_0000a1";
+const GOOD = "mch_0000a1";
 
-const VALID = ["sbx_0000a1", "a:b", "a.b", "a-b", "a_b", "...", "x".repeat(256)];
+const VALID = ["mch_0000a1", "a:b", "a.b", "a-b", "a_b", "...", "x".repeat(256)];
 
 const INVALID: [string, string][] = [
   [".", "a single dot"],
@@ -37,27 +37,27 @@ interface Method {
 const body = { id: "x", status: "running", object: "list", data: [] };
 
 const METHODS: Method[] = [
-  { name: "sandboxes.get", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.get(a!) },
-  { name: "sandboxes.update", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.update(a!, {} as never) },
-  { name: "sandboxes.delete", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.delete(a!) },
-  { name: "sandboxes.exec", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.exec(a!, "true") },
-  { name: "sandboxes.execBackground", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.execBackground(a!, "true") },
-  { name: "sandboxes.execStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.execStream(a!, "true") },
-  { name: "sandboxes.getExec", params: ["sandboxId", "execId"], call: (c, [a, b]) => c.sandboxes.getExec(a!, b!) },
-  { name: "sandboxes.killExec", params: ["sandboxId", "execId"], call: (c, [a, b]) => c.sandboxes.killExec(a!, b!) },
-  { name: "sandboxes.writeStdin", params: ["sandboxId", "execId"], call: (c, [a, b]) => c.sandboxes.writeStdin(a!, b!, { data: "x" }) },
-  { name: "sandboxes.uploadFile", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.uploadFile(a!, "/tmp/x", "x") },
-  { name: "sandboxes.downloadFile", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFile(a!, "/tmp/x") },
-  { name: "sandboxes.downloadFileStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.downloadFileStream(a!, "/tmp/x") },
-  { name: "sandboxes.getPortAccess", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getPortAccess(a!, 8080) },
-  { name: "sandboxes.createSSHAccess", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.createSSHAccess(a!) },
-  { name: "sandboxes.waitRunning", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.waitRunning(a!) },
-  { name: "sandboxes.pause", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.pause(a!) },
-  { name: "sandboxes.resume", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.resume(a!) },
-  { name: "sandboxes.snapshot", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.snapshot(a!) },
-  { name: "sandboxes.getDesktopScreen", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getDesktopScreen(a!) },
-  { name: "sandboxes.getDesktopStream", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.getDesktopStream(a!) },
-  { name: "sandboxes.sendDesktopInput", params: ["sandboxId"], call: (c, [a]) => c.sandboxes.sendDesktopInput(a!, { type: "text", text: "x" }) },
+  { name: "machines.get", params: ["machineId"], call: (c, [a]) => c.machines.get(a!) },
+  { name: "machines.update", params: ["machineId"], call: (c, [a]) => c.machines.update(a!, {} as never) },
+  { name: "machines.delete", params: ["machineId"], call: (c, [a]) => c.machines.delete(a!) },
+  { name: "machines.exec", params: ["machineId"], call: (c, [a]) => c.machines.exec(a!, "true") },
+  { name: "machines.execBackground", params: ["machineId"], call: (c, [a]) => c.machines.execBackground(a!, "true") },
+  { name: "machines.execStream", params: ["machineId"], call: (c, [a]) => c.machines.execStream(a!, "true") },
+  { name: "machines.getExec", params: ["machineId", "execId"], call: (c, [a, b]) => c.machines.getExec(a!, b!) },
+  { name: "machines.killExec", params: ["machineId", "execId"], call: (c, [a, b]) => c.machines.killExec(a!, b!) },
+  { name: "machines.writeStdin", params: ["machineId", "execId"], call: (c, [a, b]) => c.machines.writeStdin(a!, b!, { data: "x" }) },
+  { name: "machines.uploadFile", params: ["machineId"], call: (c, [a]) => c.machines.uploadFile(a!, "/tmp/x", "x") },
+  { name: "machines.downloadFile", params: ["machineId"], call: (c, [a]) => c.machines.downloadFile(a!, "/tmp/x") },
+  { name: "machines.downloadFileStream", params: ["machineId"], call: (c, [a]) => c.machines.downloadFileStream(a!, "/tmp/x") },
+  { name: "machines.getPortAccess", params: ["machineId"], call: (c, [a]) => c.machines.getPortAccess(a!, 8080) },
+  { name: "machines.createSSHAccess", params: ["machineId"], call: (c, [a]) => c.machines.createSSHAccess(a!) },
+  { name: "machines.waitRunning", params: ["machineId"], call: (c, [a]) => c.machines.waitRunning(a!) },
+  { name: "machines.pause", params: ["machineId"], call: (c, [a]) => c.machines.pause(a!) },
+  { name: "machines.resume", params: ["machineId"], call: (c, [a]) => c.machines.resume(a!) },
+  { name: "machines.snapshot", params: ["machineId"], call: (c, [a]) => c.machines.snapshot(a!) },
+  { name: "machines.getDesktopScreen", params: ["machineId"], call: (c, [a]) => c.machines.getDesktopScreen(a!) },
+  { name: "machines.getDesktopStream", params: ["machineId"], call: (c, [a]) => c.machines.getDesktopStream(a!) },
+  { name: "machines.sendDesktopInput", params: ["machineId"], call: (c, [a]) => c.machines.sendDesktopInput(a!, { type: "text", text: "x" }) },
   { name: "snapshots.get", params: ["snapshotId"], call: (c, [a]) => c.snapshots.get(a!) },
   { name: "snapshots.delete", params: ["snapshotId"], call: (c, [a]) => c.snapshots.delete(a!) },
   { name: "volumes.get", params: ["volumeId"], call: (c, [a]) => c.volumes.get(a!) },
@@ -143,7 +143,7 @@ describe("path ids", () => {
   it("refuses a port outside 1 to 65535 before any request", async () => {
     const { c, seen } = recording();
     for (const port of [0, -1, 65536, 1.5, Number.NaN]) {
-      await assert.rejects(c.sandboxes.getPortAccess(GOOD, port), MeadowError);
+      await assert.rejects(c.machines.getPortAccess(GOOD, port), MeadowError);
     }
     assert.equal(seen.length, 0);
   });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MeadowError, SandboxFailedError } from "../src/index.js";
+import { MeadowError, MachineFailedError } from "../src/index.js";
 import { client, json, reply, scripted } from "./helpers.js";
 
 /**
@@ -10,8 +10,8 @@ import { client, json, reply, scripted } from "./helpers.js";
  * success.
  */
 const recorded = json("recorded-flow.json") as Record<string, Record<string, unknown>>;
-const running = recorded["sandbox_running"]!;
-const ID = "sbx_0000000000000000000000a1";
+const running = recorded["machine_running"]!;
+const ID = "mch_0000000000000000000000a1";
 const SNAP = "snap_0000000000000000000000s1";
 
 const invented = {
@@ -35,23 +35,23 @@ describe("enum values this SDK does not know", () => {
     const list = { object: "list", data: [invented], has_more: false, next_cursor: null };
     const { fetch } = scripted(reply(202, invented), reply(200, invented), reply(200, list));
     const c = client(fetch);
-    for (const sandbox of [await c.sandboxes.create({}), await c.sandboxes.get(ID), (await c.sandboxes.list()).data[0]!]) {
-      assert.equal(sandbox.status, "hibernating");
-      assert.equal(sandbox.provider, "newcloud");
-      assert.equal(sandbox.failure_reason, "new_reason");
-      assert.equal(sandbox.attempts?.[0]!.outcome, "teleported");
-      assert.equal(sandbox.attempts?.[0]!.reason, "new_attempt_reason");
-      assert.equal(sandbox.skipped_providers?.[0]!.provider, "newcloud");
-      assert.equal(sandbox.cost?.cost_status, "new_cost_status");
-      assert.equal(sandbox.agent, "new-agent");
-      assert.deepEqual(sandbox.toJSON(), invented);
+    for (const machine of [await c.machines.create({}), await c.machines.get(ID), (await c.machines.list()).data[0]!]) {
+      assert.equal(machine.status, "hibernating");
+      assert.equal(machine.provider, "newcloud");
+      assert.equal(machine.failure_reason, "new_reason");
+      assert.equal(machine.attempts?.[0]!.outcome, "teleported");
+      assert.equal(machine.attempts?.[0]!.reason, "new_attempt_reason");
+      assert.equal(machine.skipped_providers?.[0]!.provider, "newcloud");
+      assert.equal(machine.cost?.cost_status, "new_cost_status");
+      assert.equal(machine.agent, "new-agent");
+      assert.deepEqual(machine.toJSON(), invented);
     }
   });
 
   it("in a batch create parse too", async () => {
-    const batch = { object: "list", data: [{ index: 0, sandbox: invented, error: null }] };
+    const batch = { object: "list", data: [{ index: 0, machine: invented, error: null }] };
     const { fetch } = scripted(reply(202, batch));
-    const [copy] = await client(fetch).sandboxes.createBatch({ count: 1 });
+    const [copy] = await client(fetch).machines.createBatch({ count: 1 });
     assert.equal(copy!.status, "hibernating");
   });
 
@@ -60,7 +60,7 @@ describe("enum values this SDK does not know", () => {
     const volume = { id: "vol_0000000000000000000000v1", name: "v", status: "replicating", provider: "newcloud", created_at: "2026-01-01T00:00:00Z" };
     const image = { id: "img_000000000000000000000001", status: "archived", builds: [{ provider: "newcloud", status: "queued_elsewhere" }], created_at: "2026-01-01T00:00:00Z" };
     const provider = { id: "newcloud", access: "new_access", configurations: [{ isolation: "new_isolation", os: ["plan9"], gpus: [], max_timeout_seconds: null, capabilities: ["teleport"] }] };
-    const route = { object: "sandbox_route", candidates: [{ provider: "newcloud" }], excluded: [{ provider: "newcloud", reason: "new_reason" }] };
+    const route = { object: "machine_route", candidates: [{ provider: "newcloud" }], excluded: [{ provider: "newcloud", reason: "new_reason" }] };
     const exec = { id: "exe_000000000000000000000001", status: "suspended", stdout: "", stderr: "" };
     const { fetch } = scripted(reply(200, snapshot), reply(200, volume), reply(200, image), reply(200, provider), reply(200, route), reply(200, exec));
     const c = client(fetch);
@@ -70,23 +70,23 @@ describe("enum values this SDK does not know", () => {
     assert.equal(img.status, "archived");
     assert.equal(img.builds[0]!.status, "queued_elsewhere");
     assert.equal((await c.providers.get("newcloud")).configurations[0]!.isolation, "new_isolation");
-    assert.equal((await c.sandboxes.previewRoute({})).excluded[0]!.provider, "newcloud");
-    assert.equal((await c.sandboxes.getExec(ID, exec.id)).status, "suspended");
+    assert.equal((await c.machines.previewRoute({})).excluded[0]!.provider, "newcloud");
+    assert.equal((await c.machines.getExec(ID, exec.id)).status, "suspended");
   });
 
   it("parse in an error body: an unknown type, retry and outcome", async () => {
     const body = { error: { type: "brand_new_type", code: "brand_new_code", message: "m", retry: "someday", outcome: "maybe" }, request_id: "req_000000000000000000000001" };
     const { fetch } = scripted(reply(400, body));
-    const err = await client(fetch).sandboxes.get(ID).catch((e: unknown) => e);
+    const err = await client(fetch).machines.get(ID).catch((e: unknown) => e);
     assert.ok(err instanceof MeadowError);
     assert.equal((err as { type?: string }).type, "brand_new_type");
     assert.equal((err as { code?: string }).code, "brand_new_code");
   });
 
-  it("a failed sandbox with an unknown failure_reason still throws SandboxFailedError with that code", async () => {
+  it("a failed machine with an unknown failure_reason still throws MachineFailedError with that code", async () => {
     const { fetch } = scripted(reply(202, { ...invented, status: "failed" }));
-    const err = await client(fetch).sandboxes.create({}).catch((e: unknown) => e);
-    assert.ok(err instanceof SandboxFailedError);
+    const err = await client(fetch).machines.create({}).catch((e: unknown) => e);
+    assert.ok(err instanceof MachineFailedError);
     assert.equal(err.code, "new_reason");
     assert.match(err.message, /newcloud: x$/);
   });
@@ -95,32 +95,32 @@ describe("enum values this SDK does not know", () => {
 describe("wait helpers on a status this SDK does not know", () => {
   it("waitRunning keeps polling past an unknown status, then returns once running", async () => {
     const { fetch, seen } = scripted(reply(200, invented), reply(200, { ...invented, status: "warming" }), reply(200, running));
-    const sandbox = await client(fetch).sandboxes.waitRunning(ID, { interval: 1 });
-    assert.equal(sandbox.status, "running");
+    const machine = await client(fetch).machines.waitRunning(ID, { interval: 1 });
+    assert.equal(machine.status, "running");
     assert.equal(seen.length, 3);
   });
 
   it("waitRunning never reports an unknown status as running: it times out naming it", async () => {
     const fetch = async () => reply(200, invented);
-    const err = await client(fetch).sandboxes.waitRunning(ID, { timeout: 60, interval: 5 }).catch((e: unknown) => e);
+    const err = await client(fetch).machines.waitRunning(ID, { timeout: 60, interval: 5 }).catch((e: unknown) => e);
     assert.ok(err instanceof MeadowError);
-    assert.equal(err.message, "The sandbox was still hibernating when the wait ended.");
+    assert.equal(err.message, "The machine was still hibernating when the wait ended.");
   });
 
-  it("waitRunning stops on paused, which a sandbox does not leave on its own", async () => {
-    const { fetch } = scripted(reply(200, recorded["sandbox_paused"]!));
-    const err = await client(fetch).sandboxes.waitRunning(ID).catch((e: unknown) => e);
-    assert.ok(err instanceof MeadowError && !(err instanceof SandboxFailedError));
-    assert.equal(err.message, "The sandbox is paused.");
+  it("waitRunning stops on paused, which a machine does not leave on its own", async () => {
+    const { fetch } = scripted(reply(200, recorded["machine_paused"]!));
+    const err = await client(fetch).machines.waitRunning(ID).catch((e: unknown) => e);
+    assert.ok(err instanceof MeadowError && !(err instanceof MachineFailedError));
+    assert.equal(err.message, "The machine is paused.");
   });
 
-  it("waitRunning throws SandboxFailedError with the request id of the poll that saw the failure", async () => {
+  it("waitRunning throws MachineFailedError with the request id of the poll that saw the failure", async () => {
     const failed = { ...running, status: "failed", failure_reason: "image_pull_failed", attempts: [{ provider: "daytona", outcome: "error", detail: "pull denied" }] };
     const { fetch } = scripted(reply(200, { ...running, status: "creating" }), reply(200, failed, { "x-request-id": "req_000000000000000000000f09" }));
-    const err = await client(fetch).sandboxes.waitRunning(ID, { interval: 1 }).catch((e: unknown) => e);
-    assert.ok(err instanceof SandboxFailedError);
+    const err = await client(fetch).machines.waitRunning(ID, { interval: 1 }).catch((e: unknown) => e);
+    assert.ok(err instanceof MachineFailedError);
     assert.equal(err.requestID, "req_000000000000000000000f09");
-    assert.equal(err.message, `sandbox ${ID} failed: image_pull_failed (request id req_000000000000000000000f09): daytona: pull denied`);
+    assert.equal(err.message, `machine ${ID} failed: image_pull_failed (request id req_000000000000000000000f09): daytona: pull denied`);
   });
 
   it("waitReady keeps polling past an unknown snapshot status, then returns once ready", async () => {

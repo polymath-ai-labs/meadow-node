@@ -13,7 +13,7 @@ export class Usage {
   }
 
   /**
-   * Reads totals and a time series of model calls and sandboxes, with their cost.
+   * Reads totals and a time series of model calls and machines, with their cost.
    *
    * @param params - The time range, the bucket size and filters.
    */
@@ -79,7 +79,7 @@ export class Usage {
 
   /**
    * Reads the list prices Meadow holds, for models (per million tokens) and
-   * sandboxes (per hour), as decimal strings in US dollars. Needs no
+   * machines (per hour), as decimal strings in US dollars. Needs no
    * credential; the client sends none on this call.
    */
   async getPricing(options: RequestOptions = {}): Promise<WithRequestID<PricingTable>> {

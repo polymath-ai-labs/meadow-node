@@ -1,4 +1,4 @@
-/** The output of a streamed command, read from the server-sent events of `sandboxes.execStream`. */
+/** The output of a streamed command, read from the server-sent events of `machines.execStream`. */
 import { APIConnectionError, APIUserAbortError, ExecStreamError, MeadowError } from "./errors.js";
 import { installView } from "./display.js";
 import { readEvents } from "./streaming.js";
@@ -29,7 +29,7 @@ function outputEvent(name: "stdout" | "stderr", data: string): ExecEvent {
  *
  * @example
  * ```ts
- * const stream = await sandbox.execStream("make test");
+ * const stream = await machine.execStream("make test");
  * for await (const event of stream) {
  *   if (event.event === "stdout") process.stdout.write(event.data);
  *   else if (event.event === "stderr") process.stderr.write(event.data);
@@ -44,7 +44,7 @@ export class ExecStream implements AsyncIterable<ExecEvent> {
   readonly #secrets: readonly string[];
 
   /**
-   * `sandboxes.execStream` builds streams; code that uses the SDK only reads them.
+   * `machines.execStream` builds streams; code that uses the SDK only reads them.
    *
    * @param response - The 2xx response whose body is the event stream.
    * @param controller - Aborts the request; `abort()` and an early exit call it.

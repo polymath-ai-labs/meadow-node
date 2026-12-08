@@ -80,7 +80,7 @@ const RULES: Rule[] = [
     pattern: /(?:^|[^.\w])toJSON\s*(?:\(\s*\)\s*[:{]|:)|["']toJSON["']/gm,
     allowed: {
       "display.ts": "installView",
-      "resources/sandboxes.ts": "Sandbox.toJSON returns the API object's fields, which the response boundary already protected",
+      "resources/machines.ts": "Machine.toJSON returns the API object's fields, which the response boundary already protected",
     },
   },
   {
@@ -118,7 +118,7 @@ const RULES: Rule[] = [
     what: "JSON.stringify",
     pattern: /\bJSON\.stringify\s*\(/g,
     allowed: {
-      "resources/sandboxes.ts": "the request body of a streamed command, built from the caller's own parameters",
+      "resources/machines.ts": "the request body of a streamed command, built from the caller's own parameters",
       "errors.ts": "shownDetails: a status error's details as JSON, sanitized and cut before it reaches the text",
     },
   },
@@ -212,11 +212,11 @@ describe("sinks go through their helpers", () => {
       "a/value-message.ts": { code: "throw new MeadowError(raw);", rule: "an error message that is not a string literal" },
       "a/b/joined-message.ts": { code: 'throw new MeadowError("bad id " + raw);', rule: "an error message joined with +" },
       "a/b/c/logging.ts": { code: "console.error(err);", rule: "a logging call" },
-      "d/templated-path.ts": { code: "const path = `/v1/sandboxes/${id}/files`;", rule: "a path built from a value without pathSegment" },
-      "d/e/joined-path.ts": { code: 'const path = "/v1/sandboxes/" + id;', rule: "a path built from a value without pathSegment" },
+      "d/templated-path.ts": { code: "const path = `/v1/machines/${id}/files`;", rule: "a path built from a value without pathSegment" },
+      "d/e/joined-path.ts": { code: 'const path = "/v1/machines/" + id;', rule: "a path built from a value without pathSegment" },
       "f/g/h/i/body-loop.ts": { code: "for await (const chunk of response.body) use(chunk);", rule: "a for await loop over a body" },
       "generated/skipped.ts": { code: "console.log(x);", rule: "" },
-      "clean/ok.ts": { code: "const path = `/v1/sandboxes/${pathSegment(id, \"sandboxId\")}/files`;\nthrow new MeadowError(\"a literal\");", rule: "" },
+      "clean/ok.ts": { code: "const path = `/v1/machines/${pathSegment(id, \"machineId\")}/files`;\nthrow new MeadowError(\"a literal\");", rule: "" },
     };
     const root = mkdtempSync(join(tmpdir(), "meadow-sinks-"));
     try {
@@ -249,7 +249,7 @@ describe("sinks go through their helpers", () => {
       "throw new ResponseTooLargeError(limit);",
       "throw new ExecStreamError(event.message, { secrets });",
       "throw new APIUserAbortError();",
-      "throw new SandboxError(reason);",
+      "throw new MachineError(reason);",
     ].join("\n");
     const found = violations({ "resources/sample.ts": sample });
     assert.equal(found.length, 1, found.join("\n"));

@@ -1,5 +1,5 @@
 {
-  "sandbox_running": {
+  "machine_running": {
     "agent": null,
     "agent_sign_in": null,
     "attempts": [
@@ -25,7 +25,7 @@
     "expires_at": "2026-01-01T00:00:00Z",
     "failure_reason": null,
     "gpu": null,
-    "id": "sbx_0000000000000000000000a1",
+    "id": "mch_0000000000000000000000a1",
     "image": "daytonaio/sandbox:0.11.0",
     "isolation": "container",
     "labels": {
@@ -42,7 +42,7 @@
     "ports": [],
     "project_id": "prj_0000000000000000000000p1",
     "provider": "daytona",
-    "provider_sandbox_id": "provider-sandbox-0001",
+    "provider_machine_id": "provider-machine-0001",
     "region": "us",
     "resources": {
       "cpu": 1,
@@ -56,7 +56,7 @@
     "terminated_at": null,
     "volumes": []
   },
-  "sandbox_paused": {
+  "machine_paused": {
     "agent": null,
     "agent_sign_in": null,
     "attempts": [
@@ -91,7 +91,7 @@
     "expires_at": "2026-01-01T00:00:00Z",
     "failure_reason": null,
     "gpu": null,
-    "id": "sbx_0000000000000000000000a1",
+    "id": "mch_0000000000000000000000a1",
     "image": "daytonaio/sandbox:0.11.0",
     "isolation": "container",
     "labels": {
@@ -108,7 +108,7 @@
     "ports": [],
     "project_id": "prj_0000000000000000000000p1",
     "provider": "daytona",
-    "provider_sandbox_id": "provider-sandbox-0001",
+    "provider_machine_id": "provider-machine-0001",
     "region": "us",
     "resources": {
       "cpu": 1,
@@ -122,7 +122,7 @@
     "terminated_at": null,
     "volumes": []
   },
-  "sandbox_resumed": {
+  "machine_resumed": {
     "agent": null,
     "agent_sign_in": null,
     "attempts": [
@@ -157,7 +157,7 @@
     "expires_at": "2026-01-01T00:00:00Z",
     "failure_reason": null,
     "gpu": null,
-    "id": "sbx_0000000000000000000000a1",
+    "id": "mch_0000000000000000000000a1",
     "image": "daytonaio/sandbox:0.11.0",
     "isolation": "container",
     "labels": {
@@ -174,7 +174,7 @@
     "ports": [],
     "project_id": "prj_0000000000000000000000p1",
     "provider": "daytona",
-    "provider_sandbox_id": "provider-sandbox-0001",
+    "provider_machine_id": "provider-machine-0001",
     "region": "us",
     "resources": {
       "cpu": 1,
@@ -191,7 +191,7 @@
   "exec_while_paused": {
     "error": {
       "code": "conflict",
-      "message": "sandbox is paused; resume it first",
+      "message": "machine is paused; resume it first",
       "outcome": "not_started",
       "retry": "after_fix",
       "type": "conflict"
@@ -213,15 +213,15 @@
       "cpu": 1,
       "memory_mb": 1024
     },
-    "sandbox_ended": false,
-    "sandbox_id": "sbx_0000000000000000000000a1",
+    "machine_ended": false,
+    "machine_id": "mch_0000000000000000000000a1",
     "status": "creating",
     "vendor_copies_may_remain": []
   },
   "no_provider_key": {
     "error": {
       "code": "no_provider_key",
-      "message": "no usable sandbox provider key stored for allowed providers: this project has no usable key for e2b. A provider key belongs to one project: add a key to this project with PUT /v1/provider-keys/{provider}/keys/{name}, or on the Provider keys page of the dashboard",
+      "message": "no usable machine provider key stored for allowed providers: this project has no usable key for e2b. A provider key belongs to one project: add a key to this project with PUT /v1/provider-keys/{provider}/keys/{name}, or on the Provider keys page of the dashboard",
       "outcome": "not_started",
       "retry": "after_fix",
       "type": "no_provider_key"
@@ -251,7 +251,7 @@
   "parameter_unknown": {
     "error": {
       "code": "parameter_unknown",
-      "message": "unknown field in sandbox create request",
+      "message": "unknown field in machine create request",
       "outcome": "not_started",
       "param": "status_bogus",
       "retry": "after_fix",
@@ -274,8 +274,8 @@
       "cpu": 1,
       "memory_mb": 1024
     },
-    "sandbox_ended": false,
-    "sandbox_id": "sbx_0000000000000000000000a1",
+    "machine_ended": false,
+    "machine_id": "mch_0000000000000000000000a1",
     "status": "ready",
     "vendor_copies_may_remain": []
   }

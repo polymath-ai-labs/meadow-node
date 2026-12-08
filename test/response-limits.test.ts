@@ -25,7 +25,7 @@ describe("response size limits", () => {
     });
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxResponseBytes: 16 * 1024, maxRetries: 0 });
-      const err = await c.sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
+      const err = await c.machines.get("mch_0000000000000000000000a1").catch((e: unknown) => e);
       assert.ok(err instanceof ResponseTooLargeError, String(err));
       assert.match(err.message, /larger than 16384 bytes/);
       assert.ok(await eventually(() => server.closed > 0), "the connection stayed open");
@@ -35,7 +35,7 @@ describe("response size limits", () => {
   });
 
   it("a content-length smaller than the body reads no more than the declared length", async () => {
-    const body = JSON.stringify({ id: "sbx_0000000000000000000000a1", status: "running" });
+    const body = JSON.stringify({ id: "mch_0000000000000000000000a1", status: "running" });
     const server = await rawServer((socket) => {
       socket.write(head(["content-type: application/json", `content-length: ${body.length}`]));
       socket.write(body + "x".repeat(64 * 1024));
@@ -43,8 +43,8 @@ describe("response size limits", () => {
     });
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxResponseBytes: 1024, maxRetries: 0 });
-      const sandbox = await c.sandboxes.get("sbx_0000000000000000000000a1");
-      assert.equal(sandbox.status, "running");
+      const machine = await c.machines.get("mch_0000000000000000000000a1");
+      assert.equal(machine.status, "running");
     } finally {
       await server.stop();
     }
@@ -52,7 +52,7 @@ describe("response size limits", () => {
 
   it("a content-length over the limit fails before the body is read", async () => {
     const { fetch } = scripted(new Response("{}", { status: 200, headers: { "content-type": "application/json", "content-length": "999999" } }));
-    await assert.rejects(client(fetch, { maxResponseBytes: 1024 }).sandboxes.get("sbx_0000000000000000000000a1"), ResponseTooLargeError);
+    await assert.rejects(client(fetch, { maxResponseBytes: 1024 }).machines.get("mch_0000000000000000000000a1"), ResponseTooLargeError);
   });
 
   it("a gzip body that expands past the limit is counted after decompression", async () => {
@@ -65,7 +65,7 @@ describe("response size limits", () => {
     });
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxResponseBytes: 16 * 1024, maxRetries: 0 });
-      await assert.rejects(c.sandboxes.get("sbx_0000000000000000000000a1"), ResponseTooLargeError);
+      await assert.rejects(c.machines.get("mch_0000000000000000000000a1"), ResponseTooLargeError);
     } finally {
       await server.stop();
     }
@@ -83,7 +83,7 @@ describe("response size limits", () => {
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, timeout: 300, maxRetries: 0 });
       const started = Date.now();
-      await assert.rejects(c.sandboxes.get("sbx_0000000000000000000000a1"), APITimeoutError);
+      await assert.rejects(c.machines.get("mch_0000000000000000000000a1"), APITimeoutError);
       assert.ok(Date.now() - started < 2000);
     } finally {
       await server.stop();
@@ -94,11 +94,11 @@ describe("response size limits", () => {
     const big = new Uint8Array(64 * 1024);
     const a = scripted(new Response(big, { status: 200, headers: { "content-type": "application/octet-stream" } }));
     await assert.rejects(
-      client(a.fetch, { maxDownloadBytes: 1024 }).sandboxes.downloadFile("sbx_0000000000000000000000a1", "/tmp/x"),
+      client(a.fetch, { maxDownloadBytes: 1024 }).machines.downloadFile("mch_0000000000000000000000a1", "/tmp/x"),
       ResponseTooLargeError,
     );
     const b = scripted(new Response(big, { status: 200, headers: { "content-type": "application/octet-stream" } }));
-    const stream = await client(b.fetch).sandboxes.downloadFileStream("sbx_0000000000000000000000a1", "/tmp/x", { maxBytes: 1024 });
+    const stream = await client(b.fetch).machines.downloadFileStream("mch_0000000000000000000000a1", "/tmp/x", { maxBytes: 1024 });
     const reader = stream.getReader();
     await assert.rejects(
       (async () => {
@@ -111,9 +111,9 @@ describe("response size limits", () => {
   it("a download within the limit is returned whole, and streams without buffering", async () => {
     const data = new TextEncoder().encode("hello\n");
     const a = scripted(new Response(data, { status: 200 }));
-    assert.equal(new TextDecoder().decode(await client(a.fetch).sandboxes.downloadFile("sbx_0000000000000000000000a1", "/tmp/x")), "hello\n");
+    assert.equal(new TextDecoder().decode(await client(a.fetch).machines.downloadFile("mch_0000000000000000000000a1", "/tmp/x")), "hello\n");
     const b = scripted(new Response(data, { status: 200 }));
-    const stream = await client(b.fetch).sandboxes.downloadFileStream("sbx_0000000000000000000000a1", "/tmp/x");
+    const stream = await client(b.fetch).machines.downloadFileStream("mch_0000000000000000000000a1", "/tmp/x");
     assert.equal(await new Response(stream).text(), "hello\n");
   });
 });

@@ -99,10 +99,10 @@ export class CursorPage<T> implements AsyncIterable<T> {
  *
  * @example
  * ```ts
- * for await (const sandbox of client.sandboxes.list({ status: "running" })) {
- *   console.log(sandbox.id);
+ * for await (const machine of client.machines.list({ status: "running" })) {
+ *   console.log(machine.id);
  * }
- * const firstPage = await client.sandboxes.list({ limit: 10 });
+ * const firstPage = await client.machines.list({ limit: 10 });
  * ```
  */
 export class PagePromise<T> implements PromiseLike<CursorPage<T>>, AsyncIterable<T> {

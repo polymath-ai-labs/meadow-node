@@ -65,7 +65,7 @@ describe("a call longer than the global dispatcher's own limits", () => {
       socket.write(`${Buffer.byteLength(first).toString(16)}\r\n${first}\r\n`);
       setTimeout(() => socket.end(`${Buffer.byteLength(exit).toString(16)}\r\n${exit}\r\n0\r\n\r\n`), SERVER_WAIT_MS);
     });
-    const stream = await meadow(server.url).sandboxes.execStream("sbx_0000000000000000000000a1", "x", { timeout_seconds: 10 });
+    const stream = await meadow(server.url).machines.execStream("mch_0000000000000000000000a1", "x", { timeout_seconds: 10 });
     const events: string[] = [];
     for await (const event of stream) events.push(event.event);
     assert.deepEqual(events, ["stdout", "exit"]);
@@ -77,7 +77,7 @@ describe("a call longer than the global dispatcher's own limits", () => {
     });
     // The client's own timeout is shorter than the server's wait; exec still waits timeout_seconds plus 30 seconds.
     const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: RUNTIME_LIMIT_MS });
-    const result = await c.sandboxes.exec("sbx_0000000000000000000000a1", "sleep 610; echo done");
+    const result = await c.machines.exec("mch_0000000000000000000000a1", "sleep 610; echo done");
     assert.equal(result.exit_code, 0);
     assert.equal(result.stdout, "done\n");
   });
@@ -93,7 +93,7 @@ describe("a call longer than the global dispatcher's own limits", () => {
       }, SERVER_WAIT_MS);
     });
     const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: RUNTIME_LIMIT_MS * 3 });
-    const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "sleep 610; echo done");
+    const stream = await c.machines.execStream("mch_0000000000000000000000a1", "sleep 610; echo done");
     const events: string[] = [];
     for await (const event of stream) events.push(event.event === "stdout" ? event.data : event.event);
     assert.deepEqual(events, ["done\n", "exit"]);
@@ -104,7 +104,7 @@ describe("a call longer than the global dispatcher's own limits", () => {
       socket.write("HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n");
       socket.write("5\r\nhello\r\n");
     });
-    const stream = await meadow(server.url).sandboxes.downloadFileStream("sbx_0000000000000000000000a1", "/a.txt");
+    const stream = await meadow(server.url).machines.downloadFileStream("mch_0000000000000000000000a1", "/a.txt");
     await assert.rejects(new Response(stream).text(), (e: unknown) => e instanceof APIConnectionError);
   });
 
@@ -119,7 +119,7 @@ describe("a call longer than the global dispatcher's own limits", () => {
       const part = 'event: stdout\ndata: "first"\n\n';
       socket.write(`${Buffer.byteLength(part).toString(16)}\r\n${part}\r\n`);
     });
-    const stream = await meadow(server.url).sandboxes.execStream("sbx_0000000000000000000000a1", "x");
+    const stream = await meadow(server.url).machines.execStream("mch_0000000000000000000000a1", "x");
     const events = stream[Symbol.asyncIterator]();
     assert.equal((await events.next()).value?.event, "stdout");
     const next = events.next().catch((e: unknown) => e);
@@ -159,7 +159,7 @@ describe("a global dispatcher the program installed", () => {
 
     it("gives a blocking exec with no timeout_seconds the server's 600 seconds plus 30", async () => {
       server = await rawServer((socket) => json(socket, '{"exit_code":0,"stdout":"","stderr":"","timed_out":false}'));
-      await meadow(server.url).sandboxes.exec("sbx_0000000000000000000000a1", "true");
+      await meadow(server.url).machines.exec("mch_0000000000000000000000a1", "true");
       assert.equal(seen.length, 1);
       const { headersTimeout } = seen[0]!;
       assert.ok(typeof headersTimeout === "number" && headersTimeout > 630_000 && headersTimeout <= 631_000, String(headersTimeout));
@@ -168,7 +168,7 @@ describe("a global dispatcher the program installed", () => {
     it("gives a blocking exec its timeout_seconds plus 30, with no upper clamp, even on a client with a 90 second timeout", async () => {
       server = await rawServer((socket) => json(socket, '{"exit_code":0,"stdout":"","stderr":"","timed_out":false}'));
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: 90_000 });
-      await c.sandboxes.exec("sbx_0000000000000000000000a1", "true", { timeout_seconds: 3600 });
+      await c.machines.exec("mch_0000000000000000000000a1", "true", { timeout_seconds: 3600 });
       const { headersTimeout, bodyTimeout } = seen[0]!;
       assert.ok(typeof headersTimeout === "number" && headersTimeout > 3_630_000 && headersTimeout <= 3_631_000, String(headersTimeout));
       assert.equal(bodyTimeout, headersTimeout);
@@ -177,7 +177,7 @@ describe("a global dispatcher the program installed", () => {
     it("gives a blocking exec 630 seconds on a client with a 90 second timeout", async () => {
       server = await rawServer((socket) => json(socket, '{"exit_code":0,"stdout":"","stderr":"","timed_out":false}'));
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: 90_000 });
-      await c.sandboxes.exec("sbx_0000000000000000000000a1", "true");
+      await c.machines.exec("mch_0000000000000000000000a1", "true");
       const { headersTimeout } = seen[0]!;
       assert.ok(typeof headersTimeout === "number" && headersTimeout > 630_000 && headersTimeout <= 631_000, String(headersTimeout));
     });
@@ -188,7 +188,7 @@ describe("a global dispatcher the program installed", () => {
         socket.end(`HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: ${Buffer.byteLength(exit)}\r\nconnection: close\r\n\r\n${exit}`);
       });
       const c = new Meadow({ apiKey: KEY, baseURL: server.url, maxRetries: 0, timeout: 90_000 });
-      const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "true");
+      const stream = await c.machines.execStream("mch_0000000000000000000000a1", "true");
       for await (const event of stream) void event;
       const { bodyTimeout } = seen[0]!;
       assert.ok(typeof bodyTimeout === "number" && bodyTimeout > 630_000 && bodyTimeout <= 631_000, String(bodyTimeout));

@@ -8,9 +8,9 @@ const USER = "usr_0000000000000000000000u1";
 const line = (s: Seen) => `${s.method} ${s.url.pathname}`;
 const server500 = () => reply(500, { error: { type: "api_error", message: "boom" } }, { "retry-after": "0" });
 
-describe("sandboxes.previewRoute", () => {
+describe("machines.previewRoute", () => {
   const route = {
-    object: "sandbox_route",
+    object: "machine_route",
     route_source: "automatic",
     order_configured: false,
     allow_fallbacks: true,
@@ -21,11 +21,11 @@ describe("sandboxes.previewRoute", () => {
   it("sends the create body to the route preview and returns the route", async () => {
     const { fetch, seen } = scripted(reply(200, route, { "x-request-id": "req_r1" }));
     const body = { image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } };
-    const got = await client(fetch).sandboxes.previewRoute(body);
-    assert.equal(got.object, "sandbox_route");
+    const got = await client(fetch).machines.previewRoute(body);
+    assert.equal(got.object, "machine_route");
     assert.equal(got.candidates[0]!.provider, "modal");
     assert.equal(got._request_id, "req_r1");
-    assert.equal(line(seen[0]!), "POST /v1/sandboxes/route");
+    assert.equal(line(seen[0]!), "POST /v1/machines/route");
     assert.deepEqual(JSON.parse(seen[0]!.body), body);
     assert.equal(seen[0]!.url.search, "");
     assert.equal(seen[0]!.headers.get("idempotency-key"), null);
@@ -33,7 +33,7 @@ describe("sandboxes.previewRoute", () => {
 
   it("is retried on a 5xx, as it creates nothing", async () => {
     const { fetch, seen } = scripted(server500(), reply(200, route));
-    await client(fetch).sandboxes.previewRoute({ image: "python:3.12-slim" });
+    await client(fetch).machines.previewRoute({ image: "python:3.12-slim" });
     assert.equal(seen.length, 2);
   });
 });
@@ -144,8 +144,8 @@ describe("named provider keys", () => {
     assert.deepEqual(JSON.parse(seen[0]!.body), { credentials: { api_key: "x" }, project_id: PROJECT });
   });
 
-  it("a key with sandboxes on it is a ConflictError with provider_key_in_use", async () => {
-    const inUse = () => reply(409, { error: { type: "conflict", code: "provider_key_in_use", message: "1 sandbox is still running on it" } });
+  it("a key with machines on it is a ConflictError with provider_key_in_use", async () => {
+    const inUse = () => reply(409, { error: { type: "conflict", code: "provider_key_in_use", message: "1 machine is still running on it" } });
     const { fetch, seen } = scripted(inUse(), inUse());
     const c = client(fetch);
     for (const call of [() => c.providerKeys.deleteKey("daytona", "default"), () => c.providerKeys.delete("daytona")]) {
@@ -211,7 +211,7 @@ describe("providerKeys.verify", () => {
 
 describe("usage.getPricing and usage.getRetention", () => {
   it("read the price table and the retention settings", async () => {
-    const pricing = { object: "pricing", version: "2026-01-01", models: [], sandboxes: [], prices_as_of: {}, stale_after_days: 30, stale_vendors: [] };
+    const pricing = { object: "pricing", version: "2026-01-01", models: [], machines: [], prices_as_of: {}, stale_after_days: 30, stale_vendors: [] };
     const retention = { object: "retention", usage_records_days: 90, audit_log_days: null };
     const { fetch, seen } = scripted(reply(200, pricing, { "x-request-id": "req_p1" }), reply(200, retention, { "x-request-id": "req_p2" }));
     const c = client(fetch);

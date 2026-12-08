@@ -120,7 +120,7 @@ export interface ClientOptions {
  *
  * @example
  * ```ts
- * await client.sandboxes.get(id, { timeout: 5_000, maxRetries: 0 });
+ * await client.machines.get(id, { timeout: 5_000, maxRetries: 0 });
  * ```
  */
 export interface RequestOptions {
