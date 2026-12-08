@@ -28,7 +28,7 @@ describe("an abort after a garbage collection", () => {
       socket.write(`${Buffer.byteLength(part).toString(16)}\r\n${part}\r\n`);
     });
     try {
-      const stream = await new Meadow({ apiKey: KEY, baseURL: server.url }).sandboxes.execStream("sbx_0000000000000000000000a1", "x");
+      const stream = await new Meadow({ apiKey: KEY, baseURL: server.url }).machines.execStream("mch_0000000000000000000000a1", "x");
       const events = stream[Symbol.asyncIterator]();
       assert.equal((await events.next()).value?.event, "stdout");
       await collect();

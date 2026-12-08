@@ -20,7 +20,7 @@ async function redirectTo(location: string | null) {
   const headers: Record<string, string> = {};
   if (location !== null) headers["location"] = location;
   const { fetch } = scripted(new Response(null, { status: 302, headers }));
-  return client(fetch).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
+  return client(fetch).machines.get("mch_0000000000000000000000a1").catch((e: unknown) => e);
 }
 
 describe("redirect messages", () => {
@@ -105,7 +105,7 @@ describe("transport errors", () => {
   it("print a fixed message by kind, never the nested cause", async () => {
     const raw = leakyError();
     const { fetch } = scripted(raw);
-    const err = await client(fetch, { maxRetries: 0 }).sandboxes.exec("sbx_0000000000000000000000a1", "true").catch((e: unknown) => e);
+    const err = await client(fetch, { maxRetries: 0 }).machines.exec("mch_0000000000000000000000a1", "true").catch((e: unknown) => e);
     assert.ok(err instanceof APIConnectionError);
     assert.equal(err.message, "Connection reset.");
     assert.equal((err as Error).cause, undefined);
@@ -119,7 +119,7 @@ describe("transport errors", () => {
   it("print nothing of the cause on a timeout", async () => {
     const fetch = (req: Request) =>
       new Promise<Response>((_, reject) => req.signal.addEventListener("abort", () => reject(leakyError())));
-    const err = await client(fetch, { timeout: 20, maxRetries: 0 }).sandboxes.get("sbx_0000000000000000000000a1").catch((e: unknown) => e);
+    const err = await client(fetch, { timeout: 20, maxRetries: 0 }).machines.get("mch_0000000000000000000000a1").catch((e: unknown) => e);
     assert.ok(err instanceof APITimeoutError);
     for (const text of renderedWithHidden(err)) assert.ok(!text.includes(KEY), text);
     assert.ok(err.rawCause() instanceof Error);
@@ -135,7 +135,7 @@ describe("transport errors", () => {
       },
     });
     const { fetch } = scripted(new Response(body, { status: 200 }));
-    const stream = await client(fetch).sandboxes.execStream("sbx_0000000000000000000000a1", "x");
+    const stream = await client(fetch).machines.execStream("mch_0000000000000000000000a1", "x");
     let err: unknown;
     try {
       for await (const event of stream) void event;

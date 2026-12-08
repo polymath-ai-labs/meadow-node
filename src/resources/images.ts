@@ -62,12 +62,12 @@ export class Images {
   }
 
   /**
-   * Registers images that already exist at providers, so sandboxes can
+   * Registers images that already exist at providers, so machines can
    * start from them with `image_id`: a Daytona snapshot name or id, a Modal
    * image id (`im-...`) or an E2B template. Meadow checks each one with the
    * project's provider key. The builds are `ready` at once, with
    * `registered: true`. The same references give the same image `id`, and a
-   * repeated call returns it. A sandbox from a registered image runs only on
+   * repeated call returns it. A machine from a registered image runs only on
    * the providers it names. Deleting the image deletes only Meadow's record.
    *
    * The call carries an `Idempotency-Key`. It is still sent once on a 5xx or
@@ -82,7 +82,7 @@ export class Images {
    * @example
    * ```ts
    * const image = await client.images.register({ builds: [{ provider: "modal", provider_image_ref: "im-0000000000000000000000" }] });
-   * await using sandbox = await client.sandboxes.create({ image_id: image.id, wait: true });
+   * await using machine = await client.machines.create({ image_id: image.id, wait: true });
    * ```
    */
   async register(params: ImageRegisterParams, options: RequestOptions = {}): Promise<WithRequestID<Image>> {

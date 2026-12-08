@@ -7,20 +7,20 @@ import { after, describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import { APIStatusError, Meadow, NotFoundError, PermissionDeniedError, type ExecEvent, type ProviderSlug, type Sandbox } from "../../src/index.js";
+import { APIStatusError, Meadow, NotFoundError, PermissionDeniedError, type ExecEvent, type ProviderSlug, type Machine } from "../../src/index.js";
 import { quickstart } from "./quickstart.js";
 
 /**
  * Runs the README quickstart against a live Meadow. Run it with
  * `scripts/contract` or `npm run contract`, never with `npm test`. It needs
  * MEADOW_CONTRACT_TEST=1 and MEADOW_API_KEY (and MEADOW_BASE_URL for a host
- * other than the hosted API), and a sandbox vendor key stored on that
- * account. It makes one sandbox named meadow-test-sdk-node. The quickstart
- * deletes it with `await using`; this test then deletes every sandbox of that
+ * other than the hosted API), and a machine provider key stored on that
+ * account. It makes one machine named meadow-test-sdk-node. The quickstart
+ * deletes it with `await using`; this test then deletes every machine of that
  * name that is still alive, so a failure between create and exec leaves none.
  *
  * The second group calls each operation once against the live API,
- * with one sandbox of the smallest size, one project and one key, all named
+ * with one machine of the smallest size, one project and one key, all named
  * meadow-test-sdk-node and deleted at the end. It uploads one build context
  * to the key's default project: there is no call to delete it, and it expires
  * 24 hours after its last use. Set MEADOW_CONTRACT_LEDGER to a file path to
@@ -42,10 +42,10 @@ async function deleteLeftovers(): Promise<string[]> {
   const client = new Meadow();
   const deleted: string[] = [];
   for (const status of ["creating", "running"] as const) {
-    for await (const sandbox of client.sandboxes.list({ status, limit: 50 })) {
-      if (sandbox.name === NAME) {
-        await sandbox.delete();
-        deleted.push(sandbox.id);
+    for await (const machine of client.machines.list({ status, limit: 50 })) {
+      if (machine.name === NAME) {
+        await machine.delete();
+        deleted.push(machine.id);
       }
     }
   }
@@ -55,10 +55,10 @@ async function deleteLeftovers(): Promise<string[]> {
 const enabled = process.env["MEADOW_CONTRACT_TEST"] === "1" && Boolean(process.env["MEADOW_API_KEY"]);
 
 (enabled ? describe : describe.skip)("contract: the README quickstart against a live Meadow", () => {
-  it("runs to the end and deletes its sandbox", { timeout: 600_000 }, async () => {
+  it("runs to the end and deletes its machine", { timeout: 600_000 }, async () => {
     const root = fileURLToPath(new URL("../../../", import.meta.url));
     const code = quickstart(readFileSync(join(root, "README.md"), "utf8"))
-      .replace('"my-first-sandbox"', JSON.stringify(NAME))
+      .replace('"my-first-machine"', JSON.stringify(NAME))
       .replace('from "meadow-node"', `from ${JSON.stringify(pathToFileURL(join(root, "dist-test/src/index.js")).href)}`);
     assert.ok(code.includes(NAME));
     const js = ts.transpileModule(code, {
@@ -72,12 +72,12 @@ const enabled = process.env["MEADOW_CONTRACT_TEST"] === "1" && Boolean(process.e
       process.stdout.write(run.stdout);
       process.stderr.write(run.stderr);
       assert.equal(run.status, 0);
-      assert.match(run.stdout, /hello from the sandbox/);
+      assert.match(run.stdout, /hello from the machine/);
       assert.match(run.stdout, /hello from my machine/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
       const left = await deleteLeftovers();
-      if (left.length > 0) console.error(`deleted leftover sandboxes: ${left.join(", ")}`);
+      if (left.length > 0) console.error(`deleted leftover machines: ${left.join(", ")}`);
     }
   });
 });
@@ -122,15 +122,15 @@ export function tinyBuildContext(): Uint8Array {
 
 (enabled ? describe : describe.skip)("contract: each operation against a live Meadow", () => {
   const client = new Meadow();
-  const state: { sandbox?: Sandbox; projectId?: string; keyId?: string } = {};
+  const state: { machine?: Machine; projectId?: string; keyId?: string } = {};
 
   after(async () => {
-    if (state.sandbox) {
-      await state.sandbox.delete().catch(() => undefined);
-      ledger("sandbox", state.sandbox.id, "deleted");
+    if (state.machine) {
+      await state.machine.delete().catch(() => undefined);
+      ledger("machine", state.machine.id, "deleted");
     }
     const left = await deleteLeftovers();
-    for (const id of left) ledger("sandbox", id, "deleted (leftover)");
+    for (const id of left) ledger("machine", id, "deleted (leftover)");
     if (state.keyId) {
       await client.keys.revoke(state.keyId).catch(() => undefined);
       ledger("key", state.keyId, "revoked");
@@ -149,7 +149,7 @@ export function tinyBuildContext(): Uint8Array {
   });
 
   it("a real 404 has the shared error text and a request id", async () => {
-    const err = await client.sandboxes.get(`sbx_${"0".repeat(24)}`).catch((e: unknown) => e);
+    const err = await client.machines.get(`mch_${"0".repeat(24)}`).catch((e: unknown) => e);
     assert.ok(err instanceof NotFoundError, String(err));
     assert.ok(err.requestID, "the 404 has no request id");
     const head = err.code ? `404 ${err.code}: ` : "404: ";
@@ -175,7 +175,7 @@ export function tinyBuildContext(): Uint8Array {
 
   it("keys create, get, update, rotate and revoke a key of the test project", async () => {
     assert.ok(state.projectId, "no project");
-    const created = await client.keys.create({ name: NAME, scopes: ["sandboxes"], project_id: state.projectId });
+    const created = await client.keys.create({ name: NAME, scopes: ["machines"], project_id: state.projectId });
     state.keyId = created.id;
     ledger("key", created.id, "created");
     assert.ok(typeof created.secret === "string" && created.secret.length > 0);
@@ -200,13 +200,13 @@ export function tinyBuildContext(): Uint8Array {
     assert.ok(Array.isArray(images.data));
   });
 
-  it("sandboxes.previewRoute previews a create and creates nothing", async () => {
-    const route = await client.sandboxes.previewRoute({ name: NAME, image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } });
-    requestID("routeSandbox", route._request_id);
-    assert.equal(route.object, "sandbox_route");
+  it("machines.previewRoute previews a create and creates nothing", async () => {
+    const route = await client.machines.previewRoute({ name: NAME, image: "python:3.12-slim", resources: { cpu: 1, memory_mb: 1024 } });
+    requestID("routeMachine", route._request_id);
+    assert.equal(route.object, "machine_route");
     assert.ok(Array.isArray(route.candidates));
     assert.ok(Array.isArray(route.excluded));
-    for await (const sandbox of client.sandboxes.list({ status: "creating", limit: 50 })) assert.notEqual(sandbox.name, NAME);
+    for await (const machine of client.machines.list({ status: "creating", limit: 50 })) assert.notEqual(machine.name, NAME);
   });
 
   it("usage.getPricing and usage.getRetention", async () => {
@@ -289,8 +289,8 @@ export function tinyBuildContext(): Uint8Array {
     ledger("build_context", ctx.id, `created, expires ${ctx.expires_at} (no delete call)`);
   });
 
-  it("a sandbox: create, waitRunning, update, createSSHAccess, getPortAccess, exec, execStream, execBackground, getExec, delete", { timeout: 600_000 }, async () => {
-    const sandbox = await client.sandboxes.create({
+  it("a machine: create, waitRunning, update, createSSHAccess, getPortAccess, exec, execStream, execBackground, getExec, delete", { timeout: 600_000 }, async () => {
+    const machine = await client.machines.create({
       name: NAME,
       image: "python:3.12-slim",
       resources: { cpu: 1, memory_mb: 1024 },
@@ -299,21 +299,21 @@ export function tinyBuildContext(): Uint8Array {
       ports: [8080],
       network: { allow_domains: ["example.com"] },
     });
-    state.sandbox = sandbox;
-    ledger("sandbox", sandbox.id, `created on ${sandbox.provider ?? "?"}`);
-    const running = await client.sandboxes.waitRunning(sandbox.id, { timeout: 300_000 });
+    state.machine = machine;
+    ledger("machine", machine.id, `created on ${machine.provider ?? "?"}`);
+    const running = await client.machines.waitRunning(machine.id, { timeout: 300_000 });
     assert.equal(running.status, "running");
     assert.ok(running._request_id);
 
-    const updated = await client.sandboxes.update(sandbox.id, { network: { allow_domains: ["example.org"] } });
+    const updated = await client.machines.update(machine.id, { network: { allow_domains: ["example.org"] } });
     assert.deepEqual(updated.network?.allow_domains, ["example.org"]);
-    assert.deepEqual((await client.sandboxes.get(sandbox.id)).network?.allow_domains, ["example.org"]);
+    assert.deepEqual((await client.machines.get(machine.id)).network?.allow_domains, ["example.org"]);
 
-    const ssh = await client.sandboxes.createSSHAccess(sandbox.id);
+    const ssh = await client.machines.createSSHAccess(machine.id);
     assert.ok(typeof ssh.username === "string" && ssh.username.length > 0);
     assert.ok(ssh.host);
 
-    const port = await client.sandboxes.getPortAccess(sandbox.id, 8080);
+    const port = await client.machines.getPortAccess(machine.id, 8080);
     assert.ok(port.url);
 
     const result = await running.exec("echo hello");
@@ -332,21 +332,21 @@ export function tinyBuildContext(): Uint8Array {
     assert.equal("type" in last, false);
 
     const started = await running.execBackground("sleep 1; echo done");
-    let exec = await client.sandboxes.getExec(sandbox.id, started.id, { wait_seconds: 30 });
+    let exec = await client.machines.getExec(machine.id, started.id, { wait_seconds: 30 });
     for (let i = 0; i < 5 && exec.status === "running"; i += 1) {
-      exec = await client.sandboxes.getExec(sandbox.id, started.id, { wait_seconds: 30 });
+      exec = await client.machines.getExec(machine.id, started.id, { wait_seconds: 30 });
     }
     assert.equal(exec.status, "exited");
     assert.equal(exec.exit_code, 0);
     assert.equal(exec.stdout, "done\n");
 
     await running.delete();
-    ledger("sandbox", sandbox.id, "deleted");
-    state.sandbox = undefined;
+    ledger("machine", machine.id, "deleted");
+    state.machine = undefined;
   });
 
   it("errors from the live API are APIStatusError with the shared text", async () => {
-    const err = await client.sandboxes.update(`sbx_${"0".repeat(24)}`, { network: {} }).catch((e: unknown) => e);
+    const err = await client.machines.update(`mch_${"0".repeat(24)}`, { network: {} }).catch((e: unknown) => e);
     assert.ok(err instanceof APIStatusError, String(err));
     assert.match(String(err), /^[A-Za-z]+Error: \d{3}( [a-z_]+)?: .+ \(request_id: .+\)$/);
   });

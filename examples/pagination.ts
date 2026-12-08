@@ -1,4 +1,4 @@
-// Lists every running sandbox with `for await`, then the images one page at
+// Lists every running machine with `for await`, then the images one page at
 // a time. It creates nothing.
 //
 //   npm ci && npm run build:examples
@@ -8,9 +8,9 @@ import Meadow from "meadow-node";
 
 const client = new Meadow();
 
-// Every running sandbox, fetching pages of 50 as needed.
-for await (const sandbox of client.sandboxes.list({ status: "running", limit: 50 })) {
-  console.log(sandbox.id, sandbox.name ?? "", sandbox.provider);
+// Every running machine, fetching pages of 50 as needed.
+for await (const machine of client.machines.list({ status: "running", limit: 50 })) {
+  console.log(machine.id, machine.name ?? "", machine.provider);
 }
 
 // One page at a time.

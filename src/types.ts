@@ -11,59 +11,59 @@ type Query<O extends keyof operations> = NonNullable<operations[O]["parameters"]
 
 export type { components, operations, paths } from "./generated/schema.js";
 
-/** A sandbox as the API returns it. `Sandbox` is this plus methods. */
-export type SandboxData = Schemas["Sandbox"];
+/** A machine as the API returns it. `Machine` is this plus methods. */
+export type MachineData = Schemas["Machine"];
 /**
- * Where a sandbox is in its life: `creating`, `running`, `paused`,
+ * Where a machine is in its life: `creating`, `running`, `paused`,
  * `terminating`, `terminated` or `failed`. The API can add a status, so code
  * that branches on it should handle one it does not know.
  */
-export type SandboxStatus = Schemas["SandboxStatus"];
-/** The body of `sandboxes.create` and `sandboxes.previewRoute`. `count` belongs to `sandboxes.createBatch`. */
-export type SandboxCreate = Omit<Schemas["SandboxCreate"], "count">;
-/** The body of `sandboxes.createBatch`: the body of `create` plus `count`, from 1 to 20. */
-export type SandboxBatchCreate = SandboxCreate & { count: number };
-/** The answer to a create with `count` above 1: one entry per copy, each with its `sandbox` or its `error`. */
-export type SandboxBatch = Schemas["SandboxBatch"];
-/** One copy of a batch create: its `index`, and its `sandbox` or the `error` that stopped it. */
-export type SandboxBatchItem = Schemas["SandboxBatchItem"];
-/** The body of `sandboxes.snapshot`: `memory`, `end_sandbox`, `name` and `ttl_seconds`. */
+export type MachineStatus = Schemas["MachineStatus"];
+/** The body of `machines.create` and `machines.previewRoute`. `count` belongs to `machines.createBatch`. */
+export type MachineCreate = Omit<Schemas["MachineCreate"], "count">;
+/** The body of `machines.createBatch`: the body of `create` plus `count`, from 1 to 20. */
+export type MachineBatchCreate = MachineCreate & { count: number };
+/** The answer to a create with `count` above 1: one entry per copy, each with its `machine` or its `error`. */
+export type MachineBatch = Schemas["MachineBatch"];
+/** One copy of a batch create: its `index`, and its `machine` or the `error` that stopped it. */
+export type MachineBatchItem = Schemas["MachineBatchItem"];
+/** The body of `machines.snapshot`: `memory`, `end_machine`, `name` and `ttl_seconds`. */
 export type SnapshotCreate = Schemas["SnapshotCreate"];
-/** A saved copy of a sandbox's files, and on Modal or E2B also its memory. */
+/** A saved copy of a machine's files, and on Modal or E2B also its memory. */
 export type Snapshot = Schemas["Snapshot"];
-/** Named storage that outlives a sandbox. */
+/** Named storage that outlives a machine. */
 export type Volume = Schemas["Volume"];
 /** The body of `volumes.create`: its `name`. */
 export type VolumeCreate = Schemas["VolumeCreate"];
-/** A volume to mount on a sandbox create: its `id`, the `path` and `read_only`. */
+/** A volume to mount on a machine create: its `id`, the `path` and `read_only`. */
 export type VolumeMount = Schemas["VolumeMount"];
 /** The page size and cursor of `volumes.list`. */
 export type VolumeListParams = Query<"listVolumes">;
 /** The filters of `snapshots.list`. */
 export type SnapshotListParams = Query<"listSnapshots">;
-/** A short-lived link to watch, and unless `view_only` use, a sandbox's desktop live. `url` and `websocket_url` are bearer credentials and do not print. */
+/** A short-lived link to watch, and unless `view_only` use, a machine's desktop live. `url` and `websocket_url` are bearer credentials and do not print. */
 export type DesktopStream = Schemas["DesktopStream"];
-/** The options of `sandboxes.getDesktopStream`: `ttl_seconds` (60 to 14400, default 900) and `view_only`. */
+/** The options of `machines.getDesktopStream`: `ttl_seconds` (60 to 14400, default 900) and `view_only`. */
 export type DesktopStreamParams = Query<"getDesktopStream">;
-/** The data a sandbox sent and received, and its egress cap when one was reached. */
-export type SandboxNetworkUsage = Schemas["SandboxNetworkUsage"];
-/** The egress cap a sandbox reached: `limit_gb`, `reached_at` and `action`. */
-export type SandboxEgressCap = Schemas["SandboxEgressCap"];
-/** The current paid window of an always-on sandbox. */
-export type SandboxAlwaysOnWindow = Schemas["SandboxAlwaysOnWindow"];
+/** The data a machine sent and received, and its egress cap when one was reached. */
+export type MachineNetworkUsage = Schemas["MachineNetworkUsage"];
+/** The egress cap a machine reached: `limit_gb`, `reached_at` and `action`. */
+export type MachineEgressCap = Schemas["MachineEgressCap"];
+/** The current paid window of an always-on machine. */
+export type MachineAlwaysOnWindow = Schemas["MachineAlwaysOnWindow"];
 /** A provider's egress list price: `status`, `usd_per_gib`, `free_allowance`, `source` and `checked_on`. */
 export type ProviderEgressPrice = Schemas["ProviderEgressPrice"];
-/** One input for a sandbox's desktop: a click, a drag, a scroll, text or a key press. */
+/** One input for a machine's desktop: a click, a drag, a scroll, text or a key press. */
 export type DesktopInput = Schemas["DesktopInput"];
-/** A sandbox provider and the ways it can run a sandbox. */
+/** A machine provider and the ways it can run a machine. */
 export type Provider = Schemas["Provider"];
-/** One way a provider can run a sandbox: its isolation, operating systems, GPU types and capabilities. */
+/** One way a provider can run a machine: its isolation, operating systems, GPU types and capabilities. */
 export type ProviderConfiguration = Schemas["ProviderConfiguration"];
 /** A capability name and what it means. */
 export type CapabilityInfo = Schemas["CapabilityInfo"];
-/** `providers.list()`: every sandbox provider, and the meaning of each capability name. */
+/** `providers.list()`: every machine provider, and the meaning of each capability name. */
 export type ProviderList = Schemas["ProviderList"];
-/** An agent a sandbox can be signed in to: `codex` or `claude-code`. */
+/** An agent a machine can be signed in to: `codex` or `claude-code`. */
 export type Agent = Schemas["Agent"];
 /** A stored agent sign-in, without the sign-in itself. */
 export type AgentCredential = Schemas["AgentCredential"];
@@ -78,25 +78,25 @@ export type ModalEnvironment = Schemas["ModalEnvironment"];
 export type ModalEnvironmentsRequest = Schemas["ModalEnvironmentsRequest"];
 /** One image that already exists at a provider, for `images.register`. */
 export type ImageRegistration = Schemas["ImageRegistration"];
-/** The body of `sandboxes.update`: new network rules. */
-export type SandboxUpdate = Schemas["SandboxUpdate"];
-/** What a sandbox may reach on the network. */
+/** The body of `machines.update`: new network rules. */
+export type MachineUpdate = Schemas["MachineUpdate"];
+/** What a machine may reach on the network. */
 export type NetworkRules = Schemas["NetworkRules"];
-/** A sandbox's CPU, memory, disk and GPU. */
+/** A machine's CPU, memory, disk and GPU. */
 export type Resources = Schemas["Resources"];
-/** How a sandbox create picks its provider: `order`, `only`, `ignore`, `options` and more. */
-export type SandboxRouting = Schemas["SandboxRouting"];
-/** What a sandbox has cost so far. */
-export type SandboxCost = Schemas["SandboxCost"];
+/** How a machine create picks its provider: `order`, `only`, `ignore`, `options` and more. */
+export type MachineRouting = Schemas["MachineRouting"];
+/** What a machine has cost so far. */
+export type MachineCost = Schemas["MachineCost"];
 /** The body of a command run: the command and its options. */
 export type ExecRequest = Schemas["ExecRequest"];
 /** The result of a blocking command: `exit_code`, `stdout`, `stderr` and `timed_out`. */
 export type ExecResult = Schemas["ExecResult"];
 /** A background command: its `id`, `status` and the output read so far. */
 export type Exec = Schemas["Exec"];
-/** The public address of a sandbox port, from `sandboxes.getPortAccess`. */
+/** The public address of a machine port, from `machines.getPortAccess`. */
 export type PortAccess = Schemas["PortAccess"];
-/** SSH access to a sandbox, from `sandboxes.createSSHAccess`. */
+/** SSH access to a machine, from `machines.createSSHAccess`. */
 export type SSHAccess = Schemas["SshAccess"];
 /** An image built from a Dockerfile. */
 export type Image = Schemas["Image"];
@@ -151,8 +151,8 @@ export type UsageRequest = Schemas["UsageRequest"];
 export type Generation = Schemas["Generation"];
 /** How model calls pick a provider: order, fallbacks, `sort` and `max_price`. A project sets it in `routing.models`. */
 export type ModelRouting = Schemas["ModelRouting"];
-/** A webhook event about a sandbox, such as `sandbox.running` or `sandbox.failed`. */
-export type SandboxEvent = Schemas["SandboxEvent"];
+/** A webhook event about a machine, such as `machine.running` or `machine.failed`. */
+export type MachineEvent = Schemas["MachineEvent"];
 /** A spending limit and its spend in the current window. */
 export type Budget = Schemas["Budget"];
 /** The body of `budgets.set` and `budgets.setProject`. */
@@ -163,8 +163,8 @@ export type BudgetEvent = Schemas["BudgetEvent"];
 export type AuditLog = Schemas["AuditLog"];
 /** The body of `keys.rotate`. */
 export type KeyRotate = Schemas["KeyRotate"];
-/** Where a sandbox create would go, from `sandboxes.previewRoute`. */
-export type SandboxRoute = Schemas["SandboxRoute"];
+/** Where a machine create would go, from `machines.previewRoute`. */
+export type MachineRoute = Schemas["MachineRoute"];
 /** The list prices, from `usage.getPricing`. */
 export type PricingTable = Schemas["PricingTable"];
 /** How long records are kept, from `usage.getRetention`. */
@@ -185,7 +185,7 @@ export type InviteCreate = Schemas["InviteCreate"];
 export type InviteLink = Schemas["InviteLink"];
 /** An invite the signed-in person can accept, listed by `me.get`. */
 export type OpenInvite = Schemas["OpenInvite"];
-/** `me.get()`: the signed-in person. Named like `SandboxData`, since `Me` is the resource class. */
+/** `me.get()`: the signed-in person. Named like `MachineData`, since `Me` is the resource class. */
 export type CurrentUser = Schemas["Me"];
 /** A person's membership of an account, with their role. */
 export type Membership = Schemas["Membership"];
@@ -202,8 +202,53 @@ export type CreatedKey = operations["createKey"]["responses"][201]["content"]["a
 /** `keys.rotate`: the key with its new `secret`, shown once. */
 export type RotatedKey = operations["rotateKey"]["responses"][200]["content"]["application/json"];
 
-/** The filters of `sandboxes.list`. */
-export type SandboxListParams = Query<"listSandboxes">;
+/** The body of `machines.attachAgentSignIn`: the `agent`, the stored `sign_in` name, and `replace`. */
+export type AttachAgentSignIn = Schemas["AttachMachineAgentSignInRequest"];
+/** One coding agent a machine create signs in, in `agents`: its `agent` and the stored `sign_in` name. */
+export type MachineAgentSpec = Schemas["MachineAgentSpec"];
+/** The body of `machines.fork`: `count` (1 to 20), `name`, `labels`, `volumes` and `resources`. */
+export type MachineForkCreate = Schemas["MachineForkCreate"];
+/** `POST /v1/machines/{machine_id}/fork`: the body, plus `wait` and `wait_timeout_seconds`. */
+export type MachineForkParams = MachineForkCreate & Query<"forkMachine">;
+/** One page of a machine's provider log. */
+export type MachineLogPage = Schemas["MachineLogPage"];
+/** One line of a machine's provider log. */
+export type MachineLogEntry = Schemas["MachineLogEntry"];
+/** The filters of `machines.logs`: `stream`, `level`, `search`, `direction`, `tail`, `limit` and `cursor`. */
+export type MachineLogParams = Query<"getMachineLogs">;
+/** A machine's CPU, memory and disk use, from `machines.metrics`. */
+export type MachineMetrics = Schemas["MachineMetrics"];
+/** The time range of `machines.metrics`: `start` and `end`. */
+export type MachineMetricsParams = Query<"getMachineMetrics">;
+/** The options of `machines.publishPort`: `ttl_seconds` and `cors_origins`. The SDK sends `public: true`. */
+export type PortPublish = Omit<Schemas["PortPublishRequest"], "public">;
+/** A file, directory or link in a machine, from `machines.statFile` and `machines.listFiles`. */
+export type FileEntry = Schemas["FileEntry"];
+/** The page size and cursor of `machines.listFiles`. */
+export type FileListParams = Omit<Query<"listFiles">, "path">;
+/** The options of `machines.deleteFile`: `recursive`. */
+export type FileDeleteParams = Omit<Query<"deleteFile">, "path">;
+/** The options of `machines.moveFile`: `overwrite`. */
+export type FileMoveParams = Omit<Query<"moveFile">, "path" | "to">;
+/** The body of `machines.runCode`: `language`, `code`, `context_id` or `new_context`, `cwd` and `timeout_seconds`. */
+export type CodeRun = Omit<Schemas["CodeRunRequest"], "stream">;
+/** The result of `machines.runCode`. `stdout` and `stderr` print as their length. */
+export type CodeRunResult = Schemas["CodeRunResult"];
+/** The body of `machines.desktopActions`: up to 20 `actions`, and the screenshot options. */
+export type DesktopActions = Schemas["DesktopActionsRequest"];
+/** The result of `machines.desktopActions`. `screenshot_base64` prints as its length. */
+export type DesktopActionsResult = Schemas["DesktopActionsResult"];
+/** A private network for machines on one provider, with its live members. */
+export type MachineNetwork = Schemas["MachineNetwork"];
+/** The body of `networks.create`. */
+export type MachineNetworkCreate = Schemas["MachineNetworkCreate"];
+/** A stored egress secret, without its value. */
+export type EgressSecret = Schemas["EgressSecret"];
+/** The body of `egressSecrets.set`: the `value`, its `header` or `json_field`, and the `hosts` it may go to. */
+export type EgressSecretPut = Schemas["EgressSecretPut"];
+
+/** The filters of `machines.list`. */
+export type MachineListParams = Query<"listMachines">;
 /** The filters of `images.list`. */
 export type ImageListParams = Query<"listImages">;
 /** The filters of `keys.list`. */
@@ -212,16 +257,16 @@ export type KeyListParams = Query<"listKeys">;
 export type UsageParams = Query<"getUsage">;
 /** The filters of `usage.listRequests`. */
 export type UsageRequestListParams = Query<"listUsageRequests">;
-/** The offsets and the wait of `sandboxes.getExec`. */
+/** The offsets and the wait of `machines.getExec`. */
 export type ExecGetParams = Query<"getExec">;
 /** The filters of `auditLogs.list`. */
 export type AuditLogListParams = Query<"listAuditLogs">;
 
-/** `POST /v1/sandboxes`: the body, plus `wait` and `wait_timeout_seconds`. */
-export type SandboxCreateParams = SandboxCreate & Query<"createSandbox">;
-/** `POST /v1/sandboxes` with `count`: the body, `count`, plus `wait` and `wait_timeout_seconds`. */
-export type SandboxBatchCreateParams = SandboxBatchCreate & Query<"createSandbox">;
-/** `POST /v1/sandboxes/{sandbox_id}/snapshot`: the body, plus `wait` and `wait_timeout_seconds`. */
+/** `POST /v1/machines`: the body, plus `wait` and `wait_timeout_seconds`. */
+export type MachineCreateParams = MachineCreate & Query<"createMachine">;
+/** `POST /v1/machines` with `count`: the body, `count`, plus `wait` and `wait_timeout_seconds`. */
+export type MachineBatchCreateParams = MachineBatchCreate & Query<"createMachine">;
+/** `POST /v1/machines/{machine_id}/snapshot`: the body, plus `wait` and `wait_timeout_seconds`. */
 export type SnapshotCreateParams = SnapshotCreate & Query<"createSnapshot">;
 /** `POST /v1/images` with a Dockerfile: the body, plus `wait` and `wait_timeout_seconds`. */
 export type ImageCreateParams = Omit<ImageCreate, "builds"> & Query<"createImage">;

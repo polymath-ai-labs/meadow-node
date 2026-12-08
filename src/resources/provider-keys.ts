@@ -89,7 +89,7 @@ export class ProviderKeys {
    * @param provider - The provider.
    * @throws {NotFoundError} When the provider has no stored key.
    * @throws {ConflictError} With `code` `provider_key_in_use` when a `daytona`
-   *   or `modal` key still has sandboxes starting, running or stopping on it.
+   *   or `modal` key still has machines starting, running or stopping on it.
    *   Disable it with `updateKey` instead, and delete it once they have ended.
    */
   async delete(provider: ProviderSlug, options: RequestOptions = {}): Promise<void> {
@@ -175,7 +175,7 @@ export class ProviderKeys {
    * @param provider - The provider.
    * @param name - The key's name.
    * @throws {ConflictError} With `code` `provider_key_in_use` when a `daytona`
-   *   or `modal` key still has sandboxes starting, running or stopping on it.
+   *   or `modal` key still has machines starting, running or stopping on it.
    *   Disable it with `updateKey` instead, and delete it once they have ended.
    */
   async deleteKey(provider: ProviderSlug, name: string, options: RequestOptions = {}): Promise<void> {
@@ -209,7 +209,7 @@ export class ProviderKeys {
    * the `environment` of a `modal` key before you store it. Meadow stores
    * nothing and logs neither field. `default` marks the workspace's default
    * environment, and `role` is the token's role there (`contributor` can
-   * create sandboxes).
+   * create machines).
    *
    * @param body - The Modal token: `token_id` and `token_secret`.
    * @returns The environments in Modal's order, in one page.

@@ -164,10 +164,10 @@ describe("header rule", () => {
     assert.equal(seen[1]!.headers.get("idempotency-key"), "raw-key-2");
   });
 
-  it("an Idempotency-Key header makes a session's sandbox create safe to retry", async () => {
-    const { fetch, seen } = scripted(reply(500, { error: { type: "api_error", message: "boom" } }, { "retry-after": "0" }), reply(201, { id: "sbx_0000000000000000000000a1", status: "creating" }));
+  it("an Idempotency-Key header makes a session's machine create safe to retry", async () => {
+    const { fetch, seen } = scripted(reply(500, { error: { type: "api_error", message: "boom" } }, { "retry-after": "0" }), reply(201, { id: "mch_0000000000000000000000a1", status: "creating" }));
     const session = new Meadow({ sessionToken: "session-token-placeholder-000", baseURL: "https://meadow.test", fetch });
-    await session.sandboxes.create({ image: "python:3.12-slim" }, { headers: { "Idempotency-Key": "raw-key" } });
+    await session.machines.create({ image: "python:3.12-slim" }, { headers: { "Idempotency-Key": "raw-key" } });
     assert.equal(seen.length, 2);
     assert.equal(seen[1]!.headers.get("idempotency-key"), "raw-key");
   });

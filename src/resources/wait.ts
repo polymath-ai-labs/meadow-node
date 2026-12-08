@@ -2,7 +2,7 @@ import { type Core, type RequestOptions, checkTimeout } from "../core.js";
 import { APITimeoutError, type TimeoutOption } from "../errors.js";
 import { sleep } from "../retry.js";
 
-/** Options of `sandboxes.waitRunning` and `snapshots.waitReady`. */
+/** Options of `machines.waitRunning` and `snapshots.waitReady`. */
 export interface WaitOptions {
   /** Milliseconds to wait in total before giving up. From 1 to 2147483647. The method names its default. */
   timeout?: number;

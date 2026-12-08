@@ -10,17 +10,17 @@ describe("status error text", () => {
   const cases: { status: number; body: unknown; headers: Record<string, string>; message: string; text: string }[] = [
     {
       status: 404,
-      body: { error: { type: "not_found", code: "sandbox_not_found", message: "no such sandbox" }, request_id: "req_123" },
+      body: { error: { type: "not_found", code: "machine_not_found", message: "no such machine" }, request_id: "req_123" },
       headers: {},
-      message: "no such sandbox",
-      text: "404 sandbox_not_found: no such sandbox (request_id: req_123)",
+      message: "no such machine",
+      text: "404 machine_not_found: no such machine (request_id: req_123)",
     },
     {
       status: 409,
-      body: { error: { type: "conflict", message: "sandbox is not running" } },
+      body: { error: { type: "conflict", message: "machine is not running" } },
       headers: { "x-request-id": "req_9" },
-      message: "sandbox is not running",
-      text: "409: sandbox is not running (request_id: req_9)",
+      message: "machine is not running",
+      text: "409: machine is not running (request_id: req_9)",
     },
     {
       status: 500,
@@ -65,11 +65,11 @@ describe("one name per operation", () => {
   it("has one name per operation, with no alias such as createSsh, retrieve or current", () => {
     const c = client(async () => reply(200, {}));
     const has = (o: object, name: string) => typeof (o as Record<string, unknown>)[name] === "function";
-    assert.ok(has(c.sandboxes, "update"));
-    assert.ok(has(c.sandboxes, "createSSHAccess"));
-    assert.ok(!has(c.sandboxes, "createSsh"));
-    assert.ok(!has(c.sandboxes, "retrieve"));
-    assert.ok(has(c.sandboxes, "waitRunning"));
+    assert.ok(has(c.machines, "update"));
+    assert.ok(has(c.machines, "createSSHAccess"));
+    assert.ok(!has(c.machines, "createSsh"));
+    assert.ok(!has(c.machines, "retrieve"));
+    assert.ok(has(c.machines, "waitRunning"));
     assert.ok(has(c.images, "createBuildContext"));
     assert.ok(!has(c.images, "uploadBuildContext"));
     assert.ok(has(c.keys, "getCurrent"));
@@ -81,9 +81,9 @@ describe("one name per operation", () => {
     const c = client(async () => reply(200, {}));
     const has = (o: object, name: string) => typeof (o as Record<string, unknown>)[name] === "function";
     const renamed: [object, string, string][] = [
-      [c.sandboxes, "getPortAccess", "getPort"],
-      [c.sandboxes, "previewRoute", "route"],
-      [c.sandboxes, "createSSHAccess", "createSshAccess"],
+      [c.machines, "getPortAccess", "getPort"],
+      [c.machines, "previewRoute", "route"],
+      [c.machines, "createSSHAccess", "createSshAccess"],
       [c.budgets, "set", "put"],
       [c.budgets, "setProject", "putProject"],
       [c.me, "setPreferences", "putPreferences"],
@@ -98,7 +98,7 @@ describe("one name per operation", () => {
   it("names no method put: a write that replaces a resource is set", () => {
     const c = client(async () => reply(200, {})) as unknown as Record<string, object>;
     const groups = Object.entries(c).filter(([, resource]) => typeof resource === "object" && resource !== null);
-    assert.equal(groups.length, 16);
+    assert.equal(groups.length, 18);
     // The one exception: agentCredentials.put, the name the Python and Go
     // SDKs use for the same call (agent_credentials.put, AgentCredentials.Put).
     const sharedPut: Record<string, string[]> = { agentCredentials: ["put"] };
@@ -132,7 +132,7 @@ describe("streamed command events", () => {
   it("use the API's field names: event and data, then exit_code and timed_out", async () => {
     const text = 'event: stdout\ndata: "hi\\n"\n\nevent: exit\ndata: {"exit_code":0}\n\n';
     const { fetch } = scripted(new Response(text, { status: 200, headers: { "content-type": "text/event-stream", "x-request-id": "req_stream" } }));
-    const stream = await client(fetch).sandboxes.execStream("sbx_0000000000000000000000a1", "echo hi");
+    const stream = await client(fetch).machines.execStream("mch_0000000000000000000000a1", "echo hi");
     assert.equal(stream._request_id, "req_stream");
     assert.equal("requestID" in stream, false);
     const events: ExecEvent[] = [];

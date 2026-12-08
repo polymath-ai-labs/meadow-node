@@ -4,7 +4,7 @@
  * Node.js's `fetch` stops waiting for response headers after 300 seconds,
  * and for the next body chunk after 300 seconds. Some calls wait longer on
  * purpose: `images.create({ wait: true })` (630 seconds by default), `exec`
- * with a long `timeout_seconds`, a sandbox create with a long wait.
+ * with a long `timeout_seconds`, a machine create with a long wait.
  *
  * Each request goes through the runtime's global dispatcher, the one
  * `setGlobalDispatcher` installs, such as a `ProxyAgent`, so proxies, TLS

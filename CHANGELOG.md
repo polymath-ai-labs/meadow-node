@@ -4,6 +4,29 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+Generated from the Meadow API spec at commit `066adac9f9da180a14254d11c8923a0e2bb4aeb5`.
+
+### Changed
+
+- The API renamed sandboxes to machines, and this release follows it with no aliases. `client.sandboxes` is `client.machines`, `Sandbox` is `Machine`, `Sandboxes` is `Machines`, `SandboxFailedError` is `MachineFailedError` (with `machineId` and `startedMachineIds`), and `SandboxData` is `MachineData`. Every other `Sandbox*` type is now `Machine*`. Calls go to `/v1/machines`, and ids start with `mch_`.
+- Fields follow the API: `provider_machine_id`, `end_machine` on a snapshot, `machine_id` on `snapshots.list`, and `max_machines` and `max_always_on_machines` on keys and projects.
+
+### Added
+
+- On `client.machines` and on a `Machine`: `attachAgentSignIn`, `fork`, `recover`, `logs`, `metrics`, `reloadVolumes`, `publishPort`, `unpublishPort`, `revokeSSHAccess`, `listFiles`, `statFile`, `deleteFile`, `moveFile`, `makeDirectory`, `runCode` and `desktopActions`.
+- `create` takes `agents`, one to three coding agents (`codex`, `claude-code`, `antigravity`) signed in side by side.
+- `client.networks` (`create`, `list`, `get`, `delete`) for private networks, and `private_network_id` on `create`.
+- `client.egressSecrets` (`list`, `set`, `delete`), and `egress_secrets` on `create`.
+- `model_limit` and `machine_limit` on `keys.create` and `keys.update`: separate spend caps for model calls and for machines, inside `limit`.
+- `ProviderSlug` names all 44 providers: 29 model providers and 18 machine providers, with `munito`, `sail` and `openrelay` in both.
+- New fields on a machine: `object`, `agents`, `paused_delete_at`, `provider_secrets`, `bucket_mounts`, `workload_identity`, `sidecars`, `mcp_servers` and `persistent_storage`.
+
+### Not yet wrapped
+
+- The API also has sidecars, desktop recordings and accessibility calls, code contexts, file search, bulk and link calls, snapshot mounts, MCP secrets, provider templates, StarSling tools, E2B webhooks, playground keys and health checks. `test/coverage.test.ts` lists each one. The types for all of them are in `components` and `operations`.
+
 ## [0.2.0] - 2026-12-04
 
 Generated from the Meadow API spec at commit `530b30529136a925a8bd489a0a44d28ffaf57547`.

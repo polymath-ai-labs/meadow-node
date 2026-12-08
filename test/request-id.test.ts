@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { describe, it } from "node:test";
 import { client, json, reply, scripted } from "./helpers.js";
 
-const running = json("sandbox-running.json") as Record<string, unknown>;
+const running = json("machine-running.json") as Record<string, unknown>;
 const ID = { "x-request-id": "req_0000000000000000000000r1" };
 
 describe("request id on a successful call", () => {
@@ -29,19 +29,19 @@ describe("request id on a successful call", () => {
     assert.equal(key._request_id, null);
   });
 
-  it("is on a Sandbox and follows refresh and waitRunning", async () => {
+  it("is on a Machine and follows refresh and waitRunning", async () => {
     const { fetch } = scripted(
       reply(202, { ...running, status: "creating" }, ID),
       reply(200, running, { "x-request-id": "req_0000000000000000000000r2" }),
       reply(200, running, { "x-request-id": "req_0000000000000000000000r3" }),
     );
-    const sandbox = await client(fetch).sandboxes.create({ image: "python:3.12-slim" });
-    assert.equal(sandbox._request_id, "req_0000000000000000000000r1");
-    await sandbox.refresh();
-    assert.equal(sandbox._request_id, "req_0000000000000000000000r2");
-    await sandbox.waitRunning({ interval: 1 });
-    assert.equal(sandbox._request_id, "req_0000000000000000000000r3");
-    assert.deepEqual(sandbox.toJSON(), running);
+    const machine = await client(fetch).machines.create({ image: "python:3.12-slim" });
+    assert.equal(machine._request_id, "req_0000000000000000000000r1");
+    await machine.refresh();
+    assert.equal(machine._request_id, "req_0000000000000000000000r2");
+    await machine.waitRunning({ interval: 1 });
+    assert.equal(machine._request_id, "req_0000000000000000000000r3");
+    assert.deepEqual(machine.toJSON(), running);
   });
 
   it("is on each list page and on a command result", async () => {
@@ -50,7 +50,7 @@ describe("request id on a successful call", () => {
       reply(200, json("exec-result.json"), { "x-request-id": "req_0000000000000000000000r2" }),
     );
     const c = client(fetch);
-    const page = await c.sandboxes.list();
+    const page = await c.machines.list();
     assert.equal(page._request_id, "req_0000000000000000000000r1");
     // An item of a page carries no id of its own: the page has it.
     assert.equal(page.data[0]!._request_id, null);

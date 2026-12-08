@@ -3,18 +3,18 @@ import { describe, it } from "node:test";
 import { CursorPage } from "../src/index.js";
 import { client, json, reply, scripted } from "./helpers.js";
 
-const sandbox = json("sandbox-running.json") as Record<string, unknown>;
+const machine = json("machine-running.json") as Record<string, unknown>;
 
 function page(ids: string[], next: string | null) {
-  return reply(200, { object: "list", data: ids.map((id) => ({ ...sandbox, id })), has_more: next !== null, next_cursor: next });
+  return reply(200, { object: "list", data: ids.map((id) => ({ ...machine, id })), has_more: next !== null, next_cursor: next });
 }
 
 describe("pagination", () => {
   it("iterates every item across pages", async () => {
-    const { fetch, seen } = scripted(page(["sbx_0000000000000000000000a1", "sbx_0000000000000000000000a2"], "cursor_0000000000000001"), page(["sbx_0000000000000000000000a3"], null));
+    const { fetch, seen } = scripted(page(["mch_0000000000000000000000a1", "mch_0000000000000000000000a2"], "cursor_0000000000000001"), page(["mch_0000000000000000000000a3"], null));
     const ids: string[] = [];
-    for await (const s of client(fetch).sandboxes.list({ limit: 2, status: "running" })) ids.push(s.id);
-    assert.deepEqual(ids, ["sbx_0000000000000000000000a1", "sbx_0000000000000000000000a2", "sbx_0000000000000000000000a3"]);
+    for await (const s of client(fetch).machines.list({ limit: 2, status: "running" })) ids.push(s.id);
+    assert.deepEqual(ids, ["mch_0000000000000000000000a1", "mch_0000000000000000000000a2", "mch_0000000000000000000000a3"]);
     assert.equal(seen[0]!.url.searchParams.get("limit"), "2");
     assert.equal(seen[0]!.url.searchParams.get("status"), "running");
     assert.equal(seen[0]!.url.searchParams.get("cursor"), null);
@@ -23,8 +23,8 @@ describe("pagination", () => {
   });
 
   it("exposes one page when awaited", async () => {
-    const { fetch, seen } = scripted(page(["sbx_0000000000000000000000a1"], "cursor_0000000000000001"), page(["sbx_0000000000000000000000a2"], null));
-    const first = await client(fetch).sandboxes.list();
+    const { fetch, seen } = scripted(page(["mch_0000000000000000000000a1"], "cursor_0000000000000001"), page(["mch_0000000000000000000000a2"], null));
+    const first = await client(fetch).machines.list();
     assert.ok(first instanceof CursorPage);
     assert.equal(first.data.length, 1);
     assert.equal(first.has_more, true);

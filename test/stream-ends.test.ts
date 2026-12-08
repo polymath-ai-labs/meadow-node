@@ -14,7 +14,7 @@ async function collect(stream: AsyncIterable<ExecEvent>): Promise<ExecEvent[]> {
 
 async function run(text: string): Promise<unknown> {
   const { fetch } = scripted(new Response(text, { status: 200 }));
-  const stream = await client(fetch).sandboxes.execStream("sbx_0000000000000000000000a1", "x");
+  const stream = await client(fetch).machines.execStream("mch_0000000000000000000000a1", "x");
   return collect(stream).catch((e: unknown) => e);
 }
 
@@ -71,7 +71,7 @@ describe("a blocked body read ends on cancel", () => {
     const server = await stalled();
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url });
-      const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "x");
+      const stream = await c.machines.execStream("mch_0000000000000000000000a1", "x");
       const seen: string[] = [];
       const done = (async () => {
         for await (const event of stream) seen.push(event.event);
@@ -92,7 +92,7 @@ describe("a blocked body read ends on cancel", () => {
     const server = await stalled();
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url });
-      const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "x");
+      const stream = await c.machines.execStream("mch_0000000000000000000000a1", "x");
       const started = Date.now();
       for await (const event of stream) {
         assert.equal(event.event, "stdout");
@@ -110,7 +110,7 @@ describe("a blocked body read ends on cancel", () => {
     try {
       const c = new Meadow({ apiKey: KEY, baseURL: server.url });
       const controller = new AbortController();
-      const stream = await c.sandboxes.execStream("sbx_0000000000000000000000a1", "x", {}, { signal: controller.signal });
+      const stream = await c.machines.execStream("mch_0000000000000000000000a1", "x", {}, { signal: controller.signal });
       const seen: string[] = [];
       const done = (async () => {
         for await (const event of stream) seen.push(event.event);

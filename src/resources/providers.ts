@@ -3,7 +3,7 @@ import { pathId } from "../ids.js";
 import type { Provider, ProviderList } from "../types.js";
 
 /**
- * `/v1/providers`: the sandbox providers, the ways each can run a sandbox
+ * `/v1/providers`: the machine providers, the ways each can run a machine
  * (`configurations`), and whether the project has a usable key for each
  * (`access`). Reach it as `client.providers`. Every call is safe to repeat.
  */
@@ -16,8 +16,8 @@ export class Providers {
   }
 
   /**
-   * Lists every sandbox provider, and the meaning of each capability name.
-   * Send capability names as `capabilities` on `sandboxes.create` to keep
+   * Lists every machine provider, and the meaning of each capability name.
+   * Send capability names as `capabilities` on `machines.create` to keep
    * only the providers that have them.
    *
    * @returns `providers`, each with its `configurations` and `access`, and `capabilities`.
@@ -34,10 +34,10 @@ export class Providers {
   }
 
   /**
-   * Reads one sandbox provider.
+   * Reads one machine provider.
    *
    * @param provider - The provider, such as `"daytona"`, `"modal"` or `"e2b"`.
-   * @throws {NotFoundError} When the name is not a sandbox provider.
+   * @throws {NotFoundError} When the name is not a machine provider.
    */
   async get(provider: string, options: RequestOptions = {}): Promise<WithRequestID<Provider>> {
     const { data } = await this.#core.api.GET("/v1/providers/{provider}", {

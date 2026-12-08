@@ -19,7 +19,7 @@ const NOT_READY_STATUSES: ReadonlySet<string> = new Set(["failed", "deleting", "
 
 /**
  * `/v1/snapshots`: the snapshots of the project. Take one with
- * `client.sandboxes.snapshot`, and start sandboxes from it with
+ * `client.machines.snapshot`, and start machines from it with
  * `snapshot_id`. Reach it as `client.snapshots`.
  *
  * Every method that takes an id throws `MeadowError` before it sends
@@ -37,7 +37,7 @@ export class Snapshots {
   /**
    * Lists the project's snapshots, newest first.
    *
-   * @param params - `sandbox_id` keeps the snapshots of one sandbox, plus `limit` and `cursor`.
+   * @param params - `machine_id` keeps the snapshots of one machine, plus `limit` and `cursor`.
    * @returns Await it for one page, or iterate it with `for await` for every snapshot.
    */
   list(params: SnapshotListParams = {}, options: RequestOptions = {}): PagePromise<Snapshot> {
@@ -65,7 +65,7 @@ export class Snapshots {
   }
 
   /**
-   * Deletes a snapshot at its provider. Sandboxes started from it keep
+   * Deletes a snapshot at its provider. Machines started from it keep
    * running. Safe to repeat.
    *
    * @param snapshotId - The snapshot's `id`.
@@ -84,7 +84,7 @@ export class Snapshots {
 
   /**
    * Polls until the snapshot is `ready`. `timeout` bounds the whole wait, as
-   * in `sandboxes.waitRunning`. `creating` and any status this SDK does not
+   * in `machines.waitRunning`. `creating` and any status this SDK does not
    * know poll again, since the API can add statuses.
    *
    * @param snapshotId - The snapshot's `id`.
@@ -99,7 +99,7 @@ export class Snapshots {
    *
    * @example
    * ```ts
-   * const snapshot = await client.sandboxes.snapshot(sandboxId);
+   * const snapshot = await client.machines.snapshot(machineId);
    * const ready = await client.snapshots.waitReady(snapshot.id, { timeout: 120_000 });
    * console.log(ready.status);
    * ```

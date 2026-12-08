@@ -9,19 +9,19 @@ import { quickstart } from "./live/quickstart.js";
 /**
  * Every `ts` code block in README.md type checks against the SDK's source,
  * with the repository's tsconfig.json. A block may use these names without
- * defining them, as the README's prose does: `client`, `sandbox`,
- * `sandboxId` and `sessionToken`. A block that defines one of them shadows
+ * defining them, as the README's prose does: `client`, `machine`,
+ * `machineId` and `sessionToken`. A block that defines one of them shadows
  * the shared one.
  */
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const README = readFileSync(join(ROOT, "README.md"), "utf8");
 const SNIPPETS_DIR = join(ROOT, "dist-test", "readme-snippets");
 
-const SHARED_NAMES = `import type { Meadow, Sandbox } from "meadow-node";
+const SHARED_NAMES = `import type { Meadow, Machine } from "meadow-node";
 declare global {
   const client: Meadow;
-  const sandbox: Sandbox;
-  const sandboxId: string;
+  const machine: Machine;
+  const machineId: string;
   const sessionToken: string;
 }
 export {};
@@ -79,15 +79,15 @@ describe("README", () => {
   });
 
   it("reports a block that does not type check, with its README line", { timeout: 120_000 }, () => {
-    const errors = typeErrors([{ line: 7, code: 'import Meadow from "meadow-node";\nawait new Meadow().sandboxes.nope();\n' }]);
+    const errors = typeErrors([{ line: 7, code: 'import Meadow from "meadow-node";\nawait new Meadow().machines.nope();\n' }]);
     assert.equal(errors.length, 1);
     assert.match(errors[0]!, /^README\.md:8: Property 'nope' does not exist/);
   });
 
   it("has the quickstart the live contract test runs", () => {
     const code = quickstart(README);
-    // The contract test swaps the sandbox name and the import, and expects both lines of output.
-    for (const needed of ['"my-first-sandbox"', 'from "meadow-node"', "hello from the sandbox", "hello from my machine", "await using"]) {
+    // The contract test swaps the machine name and the import, and expects both lines of output.
+    for (const needed of ['"my-first-machine"', 'from "meadow-node"', "hello from the machine", "hello from my machine", "await using"]) {
       assert.ok(code.includes(needed), needed);
     }
   });
