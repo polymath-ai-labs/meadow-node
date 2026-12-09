@@ -13,6 +13,7 @@ import { Projects } from "./resources/projects.js";
 import { ProviderKeys } from "./resources/provider-keys.js";
 import { Providers } from "./resources/providers.js";
 import { EgressSecrets } from "./resources/egress-secrets.js";
+import { MachineSecrets } from "./resources/machine-secrets.js";
 import { Machines } from "./resources/machines.js";
 import { Networks } from "./resources/networks.js";
 import { Snapshots } from "./resources/snapshots.js";
@@ -30,9 +31,9 @@ import { Usage } from "./resources/usage.js";
  *
  * Model calls go through the official OpenAI and Anthropic SDKs with
  * Meadow's base URL. This client covers the rest: machines, snapshots,
- * volumes, networks, egress secrets, providers, images, projects, keys,
- * provider keys, agent sign-ins, usage, budgets, the audit log, and the
- * people, invites and access requests.
+ * volumes, networks, egress secrets, machine secrets, providers, images,
+ * projects, keys, provider keys, agent sign-ins, usage, budgets, the audit
+ * log, and the people, invites and access requests.
  *
  * `console.log(client)` and `JSON.stringify(client)` show the credential as
  * `[redacted]` and only the origin of the base URL.
@@ -56,8 +57,10 @@ export class Meadow {
   readonly volumes: Volumes;
   /** Private networks that machines of one project join at create. */
   readonly networks: Networks;
-  /** Header values a provider adds to a machine's outbound requests, so the machine never holds them. */
+  /** Header values (or JSON body fields on Blaxel) a provider adds to a machine's outbound requests, so the machine never holds them. */
   readonly egressSecrets: EgressSecrets;
+  /** Values a project stores once and Meadow writes into machines as environment variables or mode 0600 files under `$HOME`. */
+  readonly machineSecrets: MachineSecrets;
   /** The machine providers, the ways each can run a machine, and the capability names. */
   readonly providers: Providers;
   /** Images built from a Dockerfile or registered from a provider, and their build contexts. */
@@ -100,6 +103,7 @@ export class Meadow {
     this.volumes = new Volumes(this.#core);
     this.networks = new Networks(this.#core);
     this.egressSecrets = new EgressSecrets(this.#core);
+    this.machineSecrets = new MachineSecrets(this.#core, this.machines);
     this.providers = new Providers(this.#core);
     this.images = new Images(this.#core);
     this.projects = new Projects(this.#core);

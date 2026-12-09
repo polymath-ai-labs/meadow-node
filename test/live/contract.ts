@@ -29,7 +29,7 @@ import { quickstart } from "./quickstart.js";
  * The second group also calls the operations a key may call without side
  * effects: a route preview (it creates nothing),
  * pricing, retention, an invite link with a made-up token, a verify on a
- * vendor with no stored key (never on a stored key), and the members of the
+ * provider with no stored key (never on a stored key), and the members of the
  * test project. A person is added to and removed from that project only
  * when MEADOW_CONTRACT_USER_ID names one. A People call with the key checks
  * the wiring only: the server answers it 403 `scope_missing`. It never calls
@@ -225,17 +225,17 @@ export function tinyBuildContext(): Uint8Array {
     requestID("getInviteLink (404)", err.requestID);
   });
 
-  it("providerKeys.verify on a vendor with no stored key is a 404", async () => {
+  it("providerKeys.verify on a provider with no stored key is a 404", async () => {
     const stored = new Set((await client.providerKeys.list()).data.map((k) => k.provider));
     const all: ProviderSlug[] = ["deepseek", "fireworks", "xai", "azure", "bedrock", "vertex", "openrouter", "google", "openai", "anthropic", "modal", "daytona"];
     const missing = all.find((p) => !stored.has(p));
-    assert.ok(missing, "every vendor has a stored key: nothing safe to verify");
+    assert.ok(missing, "every provider has a stored key: nothing safe to verify");
     const err = await client.providerKeys.verify(missing).catch((e: unknown) => e);
     assert.ok(err instanceof NotFoundError, String(err));
     requestID(`verifyProviderKey ${missing} (404 ${err.code ?? ""})`, err.requestID);
   });
 
-  it("providerKeys.list names each key, and verifyKey and deleteKey on a vendor with no stored key are 404s", async () => {
+  it("providerKeys.list names each key, and verifyKey and deleteKey on a provider with no stored key are 404s", async () => {
     const keys = (await client.providerKeys.list()).data;
     for (const key of keys) {
       assert.equal(typeof key.name, "string", `${key.provider} has no name`);
@@ -246,7 +246,7 @@ export function tinyBuildContext(): Uint8Array {
     const stored = new Set(keys.map((k) => k.provider));
     const all: ProviderSlug[] = ["deepseek", "fireworks", "xai", "azure", "bedrock", "vertex", "openrouter", "google", "openai", "anthropic", "modal", "daytona"];
     const missing = all.find((p) => !stored.has(p));
-    assert.ok(missing, "every vendor has a stored key: nothing safe to call");
+    assert.ok(missing, "every provider has a stored key: nothing safe to call");
     const verifyErr = await client.providerKeys.verifyKey(missing, NAME).catch((e: unknown) => e);
     assert.ok(verifyErr instanceof NotFoundError, String(verifyErr));
     requestID(`verifyNamedProviderKey ${missing} (404 ${verifyErr.code ?? ""})`, verifyErr.requestID);

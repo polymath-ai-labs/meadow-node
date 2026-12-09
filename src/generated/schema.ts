@@ -182,12 +182,13 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change a machine's network rules, lifetime, labels, default environment, or size
+         * Change a machine's network rules, lifetime, idle timeout, labels, default environment, or size
          * @description Changes one thing about a machine: its outbound network rules
-         *     (`network`), its lifetime (`timeout_seconds`), its labels (`labels`),
-         *     its default environment (`env`), or its size (`resources`). Send exactly
-         *     one of the five. Sending more than one in a single body returns 400 and
-         *     changes nothing.
+         *     (`network`), its lifetime (`timeout_seconds`), its idle timeout
+         *     (`idle_timeout_seconds`), its labels (`labels`), its default environment
+         *     (`env`), its size (`resources`), or its Daytona secrets
+         *     (`provider_secrets`). Send exactly one. Sending more than one in a single
+         *     body returns 400 `body_invalid` and changes nothing.
          *
          *     ### Size
          *
@@ -255,6 +256,39 @@ export interface paths {
          *     or both. Names must be valid shell variable names and cannot start with
          *     `MEADOW_`. Supported on Daytona Linux; other providers return 400
          *     `unsupported`. Behind the `sandbox-default-env-update` feature flag.
+         *
+         *     ### Idle timeout
+         *
+         *     `idle_timeout_seconds` sets the machine's idle timeout, and `null` turns
+         *     it off. Leaving it out changes nothing.
+         *
+         *     - Send `null` or an integer from 1 to 2147483647. 0, a negative number or
+         *       any other value returns 400 `parameter_invalid`.
+         *     - The machine must be `running` or `paused`. Any other status returns 409.
+         *       A running machine whose old idle deadline has passed but that Meadow
+         *       has not ended yet can still change it, so turning the timeout off can
+         *       keep the machine.
+         *     - It works for always-on and standard machines. It changes no hold,
+         *       charge, `timeout_seconds` or `expires_at`.
+         *     - Setting a timeout on a running machine restarts its idle count from
+         *       the change. A paused machine's count restarts when it resumes.
+         *     - A command, stream or file transfer that is running keeps the machine
+         *       active, and checks the new timeout within 15 seconds.
+         *     - Sending the value the machine already has changes nothing and returns
+         *       200.
+         *     - A key minted into a machine (`machine_access`, `model_access`, or an
+         *       `agent`'s key) returns 403: code in a machine cannot change any
+         *       machine's idle timeout, its own included.
+         *     - Each change writes the audit event `machine.idle_timeout_updated` with
+         *       `old_idle_timeout_seconds` and `new_idle_timeout_seconds`. No webhook
+         *       event is sent.
+         *
+         *     ```bash
+         *     curl -sS -X PATCH "$MEADOW_BASE_URL/v1/machines/$MACHINE_ID" \
+         *       -H "Authorization: Bearer $MEADOW_API_KEY" \
+         *       -H "Content-Type: application/json" \
+         *       -d '{"idle_timeout_seconds": null}'
+         *     ```
          *
          *     ### Lifetime
          *
@@ -2963,6 +2997,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/machines/{machine_id}/machine-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Attach a machine secret to a running machine
+         * @description Writes one of the project's machine secrets into a `running` machine without
+         *     recreating it. Before writing, Meadow marks the machine as holding Meadow
+         *     credentials, so snapshots, forks and persistent Mac copies are refused from then
+         *     on, even when the write fails.
+         *
+         *     A `file` secret is uploaded to its path under `$HOME` with mode 0600. An `env`
+         *     secret is set in the machine's default environment on providers that support
+         *     runtime env updates (Daytona); on other providers it returns 400 `unsupported`:
+         *     name it in `machine_secrets` at create, or store it as a `file` secret.
+         *
+         *     Returns 409 `conflict` if the machine is not `running` or already holds the
+         *     secret, and 400 if the machine has sidecars or its create `env` sets the same
+         *     variable. Records a `machine_secret.used` audit log entry.
+         *
+         *     Scope: `machines` and `machine_secrets`, and for an API key the secret must have
+         *     `keys_may_use: true`; or a signed-in owner or admin in the dashboard (with
+         *     `x-meadow-project`).
+         */
+        post: operations["attachMachineSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/machines/{machine_id}/mounts": {
         parameters: {
             query?: never;
@@ -5525,6 +5598,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/machine-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the project's machine secrets
+         * @description Returns the project's machine secrets, sorted by name, without their values.
+         *     No route returns a value or any part of one.
+         *
+         *     Scope: `admin`.
+         */
+        get: operations["listMachineSecrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine-secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The secret's name, 1 to 64 of `a-z`, `0-9`, `_` and `-`.
+                 * @example github
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store or replace a machine secret
+         * @description Stores the value, encrypted, with where Meadow writes it, in place of any earlier
+         *     secret with this name. Meadow never returns the value. Every store adds 1 to
+         *     `version`. A machine still starting with the earlier version fails its next
+         *     provider attempt; a machine that already started keeps the copy it holds.
+         *
+         *     `kind: env` sets `target` as an environment variable in the machine. It is 1 to
+         *     128 of letters, digits and `_`, not starting with a digit or `MEADOW_`, and not a
+         *     variable that would override a coding agent sign-in (such as `ANTHROPIC_API_KEY`,
+         *     `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY` or `GEMINI_API_KEY`).
+         *
+         *     `kind: file` writes the value to `target`, a path relative to `$HOME` such as
+         *     `.config/bk.yaml`, with mode 0600 and any new parent folders with mode 0700. It is
+         *     1 to 512 bytes, with no leading `/`, no `..` segment and no control character, and
+         *     not under `.claude`, `.codex` or `.gemini`, where Meadow writes agent sign-ins.
+         *
+         *     `value` is 1 to 65,536 bytes; an env value holds no NUL byte. Two secrets of a
+         *     project cannot write the same variable or file: that returns 409.
+         *     `keys_may_use` lets an API key with the `machines` and `machine_secrets` scopes
+         *     name the secret; left out, it is false and only owners and admins signed in to
+         *     the dashboard can. A project stores up to 50.
+         *
+         *     Scope: `admin`.
+         */
+        put: operations["putMachineSecret"];
+        post?: never;
+        /**
+         * Delete a machine secret
+         * @description Deletes the secret. New creates that name it return 400. A machine still
+         *     starting fails its next provider attempt. A machine that already holds it keeps
+         *     its copy until it ends: to stop that value working everywhere, revoke it at the
+         *     service that issued it.
+         *
+         *     Scope: `admin`.
+         */
+        delete: operations["deleteMachineSecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-secrets": {
         parameters: {
             query?: never;
@@ -6050,9 +6202,10 @@ export interface paths {
          * Get the signed-in person, their account and the invites they can accept
          * @description Returns the person the session token names, their memberships, each with the
          *     account name and the person's role, the invites they can accept, and which
-         *     features are on for them (`features`). Any
-         *     signed-in person gets 200, also one who belongs to no account yet: then
-         *     `memberships` is empty and `open_invites` lists the open invites to their email.
+         *     features are on for them (`features`). `setup_needed` tells the dashboard
+         *     whether to offer setup. A signed-in person who belongs to no account also
+         *     gets 200. Their `memberships` is empty and `open_invites` lists the open
+         *     invites to their email.
          *     Every other route except `POST /v1/me/sign-out` and
          *     `POST /v1/invites/{invite_id}/accept` answers a person in no account with
          *     403 `no_account_access` (`POST /v1/me/sign-out` also accepts a member of a
@@ -10269,7 +10422,7 @@ export interface components {
          *       "error": null,
          *       "machine_ended": false,
          *       "created_at": "2026-01-01T00:49:00Z",
-         *       "expires_at": "2026-01-01T01:10:00Z"
+         *       "expires_at": "2026-01-01T01:11:00Z"
          *     }
          */
         Snapshot: {
@@ -11652,6 +11805,20 @@ export interface components {
              *     deletes the machine.
              */
             egress_secrets?: string[];
+            /**
+             * @description Names of the project's machine secrets (`PUT /v1/machine-secrets/{name}`) to
+             *     write into the machine: `env` secrets in its environment at create, `file`
+             *     secrets under `$HOME` with mode 0600 before it is `running`. The values enter
+             *     the machine. Needs the `machine_secrets` scope, which a key gets only when its
+             *     mint names it; an API key may name only a secret stored with
+             *     `keys_may_use: true`. Returns 400 when a name is not stored or is repeated, with
+             *     `sidecars`, and when `env` or `model_access.env_aliases` sets a variable an
+             *     `env` secret sets. The machine is marked as holding Meadow credentials, so
+             *     snapshots, forks and persistent Mac copies are refused. Each provider attempt
+             *     reads the secrets again and fails when one was replaced or deleted since the
+             *     create.
+             */
+            machine_secrets?: string[];
             workload_identity?: components["schemas"]["WorkloadIdentityRequest"];
             /**
              * @description Outbound network rules. Left out, outbound traffic is open. `block_all`
@@ -12205,7 +12372,7 @@ export interface components {
              * @example 4000
              */
             timeout_seconds?: number;
-            /** @description The `idle_timeout_seconds` sent at create. Null when none was sent: the machine then ends at `timeout_seconds` or on delete. For an always-on machine, also null when it was sent as 0. */
+            /** @description The idle timeout in seconds: the `idle_timeout_seconds` sent at create, or the last one set with `PATCH /v1/machines/{machine_id}`. Null when there is none: the machine then ends at `timeout_seconds` or on delete. For an always-on machine, also null when it was sent as 0. */
             idle_timeout_seconds?: number | null;
             /**
              * Format: date-time
@@ -12252,6 +12419,8 @@ export interface components {
             sidecars?: components["schemas"]["MachineSidecars"];
             /** @description The names of the MCP servers the create configured with `provider.options.e2b.mcp`, sorted. Names only, never a key or the gateway token. Left out when none. */
             mcp_servers?: string[];
+            /** @description The names of the machine secrets written into the machine, at create or attached later. Names only, never a value. Left out when none. */
+            machine_secrets?: string[];
             /** @description The volumes mounted at create. Empty when none. */
             volumes?: components["schemas"]["VolumeMount"][];
             /** @description `direct`: the provider bills the account behind the project's provider key. Always `direct`. */
@@ -12619,8 +12788,16 @@ export interface components {
                 accept_minimum_charge?: boolean;
             };
         };
-        /** @description Send exactly one of `network`, `timeout_seconds`, `labels`, `env`, `resources`, or `provider_secrets`. */
+        /** @description Send exactly one of `network`, `timeout_seconds`, `idle_timeout_seconds`, `labels`, `env`, `resources`, or `provider_secrets`. */
         MachineUpdate: {
+            /**
+             * @description The machine's new idle timeout in seconds. Send `null` to turn the idle
+             *     timeout off. A running or paused machine can change it. It changes no
+             *     hold, charge or `expires_at`. Setting a timeout on a running machine
+             *     restarts its idle count from the change. A key minted into a machine
+             *     cannot send it (403).
+             */
+            idle_timeout_seconds?: number | null;
             network?: components["schemas"]["NetworkRules"];
             /**
              * @description The machine's new size. A field left out keeps its value. Vercel applies
@@ -14094,13 +14271,14 @@ export interface components {
              * @description What the key may do. `models` covers model calls. `machines` covers
              *     machines, images, and build contexts. `admin` covers projects, keys, and
              *     provider keys. `egress_secrets` lets the key name the project's egress
-             *     secrets in a machine create. `workload_identity` lets the key ask for a
+             *     secrets in a machine create. `machine_secrets` lets the key name or attach
+             *     the project's machine secrets. `workload_identity` lets the key ask for a
              *     workload identity token in a machine create. When left out, the new key gets
              *     the minting key's scopes among `models` and `machines`. It gets `admin`,
-             *     `egress_secrets` or `workload_identity` only when this names it. Must not be
-             *     empty.
+             *     `egress_secrets`, `machine_secrets` or `workload_identity` only when this
+             *     names it. Must not be empty.
              */
-            scopes?: ("models" | "machines" | "admin" | "egress_secrets" | "workload_identity")[];
+            scopes?: ("models" | "machines" | "admin" | "egress_secrets" | "machine_secrets" | "workload_identity")[];
             /**
              * @description Model ids the key may call. Left out, the key may call any model. An empty
              *     list returns 400: leave the field out instead. Absent from responses when
@@ -14827,6 +15005,13 @@ export interface components {
             /** @description The open invites to the person's email, oldest first. Empty when the person belongs to an account or the email is not verified. */
             open_invites: components["schemas"]["OpenInvite"][];
             /**
+             * @description True when the person is an owner or admin, has not skipped dashboard setup,
+             *     and the account has no provider key or active Meadow API key across all projects.
+             *     An active key is enabled, unrevoked, and unexpired. False when key listing
+             *     or dashboard preferences are turned off.
+             */
+            setup_needed: boolean;
+            /**
              * @description Every feature flag and whether it is on for the person's account, and for the
              *     project `x-meadow-project` names when the request sends it. Keyed by flag key,
              *     such as `sandboxes-create` or `provider-e2b`. A route whose flag is off answers
@@ -15068,6 +15253,67 @@ export interface components {
              * @example experts
              */
             sign_in: string;
+        };
+        /** @description Request body for `POST /v1/machines/{machine_id}/machine-secrets`. */
+        AttachMachineSecretRequest: {
+            /**
+             * @description The name of the project's machine secret to write into the machine.
+             * @example github
+             */
+            name: string;
+        };
+        /** @description One of a project's machine secrets, without its value. */
+        MachineSecret: {
+            /**
+             * @description Always `machine_secret`.
+             * @enum {string}
+             */
+            object: "machine_secret";
+            /**
+             * @description The secret's name, as a create names it in `machine_secrets`.
+             * @example github
+             */
+            name: string;
+            /** @description The project the secret belongs to. */
+            project_id: string;
+            kind: components["schemas"]["MachineSecretKind"];
+            /**
+             * @description The variable name, or the file path relative to `$HOME`.
+             * @example GH_TOKEN
+             */
+            target: string;
+            /** @description Whether an API key with the `machines` and `machine_secrets` scopes may name the secret. */
+            keys_may_use: boolean;
+            /**
+             * Format: int64
+             * @description 1 at the first store, and 1 more at every replace.
+             */
+            version: number;
+            /**
+             * Format: date-time
+             * @description When a secret with this name was first stored in the project.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the secret was last stored or replaced.
+             */
+            updated_at: string;
+        };
+        /**
+         * @description `env` sets an environment variable; `file` writes a mode 0600 file under `$HOME`.
+         * @enum {string}
+         */
+        MachineSecretKind: "env" | "file";
+        /** @description Unknown fields return 400. */
+        MachineSecretPut: {
+            /** @description The value Meadow writes into the machine. Never returned. */
+            value: string;
+            kind: components["schemas"]["MachineSecretKind"];
+            /** @description For `env`, the variable name, such as `GH_TOKEN`. For `file`, a path relative to `$HOME`, such as `.config/bk.yaml`. */
+            target: string;
+            /** @description Let an API key with the `machines` and `machine_secrets` scopes name the secret. Default false. */
+            keys_may_use?: boolean;
         };
         /** @description Request body for `POST /v1/machines/{machine_id}/agent-sign-ins`. */
         AttachMachineAgentSignInRequest: {
@@ -19375,6 +19621,57 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    attachMachineSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachMachineSecretRequest"];
+            };
+        };
+        responses: {
+            /** @description Secret written to the running machine. Returns the updated machine with `machine_secrets`. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            /**
+             * @description `name` is invalid or not open to the caller, the machine has sidecars, its
+             *     create `env` sets the same variable, or the provider cannot set an `env`
+             *     secret on a running machine.
+             */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["MachineNotRunning"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["MachineRateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
     mountMachineSnapshot: {
         parameters: {
             query?: never;
@@ -22999,6 +23296,159 @@ export interface operations {
         };
     };
     deleteEgressSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The secret's name, 1 to 64 of `a-z`, `0-9`, `_` and `-`.
+                 * @example github
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The name is malformed, or a signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description The project has no secret with this name. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMachineSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secrets, without values. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Always `list`.
+                         * @enum {string}
+                         */
+                        object: "list";
+                        /** @description Always false. This list is not paged. */
+                        has_more: boolean;
+                        /** @description One entry per secret. */
+                        data: components["schemas"]["MachineSecret"][];
+                    };
+                };
+            };
+            /** @description A signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putMachineSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The secret's name, 1 to 64 of `a-z`, `0-9`, `_` and `-`.
+                 * @example github
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineSecretPut"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSecret"];
+                };
+            };
+            /** @description A field is missing or invalid, the project already stores 50 secrets, or a signed-in person sent no `x-meadow-project`. The message never quotes the value. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["ProjectNotFound"];
+            /** @description Another secret of the project already writes this variable or file. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMachineSecret: {
         parameters: {
             query?: never;
             header?: never;

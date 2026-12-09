@@ -1,10 +1,10 @@
 # Meadow Node.js SDK
 
-The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): machines, snapshots, volumes, networks, egress secrets, providers, images, projects, keys, provider keys, agent sign-ins, usage, budgets, the audit log, and the people and invites of an account. The [API reference](#api-reference) lists every method. It is written in TypeScript and works from ES modules and CommonJS.
+The Node.js SDK for the [Meadow API](https://docs.usemeadow.ai): machines, snapshots, volumes, networks, egress secrets, machine secrets, providers, images, projects, keys, provider keys, agent sign-ins, usage, budgets, the audit log, and the people and invites of an account. The [API reference](#api-reference) lists every method. It is written in TypeScript and works from ES modules and CommonJS.
 
-Model calls do not need this SDK. Meadow speaks the OpenAI and Anthropic formats, so keep the official `openai` and `@anthropic-ai/sdk` packages and set their base URL to Meadow. See [Use your existing tools](https://docs.usemeadow.ai/call-models/use-your-existing-tools).
+Model calls do not need this SDK. Meadow speaks the OpenAI and Anthropic formats, so keep the official `openai` and `@anthropic-ai/sdk` packages and set their base URL to Meadow. See [Use your existing tools](https://docs.usemeadow.ai/models/use-your-existing-tools).
 
-Documentation: https://docs.usemeadow.ai. API reference: https://docs.usemeadow.ai/reference/api-reference.
+Documentation: https://docs.usemeadow.ai. Cookbooks: https://docs.usemeadow.ai/cookbooks/overview. API reference: https://docs.usemeadow.ai/reference/api-reference.
 
 ## Install
 
@@ -20,7 +20,7 @@ npm install github:polymath-ai-labs/meadow-node
 
 ## Quickstart
 
-Set your key. The project needs a machine provider key stored first: see [Provider keys](https://docs.usemeadow.ai/set-up-your-account/provider-keys).
+Set your key. The project needs a machine provider key stored first: see [Provider keys](https://docs.usemeadow.ai/dashboard/provider-keys).
 
 ```bash
 export MEADOW_API_KEY="mdw_..."
@@ -65,7 +65,7 @@ const client = new Meadow();
 
 The client sends one credential as `Authorization: Bearer`, and never prints it.
 
-- An API key, from `MEADOW_API_KEY` or the `apiKey` option. See [Authentication](https://docs.usemeadow.ai/set-up-your-account/authentication).
+- An API key, from `MEADOW_API_KEY` or the `apiKey` option. See [Authentication](https://docs.usemeadow.ai/reference/authentication).
 - A signed-in person's session token, from the `sessionToken` option. No environment variable sets it. With it set, `MEADOW_API_KEY` is not read.
 
 The client takes one of the two, not both, and throws `MeadowError` when it has neither.
@@ -115,7 +115,7 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 
 ## Machines
 
-`client.machines.create` returns a `Machine`: the API object's fields plus `exec`, `execBackground`, `execStream`, `runCode`, `uploadFile`, `downloadFile`, `downloadFileStream`, `listFiles`, `statFile`, `deleteFile`, `moveFile`, `makeDirectory`, `pause`, `resume`, `recover`, `fork`, `snapshot`, `logs`, `metrics`, `reloadVolumes`, `publishPort`, `unpublishPort`, `revokeSSHAccess`, `attachAgentSignIn`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `desktopActions`, `refresh`, `waitRunning` and `delete`. A machine id starts with `mch_`. See [Machines](https://docs.usemeadow.ai/run-sandboxes/sandboxes) and [Running commands](https://docs.usemeadow.ai/run-sandboxes/running-commands).
+`client.machines.create` returns a `Machine`: the API object's fields plus `exec`, `execBackground`, `execStream`, `runCode`, `uploadFile`, `downloadFile`, `downloadFileStream`, `listFiles`, `statFile`, `deleteFile`, `moveFile`, `makeDirectory`, `pause`, `resume`, `recover`, `fork`, `snapshot`, `logs`, `metrics`, `reloadVolumes`, `publishPort`, `unpublishPort`, `revokeSSHAccess`, `attachAgentSignIn`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `desktopActions`, `refresh`, `update`, `waitRunning` and `delete`. A machine id starts with `mch_`. See [Create a machine](https://docs.usemeadow.ai/machines/create-a-machine) and [Run a command](https://docs.usemeadow.ai/machines/run-a-command).
 
 - A string command runs through `sh -c`. An array runs as given: `machine.exec(["python", "/work/run.py"], { cwd: "/work" })`.
 - `exec` waits for the command to exit and gives it `timeout_seconds` (default 600) plus 30 seconds. A non-zero exit code is not an error.
@@ -128,6 +128,7 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 - A machine shows the data it sent and received in `network_usage`, and `cost.egress_cost`. `max_egress_gb` on a key or a project caps egress. `providers.list()` shows each provider's `egress` price, and `usage.get()` the totals.
 - `os: "macos"` with `reservation: { accept_minimum_charge: true }` buys a Mac on Daytona for 24 hours where the account has macOS turned on. A failed start that a spend limit stopped carries `spendCode` on `MachineFailedError`.
 - `create` takes `agents`, a list of one to three coding agents (`codex`, `claude-code`, `antigravity`), each with an optional stored `sign_in`. The older `agent` and `agent_sign_in` still sign in one agent. `attachAgentSignIn` adds one more to a running machine. See [Agent sign-ins](#agent-sign-ins).
+- `update` changes one category on a machine per call: `network`, `timeout_seconds`, `idle_timeout_seconds` (an integer in seconds, or `null` to turn the idle timeout off), `labels`, `env`, `resources` or `provider_secrets`. `machine.update(...)` updates the handle in place.
 - `delete` returns `null` when the machine is gone, or the machine in `terminating` when the provider is slow.
 - `downloadFile` reads the whole file into memory. `downloadFileStream` returns a web `ReadableStream` that is not buffered:
 
@@ -189,7 +190,7 @@ try {
 - `waitReady` throws `MeadowError` when the snapshot becomes `failed`, `deleting` or `deleted`, and keeps polling on a status it does not know.
 - `snapshots.list({ machine_id })`, `snapshots.get(id)` and `snapshots.delete(id)` read and delete snapshots. `delete` returns `null` when the provider copy is gone, or the snapshot (`deleting`, or with `vendor_copies_may_remain`).
 
-See [Snapshots and copies](https://docs.usemeadow.ai/run-sandboxes/snapshots-and-copies).
+See [Snapshots and forks](https://docs.usemeadow.ai/machines/snapshots-and-forks).
 
 ### Files, ports, logs and code
 
@@ -220,12 +221,32 @@ console.log(run.stdout, run.context_id);
 
 ### Networks and egress secrets
 
-`networks.create` makes a private network on one provider. A machine joins it with `private_network_id` on `create`. `egressSecrets.set` stores a header value that the provider adds to the machine's requests to the `hosts` you name, so the machine never holds it. A create names them in `egress_secrets`.
+`networks.create` makes a private network on one provider. A machine joins it with `private_network_id` on `create`. `egressSecrets.set` stores a header value (or a JSON body field on Blaxel) that the provider adds to the machine's requests to the `hosts` you name, so the machine never holds it. A create names them in `egress_secrets`.
 
 ```ts
 const network = await client.networks.create({ name: "workers", provider: "daytona" });
-await client.egressSecrets.set("github", { value: `Bearer ${process.env.GITHUB_TOKEN}`, header: "Authorization", hosts: ["api.github.com"] });
+await client.egressSecrets.set("github", {
+  value: `Bearer ${process.env.GITHUB_TOKEN}`,
+  header: "Authorization",
+  hosts: ["api.github.com"],
+  keys_may_use: true,
+});
 await using worker = await client.machines.create({ private_network_id: network.id, egress_secrets: ["github"], wait: true });
+```
+
+### Machine secrets
+
+`machineSecrets.set` stores a secret once and Meadow writes it into machines as an environment variable (`kind: "env"`) or a mode 0600 file under `$HOME` (`kind: "file"`). Name stored secrets in `machine_secrets` on `machines.create`, or attach one to a running machine with `machineSecrets.attach`. Using a machine secret from an API key needs the `machines` and `machine_secrets` scopes (`KeyScope`) and `keys_may_use: true` on the secret. No call returns a stored value. See [Machine secrets](https://docs.usemeadow.ai/machines/machine-secrets).
+
+```ts
+await client.machineSecrets.set("github", {
+  value: process.env.GH_TOKEN!,
+  kind: "env",
+  target: "GH_TOKEN",
+  keys_may_use: true,
+});
+await using box = await client.machines.create({ image: "python:3.12-slim", machine_secrets: ["github"], wait: true });
+await client.machineSecrets.attach(box.id, { name: "buildkite-config" });
 ```
 
 ### Volumes
@@ -255,14 +276,14 @@ await client.machines.sendDesktopInput(machineId, { type: "click", x: 512, y: 38
 await client.machines.sendDesktopInput(machineId, { type: "key", keys: ["ctrl", "c"] });
 ```
 
-`getDesktopStream(machineId, { ttl_seconds, view_only })` returns a short-lived link to watch the live desktop in a browser, and take it over unless `view_only`. `kind` is `novnc_page` (a page in `url`) or `vnc_websocket` (only `websocket_url`). The link is a bearer credential: `url` and `websocket_url` are readable fields that never print. While the `desktop-stream` feature is off for the account, it throws `FeatureDisabledError`.
+`getDesktopStream(machineId, { ttl_seconds, view_only })` returns a short-lived link to watch the live desktop in a browser, and take it over unless `view_only`. `kind` is `meadow_proxy` (`url` opens Meadow's viewer page, while `websocket_url` and the single-use `ticket` serve your own VNC client), `novnc_page` (a page in `url`) or `vnc_websocket` (only `websocket_url`). The link and ticket are bearer credentials: `url`, `websocket_url` and `ticket` are readable fields that never print. While the `desktop-stream` feature is off for the account, it throws `FeatureDisabledError`.
 
 ```ts
 const link = await client.machines.getDesktopStream(machineId, { view_only: true, ttl_seconds: 600 });
 console.log(link.kind, link.expires_at); // open link.url in a browser; do not log it
 ```
 
-A machine without a desktop throws `BadRequestError` with `code` `unsupported`; `err.details.missing` names the packages an image lacks. `sendDesktopInput` is sent once on a 5xx, since the input may have reached the desktop. See [Desktop](https://docs.usemeadow.ai/run-sandboxes/desktop).
+A machine without a desktop throws `BadRequestError` with `code` `unsupported`; `err.details.missing` names the packages an image lacks. `sendDesktopInput` is sent once on a 5xx, since the input may have reached the desktop. See [Desktop](https://docs.usemeadow.ai/machines/desktop).
 
 ### Providers
 
@@ -285,7 +306,7 @@ await using agentBox = await client.machines.create({ agent: "claude-code", agen
 await client.agentCredentials.delete("claude-code", { name: "experts" });
 ```
 
-`put` and `delete` without `name` act on the sign-in named `default`, the only name a `codex` sign-in takes. A machine created with `agent` cannot be snapshotted. See [Agent sign-ins](https://docs.usemeadow.ai/run-sandboxes/agent-sign-ins).
+`put` and `delete` without `name` act on the sign-in named `default`, the only name a `codex` sign-in takes. A machine created with `agent` cannot be snapshotted. See [Agent sign-ins](https://docs.usemeadow.ai/machines/agent-sign-ins).
 
 ## Images
 
@@ -339,7 +360,7 @@ for (;;) {
 }
 ```
 
-Lists the API returns in one page (`projects.list`, `providerKeys.list`, `providerKeys.listModalEnvironments`, `agentCredentials.list`, `members.list`, `invites.list`, `projects.listMembers`) work the same way.
+Lists the API returns in one page (`networks.list`, `egressSecrets.list`, `machineSecrets.list`, `projects.list`, `providerKeys.list`, `providerKeys.listModalEnvironments`, `agentCredentials.list`, `members.list`, `invites.list`, `projects.listMembers`) work the same way.
 
 ## Errors
 
@@ -424,8 +445,9 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
   - `secret` on `keys.create` and `keys.rotate`, typed `CreatedKey` and `RotatedKey`
   - `webhook_secret` on projects
   - `username` and `private_key` on `machines.createSSHAccess`
-  - `url` and `headers` on `machines.getPortAccess`
-  - `secret`, `webhook_secret`, `private_key`, `password` and `credentials` at any depth of any response
+  - `url` and `headers` on `machines.getPortAccess` and `machines.publishPort`
+  - `url`, `websocket_url` and `ticket` on `machines.getDesktopStream`
+  - `secret`, `webhook_secret`, `private_key`, `password`, `credentials` and `ticket` at any depth of any response
   - `stdout` and `stderr` of a command, and the `data` of a streamed `stdout` or `stderr` event, which print as their length.
 
   Copy a field out explicitly to store it. The response holds the secret: do not log what you copy.
@@ -444,6 +466,7 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
 | `client.volumes` | `create`, `list`, `get`, `delete` |
 | `client.networks` | `create`, `list`, `get`, `delete` |
 | `client.egressSecrets` | `list`, `set`, `delete` |
+| `client.machineSecrets` | `list`, `set`, `delete`, `attach` |
 | `client.providers` | `list`, `get` |
 | `client.images` | `create`, `register`, `list`, `get`, `delete`, `createBuildContext` |
 | `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
