@@ -4,6 +4,20 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+Synced with the Meadow API spec at commit `445ad5ad5510d81c4804839d185c441df3742f7f`.
+
+### Added
+
+- `client.machineSecrets` (`list`, `set`, `delete`, `attach`) for storing encrypted environment variable and file secrets and attaching them to running machines, plus `machine_secrets` on `MachineCreate` and `Machine`.
+- `idle_timeout_seconds` on `MachineUpdate` (`machines.update` and `machine.update`) to change or clear a machine's idle timeout.
+- `KeyScope` type derived from `KeyCreate["scopes"]`, including `"machine_secrets"`.
+- `setup_needed` on `CurrentUser` (`me.get()`).
+
+### Fixed
+
+- Redact `DesktopStream.ticket` (and any `ticket` field in responses or formatted error details) so bearer tickets stay readable without printing in `util.inspect`, `console.log`, `JSON.stringify` or error text.
+- Update documentation links in `README.md` to `/machines/*`, `/models/*`, `/dashboard/*`, `/reference/*` and `/cookbooks/overview`.
+
 ## [0.3.0] - 2026-12-08
 
 Generated from the Meadow API spec at commit `066adac9f9da180a14254d11c8923a0e2bb4aeb5`.
