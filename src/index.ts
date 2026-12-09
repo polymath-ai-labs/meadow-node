@@ -36,6 +36,7 @@ export { Snapshots } from "./resources/snapshots.js";
 export { Volumes } from "./resources/volumes.js";
 export { Networks } from "./resources/networks.js";
 export { EgressSecrets } from "./resources/egress-secrets.js";
+export { MachineSecrets } from "./resources/machine-secrets.js";
 export { Providers } from "./resources/providers.js";
 export { AgentCredentials } from "./resources/agent-credentials.js";
 export type { FileOptions, WaitOptions } from "./resources/machines.js";

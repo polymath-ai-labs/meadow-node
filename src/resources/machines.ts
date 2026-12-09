@@ -125,7 +125,8 @@ export class Machines {
    *
    * @param params - The machine to create (image or `snapshot_id`,
    *   resources, `gpu`, `capabilities`, `isolation`, `os`, `provider`
-   *   routing, `agent`, `volumes`, timeout, network rules, labels), plus
+   *   routing, `agent`, `agents`, `volumes`, `egress_secrets`,
+   *   `machine_secrets`, timeout, network rules, labels), plus
    *   `wait` and `wait_timeout_seconds`. Use `createBatch` for `count`.
    *   `volumes` mounts up to 8 volumes, each `{ id, path, read_only }`. The
    *   first create that mounts a volume binds it to one provider and key, and
@@ -306,11 +307,15 @@ export class Machines {
   }
 
   /**
-   * Replaces the network rules of a running machine. Safe to repeat.
+   * Changes one setting on a machine: its outbound `network` rules, lifetime
+   * (`timeout_seconds`), idle timeout (`idle_timeout_seconds`, or `null` to
+   * turn it off), `labels`, default `env`, size (`resources`), or Daytona
+   * `provider_secrets`. Send one category per call. Safe to repeat.
    *
    * @param machineId - The machine's `id`.
-   * @param body - The new `network` rules.
-   * @returns The machine with the new rules.
+   * @param body - One category to change, such as `{ idle_timeout_seconds: 900 }`,
+   *   `{ idle_timeout_seconds: null }` or `{ network: ... }`.
+   * @returns The updated machine.
    */
   async update(machineId: string, body: MachineUpdate, options: RequestOptions = {}): Promise<Machine> {
     const { data } = await this.#core.api.PATCH("/v1/machines/{machine_id}", {
@@ -719,15 +724,17 @@ export class Machines {
   /**
    * A short-lived link to the machine's live desktop, for a person or an
    * agent to watch it and, unless `view_only`, take over the mouse and
-   * keyboard. `kind` is `novnc_page` (a browser page in `url`) or
-   * `vnc_websocket` (only `websocket_url`). The link is a bearer credential:
-   * `url` and `websocket_url` are readable fields that do not print. Safe to
-   * repeat; each call returns a new link.
+   * keyboard. `kind` is `meadow_proxy` (`url` opens Meadow's viewer page,
+   * while `websocket_url` and the single-use `ticket` serve your own client),
+   * `novnc_page` (a browser page in `url`) or `vnc_websocket` (only
+   * `websocket_url`). The link and ticket are bearer credentials: `url`,
+   * `websocket_url` and `ticket` are readable fields that do not print. Safe
+   * to repeat; each call returns a new link.
    *
    * @param machineId - The machine's `id`.
    * @param params - `ttl_seconds` (60 to 14400, 900 by default; Meadow
    *   shortens it to the machine's remaining lifetime) and `view_only`.
-   * @returns The link, with `kind`, `url`, `websocket_url`, `expires_at` and `view_only`.
+   * @returns The link, with `kind`, `url`, `websocket_url`, `ticket`, `expires_at` and `view_only`.
    * @throws {FeatureDisabledError} When the `desktop-stream` feature is off for the account.
    * @throws {BadRequestError} With `code` `unsupported` when the machine has no live desktop, such as a macOS machine.
    *
@@ -742,7 +749,7 @@ export class Machines {
       params: { path: { machine_id: pathId(machineId, "machineId") }, query: params },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
-    return withRequestID(protect(data!, ["url", "websocket_url"]));
+    return withRequestID(protect(data!, ["url", "websocket_url", "ticket"]));
   }
 
   /**
@@ -1178,6 +1185,7 @@ export const MACHINE_FIELDS = [
   "region",
   "capabilities",
   "snapshot_id",
+  "machine_secrets",
   "provider_secrets",
   "bucket_mounts",
   "workload_identity",
@@ -1304,6 +1312,13 @@ export class Machine implements AsyncDisposable {
   /** Reads the machine again and updates these fields and `_request_id`. Returns this machine. */
   async refresh(options?: RequestOptions): Promise<this> {
     const latest = await this.#machines.get(this.id, options);
+    copyFields(this, latest.toJSON(), latest._request_id);
+    return this;
+  }
+
+  /** Changes one setting on the machine, then updates these fields. See `Machines.update`. */
+  async update(body: MachineUpdate, options?: RequestOptions): Promise<this> {
+    const latest = await this.#machines.update(this.id, body, options);
     copyFields(this, latest.toJSON(), latest._request_id);
     return this;
   }

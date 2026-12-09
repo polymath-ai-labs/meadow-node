@@ -41,7 +41,7 @@ export type VolumeMount = Schemas["VolumeMount"];
 export type VolumeListParams = Query<"listVolumes">;
 /** The filters of `snapshots.list`. */
 export type SnapshotListParams = Query<"listSnapshots">;
-/** A short-lived link to watch, and unless `view_only` use, a machine's desktop live. `url` and `websocket_url` are bearer credentials and do not print. */
+/** A short-lived link to watch, and unless `view_only` use, a machine's desktop live. `url`, `websocket_url` and `ticket` are bearer credentials and do not print. */
 export type DesktopStream = Schemas["DesktopStream"];
 /** The options of `machines.getDesktopStream`: `ttl_seconds` (60 to 14400, default 900) and `view_only`. */
 export type DesktopStreamParams = Query<"getDesktopStream">;
@@ -63,7 +63,7 @@ export type ProviderConfiguration = Schemas["ProviderConfiguration"];
 export type CapabilityInfo = Schemas["CapabilityInfo"];
 /** `providers.list()`: every machine provider, and the meaning of each capability name. */
 export type ProviderList = Schemas["ProviderList"];
-/** An agent a machine can be signed in to: `codex` or `claude-code`. */
+/** An agent a machine can be signed in to: `codex`, `claude-code` or `antigravity`. */
 export type Agent = Schemas["Agent"];
 /** A stored agent sign-in, without the sign-in itself. */
 export type AgentCredential = Schemas["AgentCredential"];
@@ -78,7 +78,7 @@ export type ModalEnvironment = Schemas["ModalEnvironment"];
 export type ModalEnvironmentsRequest = Schemas["ModalEnvironmentsRequest"];
 /** One image that already exists at a provider, for `images.register`. */
 export type ImageRegistration = Schemas["ImageRegistration"];
-/** The body of `machines.update`: new network rules. */
+/** The body of `machines.update`: send one of `network`, `timeout_seconds`, `idle_timeout_seconds`, `labels`, `env`, `resources` or `provider_secrets`. */
 export type MachineUpdate = Schemas["MachineUpdate"];
 /** What a machine may reach on the network. */
 export type NetworkRules = Schemas["NetworkRules"];
@@ -120,6 +120,8 @@ export type ProjectUpdate = Schemas["ProjectUpdate"];
 export type Key = Schemas["Key"];
 /** The body of `keys.create`. */
 export type KeyCreate = Schemas["KeyCreate"];
+/** A permission scope an API key can hold: `models`, `machines`, `admin`, `egress_secrets`, `machine_secrets` or `workload_identity`. */
+export type KeyScope = NonNullable<KeyCreate["scopes"]>[number];
 /** The body of `keys.update`. */
 export type KeyUpdate = Schemas["KeyUpdate"];
 /** A stored provider credential, without the credential itself. */
@@ -246,6 +248,14 @@ export type MachineNetworkCreate = Schemas["MachineNetworkCreate"];
 export type EgressSecret = Schemas["EgressSecret"];
 /** The body of `egressSecrets.set`: the `value`, its `header` or `json_field`, and the `hosts` it may go to. */
 export type EgressSecretPut = Schemas["EgressSecretPut"];
+/** A stored machine secret, without its value. */
+export type MachineSecret = Schemas["MachineSecret"];
+/** How a machine secret enters a machine: `env` (environment variable) or `file` (mode 0600 file under `$HOME`). */
+export type MachineSecretKind = Schemas["MachineSecretKind"];
+/** The body of `machineSecrets.set`: `value`, `kind`, `target` and `keys_may_use`. */
+export type MachineSecretPut = Schemas["MachineSecretPut"];
+/** The body of `machineSecrets.attach`: the `name` of the stored machine secret to write into a running machine. */
+export type AttachMachineSecret = Schemas["AttachMachineSecretRequest"];
 
 /** The filters of `machines.list`. */
 export type MachineListParams = Query<"listMachines">;

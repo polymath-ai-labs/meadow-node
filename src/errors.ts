@@ -6,6 +6,7 @@
  * values in and never build a message from a template themselves.
  */
 import type { components } from "./generated/schema.js";
+import { CREDENTIAL_FIELDS } from "./protect.js";
 
 /** Meadow's error envelope: `{ "error": { type, code, message, param, details, attempts }, "request_id" }`. */
 export type ErrorBody = components["schemas"]["Error"];
@@ -99,12 +100,16 @@ function statusErrorText(status: number, code: string | undefined, message: stri
   return text;
 }
 
+const REDACTED_DETAIL_KEYS: ReadonlySet<string> = new Set(CREDENTIAL_FIELDS);
+
 /** `details` as compact JSON, sanitized and cut to 500 characters, or `undefined` when there are none. */
 function shownDetails(details: unknown, secrets: readonly string[]): string | undefined {
   if (typeof details !== "object" || details === null || Object.keys(details).length === 0) return undefined;
   let json: string;
   try {
-    json = JSON.stringify(details);
+    json = JSON.stringify(details, (key, value: unknown) =>
+      REDACTED_DETAIL_KEYS.has(key) && value !== null && value !== undefined ? "[redacted]" : value,
+    );
   } catch {
     return undefined;
   }
