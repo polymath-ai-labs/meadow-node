@@ -4,23 +4,9 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
-Synced with the Meadow API spec at commit `445ad5ad5510d81c4804839d185c441df3742f7f`.
+## [0.3.0] - 2026-12-14
 
-### Added
-
-- `client.machineSecrets` (`list`, `set`, `delete`, `attach`) for storing encrypted environment variable and file secrets and attaching them to running machines, plus `machine_secrets` on `MachineCreate` and `Machine`.
-- `idle_timeout_seconds` on `MachineUpdate` (`machines.update` and `machine.update`) to change or clear a machine's idle timeout.
-- `KeyScope` type derived from `KeyCreate["scopes"]`, including `"machine_secrets"`.
-- `setup_needed` on `CurrentUser` (`me.get()`).
-
-### Fixed
-
-- Redact `DesktopStream.ticket` (and any `ticket` field in responses or formatted error details) so bearer tickets stay readable without printing in `util.inspect`, `console.log`, `JSON.stringify` or error text.
-- Update documentation links in `README.md` to `/machines/*`, `/models/*`, `/dashboard/*`, `/reference/*` and `/cookbooks/overview`.
-
-## [0.3.0] - 2026-12-08
-
-Generated from the Meadow API spec at commit `066adac9f9da180a14254d11c8923a0e2bb4aeb5`.
+Generated from the Meadow API spec at commit `445ad5ad5510d81c4804839d185c441df3742f7f`.
 
 ### Changed
 
@@ -33,9 +19,18 @@ Generated from the Meadow API spec at commit `066adac9f9da180a14254d11c8923a0e2b
 - `create` takes `agents`, one to three coding agents (`codex`, `claude-code`, `antigravity`) signed in side by side.
 - `client.networks` (`create`, `list`, `get`, `delete`) for private networks, and `private_network_id` on `create`.
 - `client.egressSecrets` (`list`, `set`, `delete`), and `egress_secrets` on `create`.
+- `client.machineSecrets` (`list`, `set`, `delete`, `attach`) for storing encrypted environment variable and file secrets and attaching them to running machines, plus `machine_secrets` on `MachineCreate` and `Machine`.
+- `idle_timeout_seconds` on `MachineUpdate` (`machines.update` and `machine.update`) to change or clear a machine's idle timeout.
 - `model_limit` and `machine_limit` on `keys.create` and `keys.update`: separate spend caps for model calls and for machines, inside `limit`.
+- `KeyScope` type derived from `KeyCreate["scopes"]`, including `"machine_secrets"`.
+- `setup_needed` on `CurrentUser` (`me.get()`).
 - `ProviderSlug` names all 44 providers: 29 model providers and 18 machine providers, with `munito`, `sail` and `openrelay` in both.
 - New fields on a machine: `object`, `agents`, `paused_delete_at`, `provider_secrets`, `bucket_mounts`, `workload_identity`, `sidecars`, `mcp_servers` and `persistent_storage`.
+
+### Fixed
+
+- Redact `DesktopStream.ticket` (and any `ticket` field in responses or formatted error details) so bearer tickets stay readable without printing in `util.inspect`, `console.log`, `JSON.stringify` or error text.
+- Update documentation links in `README.md` to `/machines/*`, `/models/*`, `/dashboard/*`, `/reference/*` and `/cookbooks/overview`.
 
 ### Not yet wrapped
 
