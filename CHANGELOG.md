@@ -4,6 +4,17 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-15
+
+Generated from the Meadow API spec at commit `5259129209f735b716d460394ee4a9de1bb0e44a`.
+
+### Added
+
+- `ProviderSlug` now lists all 50 active providers (24 machine providers), adding `aws`, `gcp`, and `runpod` across machine routing, images, skipped providers, and key `allowed_machine_providers`.
+- Passive machine status: `client.machines.status(machineId)` and `machine.getStatus()` call `GET /v1/machines/{machine_id}/status` and return `MachineStatusSnapshot` without touching idle activity or calling the provider.
+- Exported `MachineStatusSnapshot` and `MachineResourcePressure` types, with `MachineMetrics.resource_pressure` for advisory memory and disk pressure readings.
+- Updated generated OpenAPI types in `components` and `operations` for `Me.self_serve_eligible`, `SelfServeWorkspace`, `CIJob.size` (`gpu`, `macos`), `CIProviderPolicy.allow_reserved_lease`, and the documented `400 unsupported` batch response on `POST /v1/machines/{machine_id}/steer`.
+
 ## [0.4.0] - 2026-12-15
 
 Generated from the Meadow API spec at commit `414073c707520b24abf98fe0413afa35bf884f87`.

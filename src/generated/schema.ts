@@ -24,14 +24,21 @@ export interface paths {
         /**
          * Create a machine
          * @description Starts a machine from a registry image (`image`) or from an image you built
-         *     (`image_id`). The call returns 202 at once with `status: creating`. Then do one
-         *     of three things:
+         *     (`image_id`). The call returns 202 at once with `status: creating` (or
+         *     `status: queued` when `queue_timeout_seconds` is set and the request waits
+         *     for capacity). Then watch readiness in one of four ways:
          *
-         *     - Poll `GET /v1/machines/{machine_id}` until `status` is `running` or `failed`.
-         *     - Add `?wait=true` to hold this request until then, for up to
+         *     - Set `webhook_url` (or configure project webhooks) and receive the
+         *       `machine.running` or `machine.failed` event. Webhooks are the preferred
+         *       path for production workloads.
+         *     - Stream lifecycle updates with SSE on `GET /v1/machines/{machine_id}/events`
+         *       (passive; does not reset `idle_timeout_seconds`).
+         *     - Add `?wait=true` to hold this request until `running` or `failed`, for up to
          *       `wait_timeout_seconds`. If the wait ends first you still get 202 with
-         *       `creating`, and the create continues.
-         *     - Set `webhook_url` and wait for the `machine.running` event.
+         *       `creating` or `queued`, and the create continues.
+         *     - Read passive status on `GET /v1/machines/{machine_id}/status` without
+         *       resetting `idle_timeout_seconds` (or call `GET /v1/machines/{machine_id}`
+         *       for the full record).
          *
          *     The status code is 202 in every case, also when `wait=true` returns a machine
          *     that is `running` or `failed`. Read `status` in the body.
@@ -158,8 +165,9 @@ export interface paths {
          *
          *     This call counts as activity and resets the idle timer of a running machine. A
          *     client that polls more often than `idle_timeout_seconds` keeps the machine alive
-         *     until `timeout_seconds`. To watch without keeping it alive, use
-         *     `GET /v1/machines` or a webhook.
+         *     until `timeout_seconds`. To watch without keeping it alive, use project webhooks,
+         *     `GET /v1/machines/{machine_id}/events` (SSE), `GET /v1/machines/{machine_id}/status`,
+         *     or `GET /v1/machines`.
          *
          *     Scope: `machines`.
          */
@@ -408,6 +416,44 @@ export interface paths {
          *     ```
          */
         patch: operations["updateMachine"];
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a machine's stored status passively
+         * @description Returns a minimal stored-state snapshot for one machine (`id`, `status`,
+         *     `provider`, `created_at`, `updated_at`, `expires_at`, and terminal fields when
+         *     present).
+         *
+         *     This route is strictly passive and read-only. It never updates
+         *     `last_activity_at`, never acquires a lease, never calls the provider, and never
+         *     computes live cost or network usage. Use it for passive polling when you want
+         *     `idle_timeout_seconds` to keep firing, or prefer project webhooks and
+         *     `GET /v1/machines/{machine_id}/events`.
+         *
+         *     Because this route reads stored control-plane state without live provider
+         *     reconciliation, status changes made outside Meadow may lag until the next
+         *     background check, an active `GET /v1/machines/{machine_id}`, or an inbound
+         *     provider webhook.
+         *
+         *     Scope: `machines`.
+         */
+        get: operations["getMachineStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/machines/{machine_id}/exec": {
@@ -974,9 +1020,11 @@ export interface paths {
          *       `expires_at` is the token's expiry, about one hour ahead.
          *     - Modal. `username` is `root`, `private_key` is a new OpenSSH key and `host_key`
          *       is the server's public key. `port` is not 22. `expires_at` is the machine's
-         *       own `expires_at`: the key works until the machine ends or the next call,
-         *       which replaces it. Keys already in the image's `/root/.ssh/authorized_keys`
-         *       are kept. Meadow starts `sshd` in the machine. An image without `sshd` needs
+         *       own `expires_at`. Meadow appends each new managed key to
+         *       `/root/.ssh/authorized_keys` and retains up to 16 recent managed keys
+         *       alongside keys already in the image, so concurrent and reused sessions keep
+         *       working until the machine ends or older managed keys age past the 16-key
+         *       cap. Meadow starts `sshd` in the machine. An image without `sshd` needs
          *       `apt-get` and network access to install it. Put `openssh-server` in the image
          *       when an allow list blocks the package mirror. Modal cannot serve SSH with
          *       `network.block_all`, and is skipped at create for that combination.
@@ -1055,19 +1103,21 @@ export interface paths {
         put?: never;
         /**
          * Create an authenticated machine connection grant
-         * @description Creates a short-lived connection grant for a running machine. Off by default
-         *     behind the feature flag `machine-connections`. Without it, this returns 403
-         *     `feature_disabled`.
+         * @description Preview: creates a short-lived connection grant for a running machine. Off by
+         *     default behind the feature flag `machine-connections`. Without it, this returns
+         *     403 `feature_disabled`.
          *
          *     Meadow selects the best available transport for the machine's provider:
          *
          *     - `native_ssh` (Tier 1): returns the pinned host key and native SSH target for
          *       providers with native SSH (`daytona`, `modal`, `instabox`, `munito`) when the
-         *       machine has SSH enabled and `prefer_relay` is not set.
-         *     - `websocket_relay` (Tier 2): issues distinct single-use 60-second grants for
-         *       the client and guest legs on the binary SSH WebSocket relay. Grants are stored
-         *       only as SHA-256 hashes, never logged, and must be sent inside TLS headers or
-         *       the first WebSocket frame, never in URLs.
+         *       machine has SSH enabled and `prefer_relay` is not set. Native SSH errors are
+         *       returned directly instead of falling through to the relay.
+         *     - `websocket_relay` (Tier 2, Preview): issues distinct single-use 60-second
+         *       grants for the client and guest legs on the binary SSH WebSocket relay. Grants
+         *       are stored only as SHA-256 hashes, never logged, and must be sent inside TLS
+         *       headers or the first WebSocket frame, never in URLs. Traffic requires an active
+         *       guest relay peer redeeming the guest grant on the same instance.
          *
          *     Scope: `machines`.
          */
@@ -1098,8 +1148,10 @@ export interface paths {
         post?: never;
         /**
          * Revoke and close a machine connection
-         * @description Revokes a connection grant and immediately closes both legs of an active
-         *     binary WebSocket relay session. Never behind a feature flag so active
+         * @description Revokes a connection grant, marks the connection closed, and closes both
+         *     legs of an active local binary WebSocket relay session. For native SSH
+         *     connections, this does not revoke the provider SSH key or disconnect an
+         *     existing native TCP session. Never behind a feature flag so active
          *     connections can always be closed.
          *
          *     Scope: `machines`.
@@ -2365,7 +2417,8 @@ export interface paths {
          *     extend it by one step within spend limits and TTL caps while the turn runs.
          *     Prompt text is never logged or persisted in control-plane tables.
          *
-         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *     Preview: off by default, behind the `sandbox-agent-conversations` feature flag
+         *     (returns 403 `feature_disabled` while off).
          *
          *     Scope: `machines`.
          */
@@ -2392,7 +2445,8 @@ export interface paths {
          *     newest first, with non-secret metadata (`id`, `title`, `harness`, `model`,
          *     `status`, `active_turn_id`, `last_event_seq`).
          *
-         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *     Preview: off by default, behind the `sandbox-agent-conversations` feature flag
+         *     (returns 403 `feature_disabled` while off).
          *
          *     Scope: `machines`.
          */
@@ -2421,9 +2475,13 @@ export interface paths {
          * Send mid-turn guidance to a running conversation without stopping it
          * @description Delivers a follow-up guidance message to a running conversation on
          *     `meadow-agentd` without terminating its harness process. Emits
-         *     `steer_queued` and `steer_applied` events. Message text is never logged.
+         *     `steer_queued` and `steer_applied` events when the running turn
+         *     supports live stdin steering. Returns `400` with `error.code` set to
+         *     `unsupported` without queueing an event when the active turn runs in
+         *     non-interactive batch mode. Message text is never logged.
          *
-         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *     Preview: off by default, behind the `sandbox-agent-conversations` feature flag
+         *     (returns 403 `feature_disabled` while off).
          *
          *     Scope: `machines`.
          */
@@ -2451,7 +2509,8 @@ export interface paths {
          * @description Sends SIGINT only to the targeted conversation's process group inside
          *     `meadow-agentd`, leaving sibling conversations on the same machine running.
          *
-         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *     Preview: off by default, behind the `sandbox-agent-conversations` feature flag
+         *     (returns 403 `feature_disabled` while off).
          *
          *     Scope: `machines`.
          */
@@ -2465,14 +2524,17 @@ export interface paths {
     "/v1/machines/{machine_id}/events": {
         parameters: {
             query?: {
-                /** @description Optional conversation id to filter events. */
+                /** @description Optional conversation id to stream structured coding agent conversation events instead of machine lifecycle status events. */
                 convo?: string;
-                /** @description Replay events strictly after this monotonic sequence number. */
+                /** @description Replay coding agent conversation events strictly after this monotonic sequence number. Passing this parameter selects conversation event streaming. */
                 after_seq?: number;
-                /** @description When true, keep the SSE stream open for live events after replaying persisted ones. */
+                /** @description When true with conversation streaming, keep the SSE stream open for live agent events after replaying persisted ones. Passing this parameter selects conversation event streaming. */
                 follow?: boolean;
             };
-            header?: never;
+            header?: {
+                /** @description Optional last SSE event id received by the client. When the current stored status snapshot matches this id, the initial duplicate snapshot is skipped on reconnect. */
+                "Last-Event-ID"?: string;
+            };
             path: {
                 /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
                 machine_id: components["parameters"]["MachineId"];
@@ -2480,14 +2542,24 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream structured coding agent conversation events (SSE)
-         * @description Streams normalized Server-Sent Events (`turn_started`, `assistant_delta`,
-         *     `tool_call`, `tool_result`, `steer_queued`, `steer_applied`,
-         *     `turn_completed`, `turn_interrupted`, `error`, `ttl_extended`) with
-         *     monotonic sequence numbers from `meadow-agentd`. Prompt text and secrets
-         *     are never logged by the control plane.
+         * Stream machine lifecycle status or coding agent events (SSE)
+         * @description Streams Server-Sent Events (`text/event-stream`) for an authorized machine.
          *
-         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *     By default (when `convo`, `after_seq`, and `follow` are omitted), this route
+         *     streams machine lifecycle transitions (`queued`, `creating`, `running`, `paused`,
+         *     `terminating`, `terminated`, `failed`) as `event: status` frames carrying a
+         *     `MachineStatusSnapshot` payload. The stream emits the current stored snapshot
+         *     immediately unless `Last-Event-ID` already matches it, emits periodic comment
+         *     keepalives (`: keepalive`), does not update `last_activity_at`, and closes
+         *     cleanly after emitting a terminal status (`terminated` or `failed`) or reaching
+         *     the bounded stream lifetime.
+         *
+         *     When `convo`, `after_seq`, or `follow` is passed, this route streams normalized
+         *     coding agent conversation events (`turn_started`, `assistant_delta`, `tool_call`,
+         *     `tool_result`, `steer_queued`, `steer_applied`, `turn_completed`,
+         *     `turn_interrupted`, `error`, `ttl_extended`) from `meadow-agentd` behind the
+         *     `sandbox-agent-conversations` feature flag (API key only). Prompt text and
+         *     secrets are never logged by the control plane.
          *
          *     Scope: `machines`.
          */
@@ -3068,6 +3140,11 @@ export interface paths {
          *     and E2B `envd` live stats) sit behind `sandbox-metrics-extended` (default off).
          *     Sending `start` or `end` while that flag is off returns 403 `feature_disabled`.
          *
+         *     Read-only advisory memory and disk pressure (`resource_pressure`) sits behind
+         *     `machine-resource-pressure-advisory` (default off). Phase 1 evaluates native
+         *     E2B metrics only and never triggers outbound alerts, resizes, or automatic
+         *     shutdowns.
+         *
          *     Scope: `machines`. A dashboard session needs the viewer role on the project, the
          *     same as `GET /v1/machines/{machine_id}`.
          */
@@ -3201,7 +3278,8 @@ export interface paths {
          *     and expiry. OAuth tokens, refresh tokens, setup tokens, and terminal output
          *     never enter Meadow storage, logs, recordings, or URLs.
          *
-         *     Behind the `private-agent-logins` feature flag (403 `feature_disabled` while off).
+         *     Preview: behind the `private-agent-logins` feature flag, off by default (returns
+         *     403 `feature_disabled` while off; never accepts a machine key).
          *
          *     Scope: `machines` (owned by a person), or a signed-in `member` or higher in
          *     the dashboard (with `x-meadow-project`).
@@ -3233,7 +3311,8 @@ export interface paths {
          *     to `connected` once verified, or `expired` past `expires_at`. Never returns
          *     the single-use channel ticket, OAuth tokens, or terminal output.
          *
-         *     Behind the `private-agent-logins` feature flag (403 `feature_disabled` while off).
+         *     Preview: behind the `private-agent-logins` feature flag, off by default (returns
+         *     403 `feature_disabled` while off; never accepts a machine key).
          *
          *     Scope: `machines` (owned by a person), or a signed-in `member` or higher in
          *     the dashboard (with `x-meadow-project`).
@@ -3247,7 +3326,8 @@ export interface paths {
          *     its single-use channel ticket, stops any in-flight login process inside the
          *     machine, and preserves any previously connected account.
          *
-         *     Behind the `private-agent-logins` feature flag (403 `feature_disabled` while off).
+         *     Preview: behind the `private-agent-logins` feature flag, off by default (returns
+         *     403 `feature_disabled` while off; never accepts a machine key).
          *
          *     Scope: `machines` (owned by a person), or a signed-in `member` or higher in
          *     the dashboard (with `x-meadow-project`).
@@ -3785,7 +3865,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd`. */
+                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp` or `runpod`. */
                 provider: string;
             };
             cookie?: never;
@@ -4784,7 +4864,7 @@ export interface paths {
                  * @description The machine provider whose build log to read (`daytona`, `modal`, `e2b`, or `agent37`).
                  * @example daytona
                  */
-                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
             };
             cookie?: never;
         };
@@ -5792,7 +5872,7 @@ export interface paths {
          *     project sees every key of the projects they may see, each with its
          *     `project_id`.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd` entry also carries `machine_health`: whether recent
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp` or `runpod` entry also carries `machine_health`: whether recent
          *     machine creates on that provider failed, and whether Meadow is trying it last
          *     for now. It is read-only.
          *
@@ -5834,7 +5914,7 @@ export interface paths {
          *
          *     | Provider | Fields |
          *     | --- | --- |
-         *     | `google`, `deepseek`, `fal`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `experientiallabs`, `morse`, `tinfoil`, `replicate`, `morph` | `api_key` |
+         *     | `google`, `deepseek`, `fal`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `arcee`, `experientiallabs`, `dotwave`, `morse`, `tinfoil`, `replicate`, `morph` | `api_key` |
          *     | `openai` | `api_key`, and optionally `organization`, `project` and `region` (`us` or `eu`) |
          *     | `anthropic` | `api_key`, and optionally `workspace_id` |
          *     | `xai` | `api_key`, and optionally `region` (`us`), or `client_cert_pem` and `client_key_pem` |
@@ -5866,6 +5946,10 @@ export interface paths {
          *     | `starsling` | `api_key`, and optionally `org` (a StarSling bearer token or API key, and an optional GitHub organization login that pins org-scoped control-plane calls) |
          *     | `digitalocean` | `api_key`, `team_uuid`, and optionally `vpc_uuid`, `firewall_id`, `region`, `connection_id` (a scoped DigitalOcean team personal access token verified against `GET /v2/account` and bound to `account.team.uuid`, with optional isolated VPC, deny-inbound firewall, region, and connection scope pins) |
          *     | `boxd` | `api_key` (a boxd API key, `bxd_...`, fenced to one boxd organization) |
+         *     | `byoc` | Not stored via `/v1/provider-keys/byoc` (returns 400 `parameter_invalid`). Enroll customer-owned machines with Ed25519 pairing via `POST /v1/byoc/pairings` or `meadow node join`. |
+         *     | `aws` | `role_arn`, `external_id`, `region`, `subnet_id`, `security_group_id`, and optionally `ami_id`, `key_name`, `connection_id`, `broker_access_key_id`, `broker_secret_access_key`, `broker_session_token` (scoped customer IAM role assumed via STS `AssumeRole` with `ExternalId`, verified via `GetCallerIdentity`, and bound to the customer's AWS account, region, private subnet, and deny-inbound security group; separate from `bedrock`) |
+         *     | `gcp` | `project_id`, `subnetwork`, `zone` (or `region`), plus one auth mode (`wif_audience` + `service_account_email` with optional `sts_token_url` / `subject_token`, or `service_account_json`, or short-lived `access_token`), and optionally `project_number`, `source_image`, `network_tag`, `connection_id`, `allow_public_ip` (scoped Compute Engine provisioning credentials verified via subnetwork read; separate from `vertex`) |
+         *     | `runpod` | `api_key` (a RunPod API key scoped to `pods:read` and `pods:write`, verified via `GET /v1/pods`; launches Secure Cloud Pods only) |
          *
          *     Rules:
          *
@@ -5917,9 +6001,13 @@ export interface paths {
          *
          *       `meshapi`: store a router service key (`rsk_...`); an admin key (`mak_...`) returns 400. The check is `GET https://api.meshapi.ai/v1/models`.
          *
+         *       `arcee`: the check is `GET https://api.arcee.ai/api/v1/models`.
+         *
          *       `truefoundry`: the check is `GET https://gateway.truefoundry.ai/models`, or `GET <base_url>/models` when `base_url` is set. `base_url` must be an `https` URL on a public host with no userinfo, query or fragment.
          *
          *       `experientiallabs`: the check is `GET https://api.experientiallabs.ai/v1/models`.
+         *
+         *       `dotwave`: the check is `GET https://api.dotwave.ai/v1/models`.
          *
          *       `morse`: the check is `GET https://inference.trymorse.ai/v1/key`. A `sealed_only` key returns 400.
          *
@@ -6004,7 +6092,7 @@ export interface paths {
          *     keys stay and move up. Model calls and new machines stop using that key at
          *     once.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd` key that still has machines starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp` or `runpod` key that still has machines starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many. Disable the key instead (`PATCH
          *     /v1/provider-keys/{provider}/keys/{name}` with `{"disabled": true}`): no new
@@ -6342,6 +6430,34 @@ export interface paths {
          *     Behind the feature flag `e2b-mcp-gateway`. Scope: `admin`.
          */
         delete: operations["deleteMCPSecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/providers/boat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a Boat lifecycle event
+         * @description Boat calls this route to push machine lifecycle transitions (`running`, `paused`,
+         *     `stopped`, `terminated`, `failed`). It needs no Meadow API key: the HMAC-SHA256
+         *     signature in `X-Boat-Signature-256` (or `X-Boat-Signature`) verified against
+         *     `MEADOW_BOAT_WEBHOOK_SECRET` in constant time is the only credential.
+         *
+         *     Off by default, behind the `provider-boat-webhooks` feature flag. Fails closed
+         *     with 503 when `MEADOW_BOAT_WEBHOOK_SECRET` is unset, and returns 401 on a missing
+         *     or invalid signature. Deliveries are bounded to 64 KiB and deduplicated by event
+         *     id. Unknown or non-Boat machine ids return 200 with `outcome: "unknown_machine"`.
+         */
+        post: operations["receiveBoatWebhook"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6804,15 +6920,18 @@ export interface paths {
          *     whether to offer setup. A signed-in person who belongs to no account also
          *     gets 200. Their `memberships` is empty and `open_invites` lists the open
          *     invites to their email.
-         *     Every other route except `POST /v1/me/sign-out` and
+         *     Every other route except `POST /v1/me/sign-out`,
+         *     `POST /v1/me/workspace`, and
          *     `POST /v1/invites/{invite_id}/accept` answers a person in no account with
          *     403 `no_account_access` (`POST /v1/me/sign-out` also accepts a member of a
          *     disabled account).
          *
-         *     No request joins an account by itself: the person accepts one of `open_invites`
-         *     with `POST /v1/invites/{invite_id}/accept`. `open_invites` is empty when the
-         *     person already belongs to an account, and when `user.email_verified` is false:
-         *     an invite matches only an email the sign-in provider verified.
+         *     No request joins or creates an account by itself: the person accepts one of
+         *     `open_invites` with `POST /v1/invites/{invite_id}/accept`, or creates a
+         *     personal workspace with `POST /v1/me/workspace` when `self_serve_eligible`
+         *     is true. `open_invites` is empty when the person already belongs to an
+         *     account, and when `user.email_verified` is false: an invite matches only an
+         *     email the sign-in provider verified.
          *
          *     People: any signed-in person, with or without an account. An API key gets 403
          *     `scope_missing`.
@@ -6896,6 +7015,47 @@ export interface paths {
          *     ```
          */
         post: operations["signOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Provision a personal workspace for the signed-in person
+         * @description Creates a personal Meadow account, an `owner` membership for the caller,
+         *     a starter `default` project, and a `workspace.provisioned` audit entry in
+         *     one database transaction when self-serve signup is enabled on the server.
+         *     Requires a verified email (`user.email_verified: true`); an unverified
+         *     session gets 403 `email_not_verified`.
+         *
+         *     When self-serve signup is disabled on the server (the default), every
+         *     session call gets 403 `self_serve_disabled` and nothing is created.
+         *
+         *     Idempotent and safe under retries: if the person already belongs to an
+         *     account, or a concurrent call creates it first, Meadow creates nothing
+         *     else and answers 200 with `created: false` and the existing account and
+         *     project ids.
+         *
+         *     People: any signed-in person with a verified email. An API key gets 403
+         *     `scope_missing`.
+         *
+         *     ```bash
+         *     curl -sS -X POST "$MEADOW_BASE_URL/v1/me/workspace" \
+         *       -H "Authorization: Bearer $SESSION_TOKEN" -H "Content-Type: application/json" \
+         *       -d '{}'
+         *     ```
+         */
+        post: operations["createMyWorkspace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7249,7 +7409,7 @@ export interface paths {
          *     position. Model calls stop using it at once. Project routing that names it
          *     skips it.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd` key that still has machines starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp` or `runpod` key that still has machines starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many and suggests disabling the key instead
          *     (`PATCH` with `{"disabled": true}`), which stops new machines and leaves the
@@ -7747,7 +7907,7 @@ export interface paths {
          * List CI repository installations
          * @description Lists GitHub Actions CI repository bindings for the project in context.
          *
-         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         *     Preview: behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
          */
         get: operations["listCIInstallations"];
         put?: never;
@@ -7757,7 +7917,7 @@ export interface paths {
          *     with provider routing, isolation policy, concurrency cap, and optional
          *     spend-key reference.
          *
-         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         *     Preview: behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
          */
         post: operations["createCIInstallation"];
         delete?: never;
@@ -7783,7 +7943,7 @@ export interface paths {
          * Disconnect a CI repository binding
          * @description Disconnects a GitHub repository from Meadow CI.
          *
-         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         *     Preview: behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
          */
         delete: operations["deleteCIInstallation"];
         options?: never;
@@ -7793,7 +7953,7 @@ export interface paths {
          * @description Updates pause state, enabled flag, provider policy, isolation policy,
          *     concurrency cap, or spend-key reference for one CI repository binding.
          *
-         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         *     Preview: behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
          */
         patch: operations["updateCIInstallation"];
         trace?: never;
@@ -7811,7 +7971,7 @@ export interface paths {
          *     context, including provider, queue time, duration, cache hit, cost,
          *     fallback explanation, and machine cleanup state.
          *
-         *     Behind the `ci-github-app` feature flag, off by default. Scope: `machines`.
+         *     Preview: behind the `ci-github-app` feature flag, off by default. Scope: `machines`.
          */
         get: operations["listCIJobs"];
         put?: never;
@@ -7838,7 +7998,7 @@ export interface paths {
          *     persists the per-provider eligibility report, and returns the updated
          *     installation.
          *
-         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         *     Preview: behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
          */
         post: operations["runCIConformance"];
         delete?: never;
@@ -7862,7 +8022,7 @@ export interface paths {
          * @description Marks matching portable dependency and Docker BuildKit cache entries
          *     purged in Postgres and deletes their immutable archives from GCS.
          *
-         *     Behind the `ci-portable-caches` feature flag, off by default. Scope: `admin`.
+         *     Preview: behind the `ci-portable-caches` feature flag, off by default. Scope: `admin`.
          */
         delete: operations["purgeCICaches"];
         options?: never;
@@ -7881,7 +8041,9 @@ export interface paths {
         put?: never;
         /**
          * Receive a GitHub Actions CI webhook
-         * @description GitHub calls this route for `workflow_job` and `installation` events.
+         * @description Preview: behind the `ci-github-app` feature flag, off by default.
+         *
+         *     GitHub calls this route for `workflow_job` and `installation` events.
          *     Meadow verifies `X-Hub-Signature-256` with constant-time HMAC-SHA256
          *     before decoding JSON, deduplicates `X-GitHub-Delivery`, persists the
          *     delivery and job state in Postgres, and returns `202 Accepted`.
@@ -10258,10 +10420,10 @@ export interface components {
         /**
          * @description The name of a provider. Model providers and machine providers share one list.
          *     Model providers: `anthropic`, `openai`, `google`, `xai`, `azure`, `bedrock`,
-         *     `vertex`, `openrouter`, `fireworks`, `deepseek`, `wafer`, `fal`, `mistral`, `munito`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `arcee`, `truefoundry`, `experientiallabs`, `dotwave`, `morse`, `tinfoil`, `replicate`, `morph`, `sail`, `openrelay`. Machine providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`.
+         *     `vertex`, `openrouter`, `fireworks`, `deepseek`, `wafer`, `fal`, `mistral`, `munito`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `arcee`, `truefoundry`, `experientiallabs`, `dotwave`, `morse`, `tinfoil`, `replicate`, `morph`, `sail`, `openrelay`. Machine providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`.
          * @enum {string}
          */
-        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "blacksmith" | "hyperbrowser" | "boxesdev" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "blacksmith" | "hyperbrowser" | "boxesdev" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
         /**
          * @description A model provider (`anthropic`), or one stored key of it written
          *     `provider:key` (`anthropic:batch`), where `key` is the key's name. A provider
@@ -10698,7 +10860,7 @@ export interface components {
              *     in the route's `excluded` with reason `ignored`. A project's
              *     `routing.machines` does not take it and returns 400.
              */
-            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
+            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod")[];
             /**
              * @description Order the providers by a measure instead of by `order`. The values are
              *     OpenRouter's (https://openrouter.ai/docs/guides/routing/provider-selection.md).
@@ -10707,7 +10869,7 @@ export interface components {
              *       price table `GET /v1/pricing` returns. A provider whose price is unknown
              *       goes last.
              *     - `latency`: shortest median create time first, over this account's last 20
-             *       creates each provider served in the past 24 hours, as October does. A
+             *       creates each provider served in the past 24 hours, as OpenRouter does. A
              *       provider with none goes last. A tie is broken by price.
              *     - `throughput`, OpenRouter's third value, has no meaning for a machine and returns 400.
              *
@@ -10856,6 +11018,37 @@ export interface components {
              *       minimum GPU VRAM floor in GiB), and `mode` (`owned_only`, the default, or
              *       `owned_first` for explicit pre-start overflow to later providers in
              *       `provider.order`).
+             *     - `aws`: `instance_type` (optional explicit EC2 Linux CPU or GPU instance type
+             *       such as `t3.small`, `t3.medium`, `c7i.large`, `c7i.xlarge`, `c7i.2xlarge`,
+             *       `m7i.2xlarge`, `c7i.4xlarge`, `c7i.8xlarge`, `g6.xlarge`, `g6.12xlarge`,
+             *       `g5.xlarge`, `g5.12xlarge`, `g6e.xlarge`, `p5.48xlarge`), `ami_id` (optional
+             *       approved AMI ID `ami-...`; overrides credential default when credential does
+             *       not pin one), `region` (must match the region pinned on the stored credential),
+             *       `subnet_id` (must match the private subnet pinned on the stored credential),
+             *       `security_group_id` (must match the deny-inbound security group pinned on the
+             *       stored credential), and `key_name` (optional EC2 key pair name). Instances
+             *       always launch private-only with IMDSv2 enforced (hop limit 1), encrypted gp3
+             *       root EBS volumes deleted on termination, and shutdown behavior terminate.
+             *     - `gcp`: `machine_type` (optional explicit GCE Linux CPU or GPU machine type
+             *       such as `e2-small`, `e2-medium`, `n2-standard-2`, `c3-standard-4`,
+             *       `n2-standard-8`, `c3-standard-8`, `n2-standard-16`, `n2-standard-32`,
+             *       `g2-standard-4`, `g2-standard-48`, `a2-highgpu-1g`, `a2-highgpu-4g`,
+             *       `a3-highgpu-1g`, `a3-highgpu-8g`), `source_image` (optional approved GCE
+             *       Linux image path `projects/<project>/global/images/...`), `zone` (must match
+             *       the zone or region pinned on the stored credential), `region` (must match the
+             *       region pinned on the stored credential), `subnetwork` (must match the
+             *       subnetwork pinned on the stored credential), and `network_tag` (optional
+             *       network tag). Instances launch with private NICs by default, encrypted
+             *       auto-delete boot disks, `block-project-ssh-keys: "true"`, zero guest default
+             *       service account, and a `maxRunDuration` delete backstop.
+             *     - `runpod`: `gpu_type_id` (optional explicit RunPod Secure Cloud GPU type ID
+             *       such as `NVIDIA GeForce RTX 4090`, `NVIDIA L4`, `NVIDIA A40`, `NVIDIA L40S`,
+             *       `NVIDIA A100 80GB PCIe`, or `NVIDIA H100 80GB HBM3`), `cpu_flavor_id`
+             *       (optional explicit RunPod Secure Cloud CPU flavor ID such as `cpu3c` or
+             *       `cpu3g`), `min_vram_gb` (optional minimum per-GPU VRAM in GiB), and
+             *       `data_center_id` (optional Secure Cloud datacenter ID such as `us-tx-3` or
+             *       `eu-ro-1`). Pods always launch on RunPod Secure Cloud (`cloudType: "SECURE"`)
+             *       with ephemeral container and pod volume storage deleted on teardown.
              *
              *     These options are off for a new account. While one is off, a create whose
              *     route holds the provider it is set for returns 403 `feature_disabled`, also
@@ -11446,7 +11639,7 @@ export interface components {
          *       "error": null,
          *       "machine_ended": false,
          *       "created_at": "2026-01-01T00:49:00Z",
-         *       "expires_at": "2026-01-01T01:11:00Z"
+         *       "expires_at": "2026-01-01T01:15:00Z"
          *     }
          */
         Snapshot: {
@@ -11732,7 +11925,7 @@ export interface components {
         /** @description One machine provider, with each way it can run a machine. */
         Provider: {
             /**
-             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd`.
+             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp` or `runpod`.
              * @example modal
              */
             id: string;
@@ -12203,6 +12396,48 @@ export interface components {
          * @enum {string}
          */
         MachineStatus: "queued" | "creating" | "running" | "paused" | "terminating" | "terminated" | "failed";
+        /** @description Minimal stored lifecycle status snapshot returned by `GET /v1/machines/{machine_id}/status` and `GET /v1/machines/{machine_id}/events`. */
+        MachineStatusSnapshot: {
+            /**
+             * @description Always `machine_status`.
+             * @enum {string}
+             */
+            object: "machine_status";
+            /**
+             * @description The machine id.
+             * @example mch_000038c2
+             */
+            id: string;
+            status: components["schemas"]["MachineStatus"];
+            /** @description The provider hosting the machine. Null until one accepts it. */
+            provider: string | null;
+            /**
+             * Format: date-time
+             * @description When the create call was accepted.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the stored machine record last changed.
+             */
+            updated_at: string;
+            /**
+             * Format: date-time
+             * @description When the machine lifetime or current always-on window ends. Null until running.
+             */
+            expires_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the machine became terminated. Null otherwise.
+             */
+            terminated_at?: string | null;
+            /** @description Why the machine failed when `status` is `failed`. Null otherwise. */
+            failure_reason?: string | null;
+            /** @description Why Meadow paused or ended the machine on its own. Null otherwise. */
+            status_reason?: string | null;
+            /** @description Notice that this snapshot reflects stored control-plane state without live provider reconciliation. */
+            stale_reconcile_notice: string;
+        };
         /**
          * @description Login for a private registry image. On `POST /v1/machines` it needs `image`, and
          *     cannot be combined with `image_id` or a Meadow image id in `image`. On
@@ -12447,7 +12682,7 @@ export interface components {
              * @description Providers to build on now. Default is every provider in the project's machine
              *     order that the account has a key for. Returns 403 on a locked project.
              */
-            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
+            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod")[];
             /**
              * @description Register images that already exist at the providers, in place of
              *     `dockerfile`. One entry per provider. Each provider must have a usable key in
@@ -12471,7 +12706,7 @@ export interface components {
              * @description The provider that holds the image.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
             /**
              * @description The provider's name or id for the image: a Daytona snapshot name or id, or a
              *     Modal image id (`im-...`). Where the `modal-image-names` feature flag is on, a
@@ -12492,7 +12727,7 @@ export interface components {
              * @description The provider this build is for.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
             /**
              * @description `building` until the provider finishes. `ready` means machines can start from it on this provider. `failed` carries the reason in `error`.
              * @enum {string}
@@ -12622,7 +12857,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
+            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod")[];
             /** @description The label given at create. Null when none was given. */
             name?: string | null;
             /** @description True when this image is tagged or detected as supporting a graphical desktop (VNC/computer-use). */
@@ -13466,7 +13701,7 @@ export interface components {
              */
             failure_reason?: null | "all_providers_failed" | "image_pull_failed" | "build_failed" | "timeout" | "provider_lost" | "queue_timeout" | "queue_admission_refused" | "internal";
             /** @description The provider hosting the machine. Null until one accepts it. */
-            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc") | null;
+            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod") | null;
             /** @description The provider's own id, for finding the machine in their dashboard. */
             provider_machine_id?: string | null;
             /** @description Every try to create the machine, in order. Empty until the first try ends. */
@@ -13755,7 +13990,7 @@ export interface components {
         };
         MachineRouteCandidate: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
             /**
              * @description Name of the stored provider key that a create on this provider would use, or null when none could be resolved.
              * @example default
@@ -13845,7 +14080,7 @@ export interface components {
         };
         MachineRouteExclusion: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
             /**
              * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `allow_reserved_lease: true` or `reservation.accept_minimum_charge: true`, or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `gpu` when no configuration offers a requested GPU alongside the rest of the request; `timeout_seconds` when no configuration allows the requested `timeout_seconds` alongside the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key; `private_network_on_other_provider` when `private_network_id` names a network on another provider or key, or the provider has no private networks; `region` when the configuration does not list `region`, cannot place this create there, or a `provider.options` entry names another region.
              * @example no_provider_key
@@ -13862,7 +14097,7 @@ export interface components {
         /** @description One provider that Meadow moved to the end of a machine create's route, and why. */
         SkippedProvider: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
             /**
              * @description The attempt reason that opened the provider's breaker, as in
              *     `attempts[].reason`: `quota_exceeded`, `no_capacity`, `rate_limited`,
@@ -14398,6 +14633,29 @@ export interface components {
             oom_kills?: components["schemas"]["MachineOOMKill"][];
             /** @description Historical samples in the requested `start` to `end` range (behind `sandbox-metrics-extended`). Omitted when no range was requested. */
             samples?: components["schemas"]["MachineMetricsSample"][];
+            resource_pressure?: components["schemas"]["MachineResourcePressure"];
+        };
+        /** @description Read-only advisory memory and disk pressure evaluation for a running machine (behind `machine-resource-pressure-advisory`). Never triggers automatic shutdowns, resizes, or outbound alerts. */
+        MachineResourcePressure: {
+            /**
+             * @description Overall advisory pressure level. `unknown` means memory and disk metrics were missing or unmeasurable.
+             * @enum {string}
+             */
+            level: "none" | "warning" | "critical" | "unknown";
+            /**
+             * Format: double
+             * @description Effective memory use percentage after subtracting reclaimable page cache when reported. Null when memory metrics are absent or total memory is not positive.
+             */
+            memory_pressure_pct: number | null;
+            /**
+             * Format: double
+             * @description Root filesystem disk use percentage. Null when disk metrics are absent or total disk is not positive.
+             */
+            disk_pressure_pct: number | null;
+            /** @description Machine-readable pressure reasons for warning or critical levels, such as `memory_pressure_warning` or `disk_pressure_critical`. */
+            reasons: string[];
+            /** @description Always `true` in Phase 1. Confirms this status is read-only and takes no automatic action. */
+            advisory_only: boolean;
         };
         /** @description One out-of-memory kill reported by the machine kernel. */
         MachineOOMKill: {
@@ -15637,7 +15895,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
+            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod")[];
             /**
              * Format: date-time
              * @description When the key stops working. Must be in the future. Null or left out means it does not expire.
@@ -16041,7 +16299,7 @@ export interface components {
             /** @description The new list of model providers, with the rules of `allowed_models` here. Null removes the list. */
             allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[] | null;
             /** @description The new list of machine providers, with the rules of `allowed_models` here. Null removes the list. */
-            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[] | null;
+            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod")[] | null;
         };
         Key: components["schemas"]["KeyCreate"] & {
             /** @description The key id (`key_...`). Use it to read, update or revoke the key. It is not the secret. */
@@ -16307,6 +16565,11 @@ export interface components {
              */
             setup_needed: boolean;
             /**
+             * @description True when self-serve signup is enabled on the server, the person belongs to no
+             *     account yet, and `user.email_verified` is true. False otherwise.
+             */
+            self_serve_eligible: boolean;
+            /**
              * @description Every feature flag and whether it is on for the person's account, and for the
              *     project `x-meadow-project` names when the request sends it. Keyed by flag key,
              *     such as `sandboxes-create` or `provider-e2b`. A route whose flag is off answers
@@ -16316,6 +16579,25 @@ export interface components {
             features: {
                 [key: string]: boolean;
             };
+        };
+        SelfServeWorkspaceCreate: {
+            /** @description Optional name for the new personal account. Defaults to `Personal` when omitted. */
+            name?: string;
+        };
+        SelfServeWorkspace: {
+            /** @enum {string} */
+            object: "workspace";
+            /** @description True when this request created the workspace; false when an existing membership was returned idempotently. */
+            created: boolean;
+            /** @description The account id (`acc_...`). */
+            account_id: string;
+            /** @description The account display name. */
+            account_name: string;
+            /** @description The default project id (`prj_...`). */
+            project_id: string;
+            /** @description The default project name. */
+            project_name: string;
+            role: components["schemas"]["Role"];
         };
         OpenInvite: {
             /** @description The invite's id. The invite link carries the same value. */
@@ -16502,6 +16784,10 @@ export interface components {
              *     - `starsling`: `{api_key}`, and optionally `org`, a StarSling bearer token and an optional GitHub organization login that pins org-scoped control-plane calls.
              *     - `digitalocean`: `{api_key, team_uuid}`, and optionally `vpc_uuid`, `firewall_id`, `region`, `connection_id`, a scoped DigitalOcean team personal access token bound to `team_uuid` via `GET /v2/account`.
              *     - `boxd`: `{api_key}`, a boxd API key (`bxd_...`).
+             *     - `byoc`: not stored via `PUT /v1/provider-keys/byoc` (returns 400 `parameter_invalid`). Enroll customer-owned machines via `POST /v1/byoc/pairings` or `meadow node join`.
+             *     - `aws`: `{role_arn, external_id, region, subnet_id, security_group_id}`, and optionally `ami_id`, `key_name`, `connection_id`, `broker_access_key_id`, `broker_secret_access_key`, `broker_session_token`, a scoped AWS IAM role assumed via STS `AssumeRole` with `ExternalId` and verified via `GetCallerIdentity`.
+             *     - `gcp`: `{project_id, subnetwork}` plus `zone` (or `region`) and one auth mode (`wif_audience` + `service_account_email`, or `service_account_json`, or `access_token`), and optionally `sts_token_url`, `subject_token`, `project_number`, `source_image`, `network_tag`, `connection_id`, `allow_public_ip`. Kept separate from `vertex`.
+             *     - `runpod`: `{api_key}`, a RunPod API key scoped to `pods:read` and `pods:write`, verified via `GET /v1/pods`.
              *
              *     Any other field returns 400. A string field longer than 8192 bytes returns
              *     400 `parameter_invalid` naming it, before any call to the provider.
@@ -17420,7 +17706,7 @@ export interface components {
         };
         /**
          * @description What Meadow remembers about recent machine creates on this provider with this
-         *     account's key. Present for machine providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`) only. It is a circuit breaker.
+         *     account's key. Present for machine providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`) only. It is a circuit breaker.
          *     `closed`: the provider is tried in its usual place. `open`: it failed lately, so a
          *     create with another provider in its route tries the other one first, until
          *     `retry_at`. `half_open`: one create is trying it again, and that create's result
@@ -17508,6 +17794,8 @@ export interface components {
             ignore?: string[];
             /** @enum {string} */
             sort?: "price" | "latency";
+            /** @description Explicitly allow 24-hour reserved macOS leases alongside per-second macOS providers. */
+            allow_reserved_lease?: boolean;
         };
         CIConformanceProviderResult: {
             provider: string;
@@ -17593,7 +17881,7 @@ export interface components {
             head_sha: string;
             label: string;
             /** @enum {string} */
-            size: "s" | "m" | "l";
+            size: "s" | "m" | "l" | "macos" | "gpu";
             /** @enum {string} */
             status: "queued" | "provisioning" | "waiting_pickup" | "running" | "completed" | "cancelled" | "failed";
             conclusion: string;
@@ -18851,6 +19139,37 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getMachineStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored status snapshot for the machine. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineStatusSnapshot"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     execInMachine: {
         parameters: {
             query?: never;
@@ -19600,6 +19919,20 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "object": "machine_connection",
+                     *       "id": "conn_0000a1b2",
+                     *       "machine_id": "mch_0000a1b2",
+                     *       "provider": "daytona",
+                     *       "purpose": "ssh",
+                     *       "transport": "native_ssh",
+                     *       "status": "pending",
+                     *       "created_at": "2026-01-01T01:10:00Z",
+                     *       "grant_expires_at": "2026-01-01T01:11:00Z",
+                     *       "expires_at": "2026-01-01T01:13:00Z"
+                     *     }
+                     */
                     "application/json": components["schemas"]["MachineConnection"];
                 };
             };
@@ -21187,7 +21520,16 @@ export interface operations {
                     "application/json": components["schemas"]["MachineSteerResponse"];
                 };
             };
-            400: components["responses"]["Error"];
+            /** @description Invalid request, or `error.code: unsupported` when the active turn runs in non-interactive batch mode (default native CLIs). Wait for the turn to complete and send a follow-up prompt instead. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["MachineNotFound"];
@@ -21243,14 +21585,17 @@ export interface operations {
     streamMachineEvents: {
         parameters: {
             query?: {
-                /** @description Optional conversation id to filter events. */
+                /** @description Optional conversation id to stream structured coding agent conversation events instead of machine lifecycle status events. */
                 convo?: string;
-                /** @description Replay events strictly after this monotonic sequence number. */
+                /** @description Replay coding agent conversation events strictly after this monotonic sequence number. Passing this parameter selects conversation event streaming. */
                 after_seq?: number;
-                /** @description When true, keep the SSE stream open for live events after replaying persisted ones. */
+                /** @description When true with conversation streaming, keep the SSE stream open for live agent events after replaying persisted ones. Passing this parameter selects conversation event streaming. */
                 follow?: boolean;
             };
-            header?: never;
+            header?: {
+                /** @description Optional last SSE event id received by the client. When the current stored status snapshot matches this id, the initial duplicate snapshot is skipped on reconnect. */
+                "Last-Event-ID"?: string;
+            };
             path: {
                 /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
                 machine_id: components["parameters"]["MachineId"];
@@ -21259,7 +21604,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Structured Server-Sent Events stream. */
+            /** @description Server-Sent Events stream. */
             200: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -21965,6 +22310,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "object": "machine_agent_login",
+                     *       "id": "mal_0000a1b2",
+                     *       "machine_id": "mch_0000a1b2",
+                     *       "owner_user_id": "usr_0000a1b2",
+                     *       "agent": "codex",
+                     *       "alias": "work",
+                     *       "mode": "device_code",
+                     *       "generation": 1,
+                     *       "state": "awaiting_browser",
+                     *       "next_action": "open_verification_uri",
+                     *       "verification_uri": "https://auth.openai.com/codex/device",
+                     *       "verification_host": "auth.openai.com",
+                     *       "device_user_code": "ABCD-1234",
+                     *       "channel_ticket": null,
+                     *       "expires_at": "2026-01-01T01:12:00Z",
+                     *       "created_at": "2026-01-01T01:10:00Z",
+                     *       "updated_at": "2026-01-01T01:10:00Z"
+                     *     }
+                     */
                     "application/json": components["schemas"]["MachineAgentLogin"];
                 };
             };
@@ -22870,7 +23236,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd`. */
+                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp` or `runpod`. */
                 provider: string;
             };
             cookie?: never;
@@ -24412,7 +24778,7 @@ export interface operations {
                  * @description The machine provider whose build log to read (`daytona`, `modal`, `e2b`, or `agent37`).
                  * @example daytona
                  */
-                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod";
             };
             cookie?: never;
         };
@@ -26620,6 +26986,62 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    receiveBoatWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed and processed. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderWebhookDelivery"];
+                };
+            };
+            400: components["responses"]["Error"];
+            /** @description The signature is missing or invalid. */
+            401: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The `provider-boat-webhooks` feature flag is off. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            /** @description Boat webhook ingestion is not configured (`MEADOW_BOAT_WEBHOOK_SECRET` is unset). */
+            503: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listE2BWebhooks: {
         parameters: {
             query?: never;
@@ -27409,6 +27831,47 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenPerson"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createMyWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SelfServeWorkspaceCreate"];
+            };
+        };
+        responses: {
+            /** @description The person already belonged to an account; returned idempotently. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfServeWorkspace"];
+                };
+            };
+            /** @description The personal workspace was created. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfServeWorkspace"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
         };
@@ -28632,7 +29095,16 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenAdmin"];
+            /** @description Rejected by policy (disabled `ci-github-app` flag, paused or disabled installation, fork PR blocked, or public repository blocked). */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -28950,7 +29422,16 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenMachines"];
+            /** @description Node is revoked or unauthorized, or the `provider-byoc` flag is off. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -28984,7 +29465,16 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenMachines"];
+            /** @description Node is revoked or unauthorized, or the `provider-byoc` flag is off. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -29020,7 +29510,16 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenMachines"];
+            /** @description Node is revoked or unauthorized, or the `provider-byoc` flag is off. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
@@ -29057,7 +29556,16 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenMachines"];
+            /** @description Node is revoked or unauthorized, or the `provider-byoc` flag is off. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
@@ -29096,7 +29604,16 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenMachines"];
+            /** @description Node is revoked or unauthorized, or the `provider-byoc` flag is off. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["ResourceNotFound"];
             409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
