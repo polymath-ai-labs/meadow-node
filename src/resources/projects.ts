@@ -3,7 +3,14 @@ import { pathId } from "../ids.js";
 import { onePageList, type PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
 import type { components } from "../generated/schema.js";
-import type { Project, ProjectCreate, ProjectMember, ProjectUpdate } from "../types.js";
+import type {
+  Project,
+  ProjectAlertPreferences,
+  ProjectAlertPreferencesWrite,
+  ProjectCreate,
+  ProjectMember,
+  ProjectUpdate,
+} from "../types.js";
 
 /**
  * `/v1/projects`: projects and the people added to them. Reach it as
@@ -144,5 +151,44 @@ export class Projects {
       params: { path: { project_id: pathId(projectId, "projectId"), user_id: pathId(userId, "userId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
+  }
+
+  /**
+   * Reads the project's alert preferences catalog, channel masters, destination
+   * readiness, and effective delivery states.
+   *
+   * Needs the `admin` scope, or a dashboard session of `viewer` or above.
+   *
+   * @param projectId - The project's `id`.
+   */
+  async getAlertPreferences(projectId: string, options: RequestOptions = {}): Promise<WithRequestID<ProjectAlertPreferences>> {
+    const { data } = await this.#core.api.GET("/v1/projects/{project_id}/alert-preferences", {
+      params: { path: { project_id: pathId(projectId, "projectId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
+  }
+
+  /**
+   * Replaces the project's email and webhook master switches and sparse set of
+   * per-event alert overrides. Omitted events revert to catalog defaults. Safe
+   * to repeat with the same `revision`.
+   *
+   * Needs the `admin` scope, or a dashboard session of `admin` or `owner`.
+   *
+   * @param projectId - The project's `id`.
+   * @param body - The current `revision`, `channels`, and sparse `overrides`.
+   */
+  async setAlertPreferences(
+    projectId: string,
+    body: ProjectAlertPreferencesWrite,
+    options: RequestOptions = {},
+  ): Promise<WithRequestID<ProjectAlertPreferences>> {
+    const { data } = await this.#core.api.PUT("/v1/projects/{project_id}/alert-preferences", {
+      params: { path: { project_id: pathId(projectId, "projectId") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
   }
 }

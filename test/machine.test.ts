@@ -295,3 +295,81 @@ describe("v0.4.1 passive status, resource pressure and providers", () => {
     assert.equal(JSON.parse(seen[1]!.body).spend_headers, true);
   });
 });
+
+describe("v0.4.2 alert preferences, cached_only metrics and providers", () => {
+  it("reads and replaces project alert preferences and sends cached_only on metrics", async () => {
+    const prefsBody = {
+      object: "project_alert_preferences",
+      project_id: "prj_0000000000000000000000p1",
+      revision: "r1.c1",
+      updated_at: "2026-01-01T00:00:00Z",
+      can_edit: true,
+      channels: { email: true, webhook: true },
+      destinations: { email_ready: true, webhook_configured: true, budget_email_configured: false },
+      events: [
+        {
+          event_type: "budget.threshold_crossed",
+          category: "budgets",
+          stage: "live",
+          label: "Budget threshold reached",
+          description: "Triggers when project spend crosses a configured alert threshold.",
+          defaults: { email: true, webhook: true },
+          email: true,
+          webhook: false,
+          email_state: "active",
+          webhook_state: "off",
+        },
+      ],
+    };
+    const metricsBody = {
+      object: "machine_metrics",
+      machine_id: "mch_0000000000000000000000a1",
+      provider: "e2b",
+      source: "control_plane",
+      sampled_at: "2026-01-01T00:00:00Z",
+    };
+    const keyBody = {
+      id: "key_0000000000000000000000k1",
+      project_id: "prj_0000000000000000000000p1",
+      created_at: "2026-01-01T00:00:00Z",
+      secret: "mdw_test_00000000000000000000000000000000",
+    };
+    const { fetch, seen } = scripted(
+      reply(200, prefsBody),
+      reply(200, prefsBody),
+      reply(200, metricsBody),
+      reply(201, keyBody),
+    );
+    const c = client(fetch);
+
+    const got = await c.projects.getAlertPreferences("prj_0000000000000000000000p1");
+    assert.equal(got.revision, "r1.c1");
+    assert.equal(got.events[0]!.webhook_state, "off");
+    assert.equal(seen[0]!.method, "GET");
+    assert.equal(seen[0]!.url.pathname, "/v1/projects/prj_0000000000000000000000p1/alert-preferences");
+
+    const saved = await c.projects.setAlertPreferences("prj_0000000000000000000000p1", {
+      revision: "r1.c1",
+      channels: { email: true, webhook: true },
+      overrides: [{ event_type: "budget.threshold_crossed", email: true, webhook: false }],
+    });
+    assert.equal(saved.project_id, "prj_0000000000000000000000p1");
+    assert.equal(seen[1]!.method, "PUT");
+    assert.deepEqual(JSON.parse(seen[1]!.body), {
+      revision: "r1.c1",
+      channels: { email: true, webhook: true },
+      overrides: [{ event_type: "budget.threshold_crossed", email: true, webhook: false }],
+    });
+
+    await c.machines.metrics("mch_0000000000000000000000a1", { cached_only: true });
+    assert.equal(seen[2]!.url.searchParams.get("cached_only"), "true");
+
+    await c.keys.create({
+      project_id: "prj_0000000000000000000000p1",
+      allowed_providers: ["modalmodelapis"],
+      allowed_machine_providers: ["lambda", "beam"],
+    });
+    assert.deepEqual(JSON.parse(seen[3]!.body).allowed_providers, ["modalmodelapis"]);
+    assert.deepEqual(JSON.parse(seen[3]!.body).allowed_machine_providers, ["lambda", "beam"]);
+  });
+});
