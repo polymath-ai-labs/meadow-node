@@ -2879,8 +2879,10 @@ export interface paths {
          *     link never outlives its machine, and a `meadow_proxy` session to 3300 seconds (55
          *     minutes); `expires_at` says when it ends.
          *
-         *     `view_only: true` returns a link that shows the desktop and sends no input,
-         *     enforced by Meadow's proxy. Editing the page cannot turn input on.
+         *     `view_only: true` returns a link that shows the desktop and sends no input:
+         *     enforced by Meadow's proxy for `meadow_proxy` sessions (editing the page cannot
+         *     turn input on) and by Kernel for `novnc_page` sessions. Munito rejects
+         *     `view_only: true` with 400 `unsupported`.
          *     To let a teammate watch, send them the machine's dashboard page instead of the
          *     link: they sign in, and the dashboard asks for its own link.
          *
@@ -5249,6 +5251,38 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/budget/notification-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project id. */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the budget email recipients of one project
+         * @description Replaces only `notification_channel` on an existing project budget
+         *     without changing `limit_usd`, `hard_limit`, `alert_thresholds`,
+         *     `reset_interval`, or the hard-limit spend counter.
+         *
+         *     Requires `expected_updated_at` matching the budget's current
+         *     `updated_at` timestamp. Returns 409 `conflict` with
+         *     `param: "expected_updated_at"` if the budget changed concurrently, and
+         *     404 `budget_not_found` when no budget is set.
+         *
+         *     Scope: `admin`.
+         */
+        patch: operations["patchProjectBudgetNotificationChannel"];
         trace?: never;
     };
     "/v1/projects/{project_id}/members": {
@@ -8011,6 +8045,12 @@ export interface paths {
          *     with provider routing, isolation policy, concurrency cap, and optional
          *     spend-key reference.
          *
+         *     The caller must prove GitHub installation and repository admin authority
+         *     with `github_user_token` or `github_oauth_code`. Meadow verifies both
+         *     the caller's GitHub authority and the GitHub App's access to the target
+         *     repository before storing the binding. Meadow never logs or stores the
+         *     GitHub user token or OAuth code.
+         *
          *     Preview: behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
          */
         post: operations["createCIInstallation"];
@@ -8801,7 +8841,7 @@ export interface components {
             /**
              * Format: date-time
              * @description Start of the bucket, UTC.
-             * @example 2026-01-01T00:28:00Z
+             * @example 2026-01-01T00:29:00Z
              */
             start: string;
             /**
@@ -8999,7 +9039,7 @@ export interface components {
             /**
              * Format: date-time
              * @description End of the range, excluded.
-             * @example 2026-01-01T00:34:00Z
+             * @example 2026-01-01T00:35:00Z
              */
             to: string;
             /**
@@ -9069,7 +9109,7 @@ export interface components {
             /**
              * Format: date-time
              * @description When Meadow received the call.
-             * @example 2026-01-01T00:31:00Z
+             * @example 2026-01-01T00:32:00Z
              */
             created_at: string;
             /**
@@ -9345,7 +9385,7 @@ export interface components {
             /**
              * Format: date-time
              * @description When Meadow received the call.
-             * @example 2026-01-01T00:31:00Z
+             * @example 2026-01-01T00:32:00Z
              */
             occurred_at: string;
             /** @example prj_0000223e */
@@ -10929,15 +10969,18 @@ export interface components {
              *     plain Linux CPU creates use `daytona` then `modal`, GPU creates also
              *     consider configured managed GPU providers (`instabox`, `munito`,
              *     `primeintellect`, and owner-authorized `byoc` with `isolation: "host"`)
-             *     while excluding opt-in cloud VM providers (`aws`, `boxd`, `digitalocean`,
-             *     `gcp`, `runpod`), and `os: "macos"` prefers per-second macOS providers
-             *     (`hyperbrowser`, `offstage`, and owner-authorized `byoc` with
-             *     `isolation: "host"`) ahead of 24-hour lease providers (`daytona`,
-             *     `instabox`), which require `reservation.accept_minimum_charge: true` or
-             *     `allow_reserved_lease: true`. When `order` is set, providers not named
-             *     are never tried, with or without `allow_fallbacks`. A named provider
-             *     with no usable key is skipped. When no named provider has one, the
-             *     create returns 422 `no_provider_key`.
+             *     while excluding opt-in cloud VM and GPU providers (`aws`, `beam`, `boxd`,
+             *     `digitalocean`, `gcp`, `lambda`, `runpod`), and `os: "macos"` prefers
+             *     per-second macOS providers (`hyperbrowser`, `offstage`, and
+             *     owner-authorized `byoc` with `isolation: "host"`) ahead of 24-hour
+             *     lease providers (`daytona`, `instabox`), which require
+             *     `reservation.accept_minimum_charge: true` or
+             *     `allow_reserved_lease: true`. Setting `sort` alone does not opt into
+             *     explicit-only providers; use `only`, `order`, project
+             *     `routing.machines`, or `all_enabled: true`. When `order` is set,
+             *     providers not named are never tried, with or without `allow_fallbacks`.
+             *     A named provider with no usable key is skipped. When no named provider
+             *     has one, the create returns 422 `no_provider_key`.
              */
             order?: components["schemas"]["MachineProviderRef"][];
             /**
@@ -10948,15 +10991,16 @@ export interface components {
             /**
              * @description When true and neither `order` nor `only` restricts the route, Meadow
              *     considers every enabled, checked machine provider key in the project
-             *     (including opt-in cloud VM providers `aws`, `boxd`, `digitalocean`,
-             *     `gcp`, and `runpod`) that meets the request's capabilities, OS,
-             *     isolation, GPU, region and resource requirements. When no `order` or
-             *     `sort` is set, candidates sort by `price`. Leaving this out or setting
-             *     it to `false` keeps the automatic route (`daytona` then `modal` for
-             *     Linux CPU, plus configured managed GPU providers for GPU creates and
-             *     per-second macOS providers first for `os: "macos"`). An explicit `only`
-             *     set is never widened by newly saved keys, and a locked project rejects
-             *     a request override with 403.
+             *     (including opt-in cloud VM and GPU providers `aws`, `beam`, `boxd`,
+             *     `digitalocean`, `gcp`, `lambda`, and `runpod`) that meets the request's
+             *     capabilities, OS, isolation, GPU, region and resource requirements.
+             *     When no `order` or `sort` is set, candidates sort by `price`. Leaving
+             *     this out or setting it to `false` keeps the automatic route (`daytona`
+             *     then `modal` for Linux CPU, plus configured managed GPU providers for
+             *     GPU creates and per-second macOS providers first for `os: "macos"`),
+             *     even when `sort` is set. An explicit `only` set is never widened by
+             *     newly saved keys, and a locked project rejects a request override with
+             *     403.
              * @default false
              */
             all_enabled?: boolean;
@@ -11754,8 +11798,8 @@ export interface components {
          *       "image": "python:3.12-slim",
          *       "error": null,
          *       "machine_ended": false,
-         *       "created_at": "2026-01-01T00:49:00Z",
-         *       "expires_at": "2026-01-01T01:15:00Z"
+         *       "created_at": "2026-01-01T00:50:00Z",
+         *       "expires_at": "2026-01-01T01:16:00Z"
          *     }
          */
         Snapshot: {
@@ -11886,7 +11930,7 @@ export interface components {
          *       "provider_key": null,
          *       "status": "unbound",
          *       "bound_at": null,
-         *       "created_at": "2026-01-01T00:49:00Z"
+         *       "created_at": "2026-01-01T00:50:00Z"
          *     }
          */
         Volume: {
@@ -11990,10 +12034,10 @@ export interface components {
          *       "members": [
          *         {
          *           "machine_id": "mch_0000a7b8",
-         *           "joined_at": "2026-01-01T00:56:00Z"
+         *           "joined_at": "2026-01-01T00:57:00Z"
          *         }
          *       ],
-         *       "created_at": "2026-01-01T00:55:00Z"
+         *       "created_at": "2026-01-01T00:56:00Z"
          *     }
          */
         MachineNetwork: {
@@ -14618,7 +14662,8 @@ export interface components {
              *       InstaBox Firecracker, Blaxel, Boat, and Agent 37 KVM VM). `url` opens
              *       Meadow's viewer page; `websocket_url` and `ticket` serve a client of your own.
              *       Active control sessions (`view_only: false`) fence agent desktop mutations
-             *       with 409 `desktop_human_in_control`.
+             *       with 409 `desktop_human_in_control` across all API replicas until the
+             *       control session ends and the caller takes a fresh screenshot.
              *     - `novnc_page`: returned by Kernel and Munito. `url` opens the provider's
              *       signed viewer page directly and does not redeem a Meadow proxy takeover lease.
              *     - `vnc_websocket`: returned by no provider now; `url` would be null and
@@ -14626,16 +14671,16 @@ export interface components {
              * @enum {string}
              */
             kind: "novnc_page" | "vnc_websocket" | "meadow_proxy";
-            /** @description Always true. Anyone who holds `url`, or with `novnc_page` `websocket_url`, can watch and drive the desktop until `expires_at`, with no Meadow key. A `meadow_proxy` link opens one session only. */
+            /** @description Always true. Anyone who holds `url`, or with `meadow_proxy` `ticket`, can watch and drive the desktop until `expires_at`, with no Meadow key. A `meadow_proxy` link opens one session only. */
             bearer: boolean;
             /**
              * Format: uri
-             * @description Open it in a browser. With `novnc_page` the provider's noVNC page; with `meadow_proxy` Meadow's viewer page, whose fragment holds the ticket. Both connect at once and scale the screen to the window.
+             * @description Open it in a browser. With `novnc_page` the provider's hosted viewer page; with `meadow_proxy` Meadow's viewer page, whose fragment holds the ticket and expiry. Both connect at once and scale the screen to the window.
              */
             url: string | null;
             /**
              * Format: uri
-             * @description The VNC protocol (RFB) over a WebSocket, for a VNC client of your own. With `novnc_page` the provider asks for no password. With `meadow_proxy` it holds no secret: send `ticket` as the first message, then speak RFB 3.8 with security type None.
+             * @description The VNC protocol (RFB) over a WebSocket, for a custom RFB client. With `meadow_proxy` it holds no secret: send `ticket` as the first message, then speak RFB 3.8 with security type None. With `novnc_page` (Kernel and Munito), this field may be empty because the provider serves a hosted viewer page at `url`.
              */
             websocket_url: string;
             /**
@@ -15651,6 +15696,8 @@ export interface components {
             webhook: boolean;
             email_state: components["schemas"]["AlertDeliveryState"];
             webhook_state: components["schemas"]["AlertDeliveryState"];
+            /** @description Reason why an unavailable channel cannot deliver yet, or null when delivery is available. */
+            unavailable_reason?: string | null;
         };
         ProjectAlertPreferences: {
             /** @enum {string} */
@@ -15693,6 +15740,23 @@ export interface components {
             channels: components["schemas"]["AlertChannels"];
             /** @description Complete sparse list of per-event overrides. Omitted events revert to catalog defaults. */
             overrides: components["schemas"]["AlertOverride"][];
+        };
+        BudgetNotificationChannelPatch: {
+            /**
+             * Format: date-time
+             * @description The `updated_at` timestamp from the last budget read. Returns 409 if the budget changed since then.
+             */
+            expected_updated_at: string;
+            /** @description Where alert emails go. Null removes all email recipients. */
+            notification_channel: {
+                /**
+                 * @description Always `email`.
+                 * @enum {string}
+                 */
+                type: "email";
+                /** @description Addresses that get the alert. At most 20. */
+                recipients: string[];
+            } | null;
         };
         BudgetWrite: {
             /**
@@ -18063,6 +18127,10 @@ export interface components {
             /** Format: int64 */
             github_repo_id: number;
             repo_full_name: string;
+            /** @description GitHub user-to-server OAuth token proving the caller has installation access and repository admin permission. Never logged or stored. */
+            github_user_token?: string;
+            /** @description GitHub App OAuth authorization code exchanged once for a user-to-server token to verify installation access and repository admin permission. Never logged or stored. */
+            github_oauth_code?: string;
             provider_policy?: components["schemas"]["CIProviderPolicy"];
             /** @enum {string} */
             isolation_policy?: "vm" | "container";
@@ -20170,9 +20238,9 @@ export interface operations {
                      *       "purpose": "ssh",
                      *       "transport": "native_ssh",
                      *       "status": "pending",
-                     *       "created_at": "2026-01-01T01:10:00Z",
-                     *       "grant_expires_at": "2026-01-01T01:11:00Z",
-                     *       "expires_at": "2026-01-01T01:13:00Z"
+                     *       "created_at": "2026-01-01T01:11:00Z",
+                     *       "grant_expires_at": "2026-01-01T01:12:00Z",
+                     *       "expires_at": "2026-01-01T01:14:00Z"
                      *     }
                      */
                     "application/json": components["schemas"]["MachineConnection"];
@@ -22223,7 +22291,20 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["MachineNotFound"];
-            409: components["responses"]["MachineNotRunning"];
+            /**
+             * @description The machine is not `running` (still creating, paused, or ended), or its
+             *     remaining lifetime is too short to issue a live desktop stream (for example
+             *     at expiry or below Munito's 60-second minimum signed stream duration).
+             */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["MachineProviderError"];
@@ -22574,9 +22655,9 @@ export interface operations {
                      *       "verification_host": "auth.openai.com",
                      *       "device_user_code": "ABCD-1234",
                      *       "channel_ticket": null,
-                     *       "expires_at": "2026-01-01T01:12:00Z",
-                     *       "created_at": "2026-01-01T01:10:00Z",
-                     *       "updated_at": "2026-01-01T01:10:00Z"
+                     *       "expires_at": "2026-01-01T01:13:00Z",
+                     *       "created_at": "2026-01-01T01:11:00Z",
+                     *       "updated_at": "2026-01-01T01:11:00Z"
                      *     }
                      */
                     "application/json": components["schemas"]["MachineAgentLogin"];
@@ -25558,6 +25639,51 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
             404: components["responses"]["BudgetNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    patchProjectBudgetNotificationChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project id. */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetNotificationChannelPatch"];
+            };
+        };
+        responses: {
+            /** @description The updated project budget, with its spend. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Budget"];
+                };
+            };
+            /** @description A field is missing, unknown, or invalid. `param` names it. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["BudgetNotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -29024,12 +29150,12 @@ export interface operations {
             query?: {
                 /**
                  * @description Start of the range, included. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to 24 hours before `to`; when that falls before year 0000 the call returns 400 on `to`.
-                 * @example 2026-01-01T00:28:00Z
+                 * @example 2026-01-01T00:29:00Z
                  */
                 from?: string;
                 /**
                  * @description End of the range, excluded. A UTC date or an RFC 3339 time, in UTC years 0000 to 9999. Defaults to now.
-                 * @example 2026-01-01T00:34:00Z
+                 * @example 2026-01-01T00:35:00Z
                  */
                 to?: string;
                 /**
@@ -29202,6 +29328,7 @@ export interface operations {
                  *       "github_installation_id": 10000000,
                  *       "github_repo_id": 1000000000,
                  *       "repo_full_name": "acme/backend",
+                 *       "github_user_token": "<github-user-oauth-token>",
                  *       "provider_policy": {
                  *         "mode": "all_enabled",
                  *         "sort": "price"
@@ -29237,7 +29364,22 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenAdmin"];
+            /**
+             * @description The key does not have the `admin` scope, the `ci-github-app` feature
+             *     is off for this account or project, or Meadow could not verify that
+             *     the caller holds GitHub admin authority on the installation and
+             *     repository (or that the active GitHub App installation grants access
+             *     to the repository).
+             */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The GitHub installation and repository are already bound. */
             409: {
                 headers: {
@@ -29250,6 +29392,26 @@ export interface operations {
             };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
+            /** @description CI controller or GitHub App credentials are not configured on this server. */
+            501: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description GitHub API verification failed because GitHub was unavailable or returned an unexpected error. */
+            503: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

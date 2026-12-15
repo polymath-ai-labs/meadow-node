@@ -81,6 +81,15 @@ const METHODS: Method[] = [
   { name: "budgets.getProject", params: ["projectId"], call: (c, [a]) => c.budgets.getProject(a!) },
   { name: "budgets.setProject", params: ["projectId"], call: (c, [a]) => c.budgets.setProject(a!, {} as never) },
   { name: "budgets.deleteProject", params: ["projectId"], call: (c, [a]) => c.budgets.deleteProject(a!) },
+  {
+    name: "budgets.updateProjectNotificationChannel",
+    params: ["projectId"],
+    call: (c, [a]) =>
+      c.budgets.updateProjectNotificationChannel(a!, {
+        expected_updated_at: "2026-01-01T00:00:00Z",
+        notification_channel: null,
+      }),
+  },
   { name: "providerKeys.verify", params: ["provider"], call: (c, [a]) => c.providerKeys.verify(a as never) },
   { name: "providerKeys.setKey", params: ["provider", "name"], call: (c, [a, b]) => c.providerKeys.setKey(a as never, b!, { credentials: {} }) },
   { name: "providerKeys.updateKey", params: ["provider", "name"], call: (c, [a, b]) => c.providerKeys.updateKey(a as never, b!, {}) },
