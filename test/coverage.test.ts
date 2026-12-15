@@ -90,6 +90,7 @@ const METHOD_FOR: Record<string, string> = {
   getProjectBudget: "budgets.getProject",
   putProjectBudget: "budgets.setProject",
   deleteProjectBudget: "budgets.deleteProject",
+  patchProjectBudgetNotificationChannel: "budgets.updateProjectNotificationChannel",
   getAccountBudget: "budgets.get",
   putAccountBudget: "budgets.set",
   deleteAccountBudget: "budgets.delete",

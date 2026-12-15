@@ -61,6 +61,45 @@ describe("budgets", () => {
     assert.equal(err.code, "budget_not_found");
   });
 
+  it("updates and clears a project budget notification channel", async () => {
+    const updatedBudget = {
+      ...budget,
+      scope: "project",
+      notification_channel: { type: "email", recipients: ["ops@example.com"] },
+    };
+    const clearedBudget = { ...budget, scope: "project", notification_channel: null };
+    const { fetch, seen } = scripted(reply(200, updatedBudget), reply(200, clearedBudget));
+    const c = client(fetch);
+
+    const updated = await c.budgets.updateProjectNotificationChannel("prj_0000000000000000000000p1", {
+      expected_updated_at: "2026-01-01T00:00:00Z",
+      notification_channel: { type: "email", recipients: ["ops@example.com"] },
+    });
+    assert.equal(updated.id, "bud_0000000000000000000000b1");
+
+    const cleared = await c.budgets.updateProjectNotificationChannel("prj_0000000000000000000000p1", {
+      expected_updated_at: "2026-01-01T00:00:00Z",
+      notification_channel: null,
+    });
+    assert.equal(cleared.notification_channel, null);
+
+    assert.deepEqual(
+      seen.map((s) => `${s.method} ${s.url.pathname}`),
+      [
+        "PATCH /v1/projects/prj_0000000000000000000000p1/budget/notification-channel",
+        "PATCH /v1/projects/prj_0000000000000000000000p1/budget/notification-channel",
+      ],
+    );
+    assert.deepEqual(JSON.parse(seen[0]!.body), {
+      expected_updated_at: "2026-01-01T00:00:00Z",
+      notification_channel: { type: "email", recipients: ["ops@example.com"] },
+    });
+    assert.deepEqual(JSON.parse(seen[1]!.body), {
+      expected_updated_at: "2026-01-01T00:00:00Z",
+      notification_channel: null,
+    });
+  });
+
   it("is not retried by a stray 5xx on a rotate", async () => {
     const { fetch, seen } = scripted(reply(500, { error: { type: "internal", message: "x" } }, { "retry-after": "0" }));
     await assert.rejects(client(fetch).keys.rotate("key_0000000000000000000000k1", { grace_period_seconds: 3600 }), InternalServerError);

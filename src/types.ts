@@ -187,6 +187,8 @@ export type MachineEvent = Schemas["MachineEvent"];
 export type Budget = Schemas["Budget"];
 /** The body of `budgets.set` and `budgets.setProject`. */
 export type BudgetWrite = Schemas["BudgetWrite"];
+/** The body of `budgets.updateProjectNotificationChannel`. */
+export type BudgetNotificationChannelPatch = Schemas["BudgetNotificationChannelPatch"];
 /** The webhook event sent when spend crosses a budget's alert threshold (`budget.threshold_crossed`). */
 export type BudgetEvent = Schemas["BudgetEvent"];
 /** One audit log entry. */

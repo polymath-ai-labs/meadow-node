@@ -1,11 +1,12 @@
 import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import { pathId } from "../ids.js";
-import type { Budget, BudgetWrite } from "../types.js";
+import type { Budget, BudgetNotificationChannelPatch, BudgetWrite } from "../types.js";
 
 /**
  * Spending limits. `get`, `set` and `delete` act on the account budget
- * (`/v1/budget`); `getProject`, `setProject` and `deleteProject` act on one
- * project's (`/v1/projects/{project_id}/budget`). Reach it as `client.budgets`.
+ * (`/v1/budget`); `getProject`, `setProject`, `updateProjectNotificationChannel`
+ * and `deleteProject` act on one project's (`/v1/projects/{project_id}/budget`).
+ * Reach it as `client.budgets`.
  *
  * Every call here is safe to repeat, so a 5xx or a lost connection is retried.
  */
@@ -83,5 +84,27 @@ export class Budgets {
       params: { path: { project_id: pathId(projectId, "projectId") } },
       fetch: this.#core.fetchFor({ ...options, safe: true }),
     });
+  }
+
+  /**
+   * Replaces only the email notification channel of a project's budget.
+   *
+   * @param projectId - The project's `id`.
+   * @param body - `expected_updated_at` from the last budget read and `notification_channel` (or `null` to clear).
+   * @returns The updated project budget.
+   * @throws {NotFoundError} When the project has no budget.
+   * @throws {ConflictError} When the budget changed since `expected_updated_at`.
+   */
+  async updateProjectNotificationChannel(
+    projectId: string,
+    body: BudgetNotificationChannelPatch,
+    options: RequestOptions = {},
+  ): Promise<WithRequestID<Budget>> {
+    const { data } = await this.#core.api.PATCH("/v1/projects/{project_id}/budget/notification-channel", {
+      params: { path: { project_id: pathId(projectId, "projectId") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
   }
 }
