@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ExecStreamError, MeadowError, NotFoundError, Machine, type ExecEvent } from "../src/index.js";
+import { inspect } from "node:util";
+import { ExecStreamError, MeadowError, NotFoundError, Machine, type ExecEvent, type ProviderSlug } from "../src/index.js";
+import { protect } from "../src/protect.js";
 import { client, fixture, json, reply, scripted } from "./helpers.js";
 
 const running = json("machine-running.json") as Record<string, unknown>;
@@ -147,5 +149,77 @@ describe("streamed exec", () => {
     const { fetch, seen } = scripted(reply(502, { error: { type: "provider_error", message: "x" } }, { "retry-after": "0" }));
     await assert.rejects(client(fetch).machines.execStream("mch_0000000000000000000000a1", "x"));
     assert.equal(seen.length, 1);
+  });
+});
+
+describe("v0.4.0 fields, providers and redaction", () => {
+  it("sends new MachineCreate fields, exposes new Machine fields and polls past queued", async () => {
+    const queued = {
+      ...running,
+      status: "queued",
+      model_access_key_id: "key_0000000000000000000000m1",
+      environment_id: "env_0000000000000000000000e1",
+      no_env: false,
+      auto_extend_on_prompt: true,
+      private_owner_only: true,
+      owner_user_id: "usr_0000000000000000000000u1",
+      queue_expires_at: "2026-01-01T01:00:00Z",
+      queue_reason: "capacity",
+      poll_after_seconds: 5,
+    };
+    const { fetch, seen } = scripted(reply(202, queued), reply(200, running));
+    const providers: ProviderSlug[] = ["boxd", "byoc", "digitalocean"];
+    assert.equal(providers.length, 3);
+    const machine = await client(fetch).machines.create({
+      resources: { size: "s" },
+      provider: { only: ["digitalocean"], all_enabled: true },
+      model_access: {},
+      ttl_seconds: 1800,
+      environment: "default",
+      no_env: false,
+      auto_extend_on_prompt: true,
+      queue_timeout_seconds: 120,
+      private_owner_only: true,
+      allow_reserved_lease: false,
+    });
+    assert.deepEqual(JSON.parse(seen[0]!.body), {
+      resources: { size: "s" },
+      provider: { only: ["digitalocean"], all_enabled: true },
+      model_access: {},
+      ttl_seconds: 1800,
+      environment: "default",
+      no_env: false,
+      auto_extend_on_prompt: true,
+      queue_timeout_seconds: 120,
+      private_owner_only: true,
+      allow_reserved_lease: false,
+    });
+    assert.equal(machine.status, "queued");
+    assert.equal(machine.model_access_key_id, "key_0000000000000000000000m1");
+    assert.equal(machine.environment_id, "env_0000000000000000000000e1");
+    assert.equal(machine.no_env, false);
+    assert.equal(machine.auto_extend_on_prompt, true);
+    assert.equal(machine.private_owner_only, true);
+    assert.equal(machine.owner_user_id, "usr_0000000000000000000000u1");
+    assert.equal(machine.queue_reason, "capacity");
+    assert.equal(machine.poll_after_seconds, 5);
+    const ready = await machine.waitRunning({ timeout: 5_000, interval: 10 });
+    assert.equal(ready.status, "running");
+  });
+
+  it("hides new credential fields in inspect and JSON output", () => {
+    const token = "mdw_test_00000000000000000000000000000000";
+    const obj = protect({
+      channel_ticket: token,
+      client_grant: token,
+      guest_grant: token,
+      device_code: token,
+      start_auth_nonce: token,
+      proof_signature: token,
+    });
+    assert.equal(obj.channel_ticket, token);
+    assert.equal(obj.client_grant, token);
+    assert.ok(!inspect(obj).includes(token));
+    assert.ok(!JSON.stringify(obj).includes(token));
   });
 });

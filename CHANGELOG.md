@@ -4,6 +4,24 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+Generated from the Meadow API spec at commit `414073c707520b24abf98fe0413afa35bf884f87`.
+
+### Added
+
+- `ProviderSlug` now lists 47 providers, adding `boxd`, `byoc`, and `digitalocean`.
+- `MachineCreate` now accepts `model_access` (`MachineModelAccess`), `ttl_seconds`, `no_auto_stop`, `environment`, `no_env`, `auto_extend_on_prompt`, `queue_timeout_seconds`, `private_owner_only`, and `allow_reserved_lease`.
+- `Resources` now accepts a `size` preset, and `MachineRouting` accepts `all_enabled`. `MachineRouteCandidate` adds `gpu` (`MachineRouteGPU`) and `reserved_period_seconds` for GPU and macOS routing.
+- `Machine` copies and types the 9 new API fields: `model_access_key_id`, `environment_id`, `no_env`, `auto_extend_on_prompt`, `private_owner_only`, `owner_user_id`, `queue_expires_at`, `queue_reason`, and `poll_after_seconds`.
+- `MachineStatus` adds `"queued"`, and failure reasons add `"queue_timeout"` and `"queue_admission_refused"` for the opt-in capacity queue. `waitRunning` keeps polling while a machine is `"queued"`.
+- Generated OpenAPI types in `components` and `operations` for machine connections, machine environments, agent conversations and steer/interrupt calls, private agent logins, CI installations/jobs/caches, and BYOC nodes and pairings.
+- `protect()` and error detail redaction now hide `channel_ticket`, `client_grant`, `guest_grant`, `device_code`, `start_auth_nonce`, and `proof_signature`.
+
+### Not yet wrapped
+
+- Machine connections, machine environments, agent conversations/steer/interrupt/events, private agent logins, CI installations/jobs/caches, BYOC pairings/nodes/agent routes, and dashboard-only machine routes, in addition to the operations already listed in `test/coverage.test.ts`. The types for all of them are in `components` and `operations`.
+
 ## [0.3.0] - 2026-12-14
 
 Generated from the Meadow API spec at commit `445ad5ad5510d81c4804839d185c441df3742f7f`.
