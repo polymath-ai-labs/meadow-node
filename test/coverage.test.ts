@@ -85,6 +85,8 @@ const METHOD_FOR: Record<string, string> = {
   listProjectMembers: "projects.listMembers",
   addProjectMember: "projects.addMember",
   removeProjectMember: "projects.removeMember",
+  getProjectAlertPreferences: "projects.getAlertPreferences",
+  putProjectAlertPreferences: "projects.setAlertPreferences",
   getProjectBudget: "budgets.getProject",
   putProjectBudget: "budgets.setProject",
   deleteProjectBudget: "budgets.deleteProject",
@@ -243,6 +245,7 @@ const NOT_WRAPPED: ReadonlySet<string> = new Set([
   "startMachineAgentLogin",
   "steerMachineAgent",
   "streamMachineEvents",
+  "submitMachineAgentLoginCode",
   "updateMachineEnvironment",
   // CI installations, jobs, caches, conformance and webhooks.
   "createCIInstallation",

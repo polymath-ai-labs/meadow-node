@@ -124,6 +124,26 @@ export type ProjectWrite = Schemas["ProjectWrite"];
 export type ProjectCreate = ProjectWrite & { name: string };
 /** The body of `projects.update`. */
 export type ProjectUpdate = Schemas["ProjectUpdate"];
+/** A project's resolved alert preferences catalog, channel masters, destinations, and delivery states. */
+export type ProjectAlertPreferences = Schemas["ProjectAlertPreferences"];
+/** The body of `projects.setAlertPreferences`. */
+export type ProjectAlertPreferencesWrite = Schemas["ProjectAlertPreferencesWrite"];
+/** Email and webhook channel master switches on a project's alert preferences. */
+export type AlertChannels = Schemas["AlertChannels"];
+/** Destination readiness summary on a project's alert preferences. */
+export type AlertDestinations = Schemas["AlertDestinations"];
+/** One resolved alert event row on a project's alert preferences. */
+export type AlertEventPreference = Schemas["AlertEventPreference"];
+/** One sparse per-event alert override in `ProjectAlertPreferencesWrite.overrides`. */
+export type AlertOverride = Schemas["AlertOverride"];
+/** Alert event type identifier. */
+export type AlertEventType = Schemas["AlertEventType"];
+/** Alert event category. */
+export type AlertCategory = Schemas["AlertCategory"];
+/** Alert event delivery stage. */
+export type AlertStage = Schemas["AlertStage"];
+/** Effective delivery state of one alert channel for one event. */
+export type AlertDeliveryState = Schemas["AlertDeliveryState"];
 /** An API key, without its secret. */
 export type Key = Schemas["Key"];
 /** The body of `keys.create`. */
