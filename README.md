@@ -9,7 +9,7 @@ Documentation: https://docs.usemeadow.ai. Cookbooks: https://docs.usemeadow.ai/c
 ## Install
 
 ```bash
-npm install meadow-node@0.3.0
+npm install meadow-node@0.4.0
 ```
 
 Needs Node.js 22 or newer. See [Supported versions](#supported-versions). To try changes on `main` before they are released, install from GitHub; npm builds the package on install, which takes a minute:

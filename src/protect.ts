@@ -5,7 +5,20 @@
 import { installView } from "./display.js";
 
 /** Field names that hold a credential, hidden wherever they appear in a response. */
-export const CREDENTIAL_FIELDS = ["secret", "webhook_secret", "private_key", "password", "credentials", "ticket"] as const;
+export const CREDENTIAL_FIELDS = [
+  "secret",
+  "webhook_secret",
+  "private_key",
+  "password",
+  "credentials",
+  "ticket",
+  "channel_ticket",
+  "client_grant",
+  "guest_grant",
+  "device_code",
+  "start_auth_nonce",
+  "proof_signature",
+] as const;
 
 /**
  * Makes the named fields of a response non-enumerable, so `JSON.stringify`,

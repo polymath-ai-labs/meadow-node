@@ -14,11 +14,15 @@ export type { components, operations, paths } from "./generated/schema.js";
 /** A machine as the API returns it. `Machine` is this plus methods. */
 export type MachineData = Schemas["Machine"];
 /**
- * Where a machine is in its life: `creating`, `running`, `paused`,
+ * Where a machine is in its life: `queued`, `creating`, `running`, `paused`,
  * `terminating`, `terminated` or `failed`. The API can add a status, so code
  * that branches on it should handle one it does not know.
  */
 export type MachineStatus = Schemas["MachineStatus"];
+/** Machine-bound model API key configuration for `MachineCreate.model_access`. */
+export type MachineModelAccess = Schemas["MachineModelAccess"];
+/** GPU details on a route preview candidate. */
+export type MachineRouteGPU = Schemas["MachineRouteGPU"];
 /** The body of `machines.create` and `machines.previewRoute`. `count` belongs to `machines.createBatch`. */
 export type MachineCreate = Omit<Schemas["MachineCreate"], "count">;
 /** The body of `machines.createBatch`: the body of `create` plus `count`, from 1 to 20. */

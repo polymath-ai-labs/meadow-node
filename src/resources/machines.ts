@@ -1186,6 +1186,12 @@ export const MACHINE_FIELDS = [
   "capabilities",
   "snapshot_id",
   "machine_secrets",
+  "model_access_key_id",
+  "environment_id",
+  "no_env",
+  "auto_extend_on_prompt",
+  "private_owner_only",
+  "owner_user_id",
   "provider_secrets",
   "bucket_mounts",
   "workload_identity",
@@ -1202,6 +1208,9 @@ export const MACHINE_FIELDS = [
   "network_usage",
   "always_on",
   "status_reason",
+  "queue_expires_at",
+  "queue_reason",
+  "poll_after_seconds",
   "always_on_window",
 ] as const satisfies readonly (keyof MachineData)[];
 

@@ -54,8 +54,8 @@ export interface paths {
          *     its attempt at once, the next provider is tried, and the rejection does not count
          *     against the provider's health.
          *     On a project with `routing.lock`, a request that sends `provider.order`,
-         *     `provider.only`, `provider.allow_fallbacks`, `provider.create_timeout_seconds`
-         *     or `provider.options` returns 403.
+         *     `provider.only`, `provider.all_enabled`, `provider.allow_fallbacks`,
+         *     `provider.create_timeout_seconds` or `provider.options` returns 403.
          *
          *     **Retries.** Send `Idempotency-Key` so a retry cannot create a second machine.
          *     A retry with the same key and body returns 202 with the first machine and the
@@ -66,8 +66,8 @@ export interface paths {
          *     - Send at most one of `image`, `image_id` and `snapshot_id`. With none of them, each
          *       provider starts its default image, as `image` describes.
          *     - Unknown fields return 400, and so does a known field set to `null`. The removed
-         *       fields `model_access`, `machine_access`, and `provider_options` return 400. To
-         *       let code in the machine call Meadow, mint a narrow key with `POST /v1/keys`
+         *       fields `machine_access` and `provider_options` return 400. Use `model_access` to
+         *       mint a machine-bound key scoped to `models`, or mint a key with `POST /v1/keys`
          *       and pass it in `env`.
          *     - `provider.options` is checked for every provider in the route before any is
          *       tried, so a bad option fails the request even when another provider could serve
@@ -116,8 +116,10 @@ export interface paths {
          *     changes between this call and the create.
          *
          *     `candidates` lists the providers the create would try, in the order it would try
-         *     them. A provider the circuit breaker moved to the end has `skipped: true` and the
-         *     reason, as `skipped_providers` would show on the machine. `excluded` lists the
+         *     them, together with each candidate's selected `provider_key`, `isolation`,
+         *     hourly cost, and `max_hold_usd` spend-hold quote. A provider the circuit
+         *     breaker moved to the end has `skipped: true` and the reason, as
+         *     `skipped_providers` would show on the machine. `excluded` lists the
          *     providers of the route that a create would not try at all: no usable stored key
          *     (`no_provider_key`), or the provider cannot meet the request (`unsupported`, with
          *     `detail`).
@@ -1034,6 +1036,75 @@ export interface paths {
          *     ```
          */
         delete: operations["revokeSshAccess"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an authenticated machine connection grant
+         * @description Creates a short-lived connection grant for a running machine. Off by default
+         *     behind the feature flag `machine-connections`. Without it, this returns 403
+         *     `feature_disabled`.
+         *
+         *     Meadow selects the best available transport for the machine's provider:
+         *
+         *     - `native_ssh` (Tier 1): returns the pinned host key and native SSH target for
+         *       providers with native SSH (`daytona`, `modal`, `instabox`, `munito`) when the
+         *       machine has SSH enabled and `prefer_relay` is not set.
+         *     - `websocket_relay` (Tier 2): issues distinct single-use 60-second grants for
+         *       the client and guest legs on the binary SSH WebSocket relay. Grants are stored
+         *       only as SHA-256 hashes, never logged, and must be sent inside TLS headers or
+         *       the first WebSocket frame, never in URLs.
+         *
+         *     Scope: `machines`.
+         */
+        post: operations["createMachineConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /**
+                 * @description The `id` returned by `createMachineConnection`.
+                 * @example conn_0000a1b2
+                 */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke and close a machine connection
+         * @description Revokes a connection grant and immediately closes both legs of an active
+         *     binary WebSocket relay session. Never behind a feature flag so active
+         *     connections can always be closed.
+         *
+         *     Scope: `machines`.
+         */
+        delete: operations["deleteMachineConnection"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2274,6 +2345,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/machines/{machine_id}/prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start or continue a coding agent conversation turn on a machine
+         * @description Dispatches a prompt to `meadow-agentd` inside the running machine, starting
+         *     a new parallel conversation (`new: true`) or continuing an existing one
+         *     (`conversation_id`). When the machine has a finite lifetime, Meadow may
+         *     extend it by one step within spend limits and TTL caps while the turn runs.
+         *     Prompt text is never logged or persisted in control-plane tables.
+         *
+         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *
+         *     Scope: `machines`.
+         */
+        post: operations["promptMachineAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List parallel agent conversations on a machine
+         * @description Lists all coding agent conversation threads recorded on the machine,
+         *     newest first, with non-secret metadata (`id`, `title`, `harness`, `model`,
+         *     `status`, `active_turn_id`, `last_event_seq`).
+         *
+         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *
+         *     Scope: `machines`.
+         */
+        get: operations["listMachineConversations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send mid-turn guidance to a running conversation without stopping it
+         * @description Delivers a follow-up guidance message to a running conversation on
+         *     `meadow-agentd` without terminating its harness process. Emits
+         *     `steer_queued` and `steer_applied` events. Message text is never logged.
+         *
+         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *
+         *     Scope: `machines`.
+         */
+        post: operations["steerMachineAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/interrupt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Interrupt one running conversation with SIGINT
+         * @description Sends SIGINT only to the targeted conversation's process group inside
+         *     `meadow-agentd`, leaving sibling conversations on the same machine running.
+         *
+         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *
+         *     Scope: `machines`.
+         */
+        post: operations["interruptMachineAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/events": {
+        parameters: {
+            query?: {
+                /** @description Optional conversation id to filter events. */
+                convo?: string;
+                /** @description Replay events strictly after this monotonic sequence number. */
+                after_seq?: number;
+                /** @description When true, keep the SSE stream open for live events after replaying persisted ones. */
+                follow?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Stream structured coding agent conversation events (SSE)
+         * @description Streams normalized Server-Sent Events (`turn_started`, `assistant_delta`,
+         *     `tool_call`, `tool_result`, `steer_queued`, `steer_applied`,
+         *     `turn_completed`, `turn_interrupted`, `error`, `ttl_extended`) with
+         *     monotonic sequence numbers from `meadow-agentd`. Prompt text and secrets
+         *     are never logged by the control plane.
+         *
+         *     Off by default, behind the `sandbox-agent-conversations` feature flag.
+         *
+         *     Scope: `machines`.
+         */
+        get: operations["streamMachineEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/machines/{machine_id}/desktop/input": {
         parameters: {
             query?: never;
@@ -2947,6 +3173,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/machines/{machine_id}/agent-logins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a private coding agent sign-in on a running machine
+         * @description Starts an isolated official client login (`claude-code`, `codex`, or
+         *     `antigravity`) inside a private running machine owned by the calling person.
+         *     Never accepts a machine key (403).
+         *
+         *     Before launching the official client, Meadow commits owner-only private
+         *     isolation (`private_owner_only: true`) and permanent copy protection
+         *     (`holds_meadow_credentials`) under the machine lease so other project members,
+         *     unrelated API keys, snapshots, and forks are blocked.
+         *
+         *     Stores only non-secret handshake metadata in Meadow: verified provider URL,
+         *     short Codex device code, opaque single-use channel ticket hash, generation,
+         *     and expiry. OAuth tokens, refresh tokens, setup tokens, and terminal output
+         *     never enter Meadow storage, logs, recordings, or URLs.
+         *
+         *     Behind the `private-agent-logins` feature flag (403 `feature_disabled` while off).
+         *
+         *     Scope: `machines` (owned by a person), or a signed-in `member` or higher in
+         *     the dashboard (with `x-meadow-project`).
+         */
+        post: operations["startMachineAgentLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/agent-logins/{login_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /** @description The opaque private agent login `id` returned by `POST /v1/machines/{machine_id}/agent-logins`. */
+                login_id: components["parameters"]["AgentLoginId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read status of a private coding agent sign-in
+         * @description Returns the current non-secret state of a private agent login attempt owned
+         *     by the calling person. While `pending` or `awaiting_browser`, probes the
+         *     official client's signed-in status inside the private machine and transitions
+         *     to `connected` once verified, or `expired` past `expires_at`. Never returns
+         *     the single-use channel ticket, OAuth tokens, or terminal output.
+         *
+         *     Behind the `private-agent-logins` feature flag (403 `feature_disabled` while off).
+         *
+         *     Scope: `machines` (owned by a person), or a signed-in `member` or higher in
+         *     the dashboard (with `x-meadow-project`).
+         */
+        get: operations["getMachineAgentLogin"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel an in-flight private coding agent sign-in
+         * @description Cancels a pending or awaiting-browser private agent login attempt, invalidates
+         *     its single-use channel ticket, stops any in-flight login process inside the
+         *     machine, and preserves any previously connected account.
+         *
+         *     Behind the `private-agent-logins` feature flag (403 `feature_disabled` while off).
+         *
+         *     Scope: `machines` (owned by a person), or a signed-in `member` or higher in
+         *     the dashboard (with `x-meadow-project`).
+         */
+        delete: operations["cancelMachineAgentLogin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/machines/{machine_id}/agent-sign-ins": {
         parameters: {
             query?: never;
@@ -3474,7 +3785,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage` or `starsling`. */
+                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd`. */
                 provider: string;
             };
             cookie?: never;
@@ -4473,7 +4784,7 @@ export interface paths {
                  * @description The machine provider whose build log to read (`daytona`, `modal`, `e2b`, or `agent37`).
                  * @example daytona
                  */
-                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling";
+                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
             };
             cookie?: never;
         };
@@ -4847,6 +5158,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List project machine environment presets
+         * @description Lists the project's machine environment presets, sorted by name. Each entry
+         *     includes `effective`, showing what machines actually receive when
+         *     `safe_for_third_parties` is enabled.
+         *
+         *     Off by default, behind the `sandbox-machine-environments` feature flag.
+         *
+         *     Scope: `machines` or `admin`.
+         */
+        get: operations["listMachineEnvironments"];
+        put?: never;
+        /**
+         * Create a project machine environment preset
+         * @description Creates a reusable machine environment preset for the project. Environments
+         *     configure third-party isolation (`safe_for_third_parties`), linked GitHub
+         *     repositories, default TTL, and active-prompt auto-extend bounds across all
+         *     machine providers.
+         *
+         *     Off by default, behind the `sandbox-machine-environments` feature flag.
+         *
+         *     Scope: `admin`. People: `owner` or `admin`.
+         */
+        post: operations["createMachineEnvironment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{env_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a project machine environment preset
+         * @description Returns one machine environment preset by id or name, including its linked
+         *     GitHub repositories and computed `effective` permissions.
+         *
+         *     Off by default, behind the `sandbox-machine-environments` feature flag.
+         *
+         *     Scope: `machines` or `admin`.
+         */
+        get: operations["getMachineEnvironment"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project machine environment preset
+         * @description Deletes a machine environment preset and its linked repository entries.
+         *     Existing machines keep their recorded `no_env` isolation setting.
+         *
+         *     Off by default, behind the `sandbox-machine-environments` feature flag.
+         *
+         *     Scope: `admin`. People: `owner` or `admin`.
+         */
+        delete: operations["deleteMachineEnvironment"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a project machine environment preset
+         * @description Updates a machine environment preset. When `safe_for_third_parties` is true,
+         *     all owner env vars, secret files, GitHub access, agent sign-ins, and repo
+         *     setup scripts are withheld regardless of individual toggles.
+         *
+         *     Off by default, behind the `sandbox-machine-environments` feature flag.
+         *
+         *     Scope: `admin`. People: `owner` or `admin`.
+         */
+        patch: operations["updateMachineEnvironment"];
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{env_id}/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a GitHub repository to a machine environment
+         * @description Links a GitHub repository (`owner/repo`), base branch, and optional setup
+         *     script to a machine environment. Repositories are not cloned and setup
+         *     scripts do not run when `safe_for_third_parties` or `no_env` is true, or
+         *     when `github_repos_enabled` is false.
+         *
+         *     Off by default, behind the `sandbox-machine-environments` feature flag.
+         *
+         *     Scope: `admin`. People: `owner` or `admin`.
+         */
+        post: operations["addMachineEnvironmentRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{env_id}/repos/{repo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+                /** @description The linked repository entry `id`. */
+                repo_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a GitHub repository from a machine environment
+         * @description Removes a linked GitHub repository from the machine environment preset.
+         *
+         *     Off by default, behind the `sandbox-machine-environments` feature flag.
+         *
+         *     Scope: `admin`. People: `owner` or `admin`.
+         */
+        delete: operations["deleteMachineEnvironmentRepo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/keys": {
         parameters: {
             query?: never;
@@ -5178,6 +5641,139 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dashboard/machines/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a machine route from a dashboard session
+         * @description Dashboard session only (`member` or higher) with `x-meadow-project`. An API key gets 403.
+         *     Behind the `dashboard-browser-run` feature flag (default off).
+         *
+         *     Takes the same body as `POST /v1/machines/route` and returns the ordered provider
+         *     candidates, hourly list prices, spend-hold quotes, and exclusions without creating
+         *     or reserving anything.
+         */
+        post: operations["dashboardRouteMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dashboard/machines/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a machine and run one command from a dashboard session
+         * @description Dashboard session only (`member` or higher) with `x-meadow-project`. An API key gets 403.
+         *     Behind the `dashboard-browser-run` feature flag (default off).
+         *
+         *     Mints a short-lived, single-project `machines`-only ephemeral key on the server
+         *     (ADR 0031), creates one machine, runs the command, and immediately revokes the
+         *     ephemeral key on completion or disconnect. The raw key secret is never returned.
+         *     When `keep` is false (the default), the server deletes the machine before returning
+         *     and also deletes it if the client disconnects mid-run.
+         */
+        post: operations["dashboardRunMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dashboard/machines/{machine_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a machine from a dashboard session
+         * @description Dashboard session only (`member` or higher) with `x-meadow-project`. An API key gets 403.
+         *     Behind the `dashboard-browser-run` feature flag (default off).
+         *
+         *     Mints a short-lived single-project `machines` key on the server, pauses the machine,
+         *     and revokes the ephemeral key immediately.
+         */
+        post: operations["dashboardPauseMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dashboard/machines/{machine_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused machine from a dashboard session
+         * @description Dashboard session only (`member` or higher) with `x-meadow-project`. An API key gets 403.
+         *     Behind the `dashboard-browser-run` feature flag (default off).
+         *
+         *     Mints a short-lived single-project `machines` key on the server, resumes the machine,
+         *     and revokes the ephemeral key immediately.
+         */
+        post: operations["dashboardResumeMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dashboard/machines/{machine_id}/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extend a running machine lifetime from a dashboard session
+         * @description Dashboard session only (`member` or higher) with `x-meadow-project`. An API key gets 403.
+         *     Behind both `dashboard-browser-run` and `sandbox-extend-lifetime` feature flags.
+         *
+         *     Mints a short-lived single-project `machines` key on the server, extends the machine's
+         *     total lifetime from `started_at` (ADR 0081), and revokes the ephemeral key immediately.
+         */
+        post: operations["dashboardExtendMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/provider-keys": {
         parameters: {
             query?: never;
@@ -5196,7 +5792,7 @@ export interface paths {
          *     project sees every key of the projects they may see, each with its
          *     `project_id`.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage` or `starsling` entry also carries `machine_health`: whether recent
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd` entry also carries `machine_health`: whether recent
          *     machine creates on that provider failed, and whether Meadow is trying it last
          *     for now. It is read-only.
          *
@@ -5268,6 +5864,8 @@ export interface paths {
          *     | `kernel` | `api_key` (a Kernel API key from https://dashboard.onkernel.com) |
          *     | `offstage` | `api_key` (an Offstage team API key, `sk_offstage_...`; the key selects the team) |
          *     | `starsling` | `api_key`, and optionally `org` (a StarSling bearer token or API key, and an optional GitHub organization login that pins org-scoped control-plane calls) |
+         *     | `digitalocean` | `api_key`, `team_uuid`, and optionally `vpc_uuid`, `firewall_id`, `region`, `connection_id` (a scoped DigitalOcean team personal access token verified against `GET /v2/account` and bound to `account.team.uuid`, with optional isolated VPC, deny-inbound firewall, region, and connection scope pins) |
+         *     | `boxd` | `api_key` (a boxd API key, `bxd_...`, fenced to one boxd organization) |
          *
          *     Rules:
          *
@@ -5406,7 +6004,7 @@ export interface paths {
          *     keys stay and move up. Model calls and new machines stop using that key at
          *     once.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage` or `starsling` key that still has machines starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd` key that still has machines starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many. Disable the key instead (`PATCH
          *     /v1/provider-keys/{provider}/keys/{name}` with `{"disabled": true}`): no new
@@ -6651,7 +7249,7 @@ export interface paths {
          *     position. Model calls stop using it at once. Project routing that names it
          *     skips it.
          *
-         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage` or `starsling` key that still has machines starting, running or
+         *     A `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd` key that still has machines starting, running or
          *     stopping on it is not deleted: the call returns 409 `provider_key_in_use`, and
          *     the message says how many and suggests disabling the key instead
          *     (`PATCH` with `{"disabled": true}`), which stops new machines and leaves the
@@ -7138,6 +7736,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ci/installations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List CI repository installations
+         * @description Lists GitHub Actions CI repository bindings for the project in context.
+         *
+         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         */
+        get: operations["listCIInstallations"];
+        put?: never;
+        /**
+         * Bind a GitHub repository for CI runners
+         * @description Binds a GitHub App installation and repository to the project in context
+         *     with provider routing, isolation policy, concurrency cap, and optional
+         *     spend-key reference.
+         *
+         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         */
+        post: operations["createCIInstallation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ci/installations/{installation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CI installation id (`cii_...`). */
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect a CI repository binding
+         * @description Disconnects a GitHub repository from Meadow CI.
+         *
+         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         */
+        delete: operations["deleteCIInstallation"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a CI installation
+         * @description Updates pause state, enabled flag, provider policy, isolation policy,
+         *     concurrency cap, or spend-key reference for one CI repository binding.
+         *
+         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         */
+        patch: operations["updateCIInstallation"];
+        trace?: never;
+    };
+    "/v1/ci/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List CI jobs
+         * @description Lists GitHub Actions CI jobs tracked by Meadow for the project in
+         *     context, including provider, queue time, duration, cache hit, cost,
+         *     fallback explanation, and machine cleanup state.
+         *
+         *     Behind the `ci-github-app` feature flag, off by default. Scope: `machines`.
+         */
+        get: operations["listCIJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ci/conformance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run per-provider CI conformance check
+         * @description Evaluates every enabled machine provider in the installation's project
+         *     against Docker capability and isolation policy without spending compute,
+         *     persists the per-provider eligibility report, and returns the updated
+         *     installation.
+         *
+         *     Behind the `ci-github-app` feature flag, off by default. Scope: `admin`.
+         */
+        post: operations["runCIConformance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ci/caches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Purge portable CI caches for a repository or project
+         * @description Marks matching portable dependency and Docker BuildKit cache entries
+         *     purged in Postgres and deletes their immutable archives from GCS.
+         *
+         *     Behind the `ci-portable-caches` feature flag, off by default. Scope: `admin`.
+         */
+        delete: operations["purgeCICaches"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/github/ci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a GitHub Actions CI webhook
+         * @description GitHub calls this route for `workflow_job` and `installation` events.
+         *     Meadow verifies `X-Hub-Signature-256` with constant-time HMAC-SHA256
+         *     before decoding JSON, deduplicates `X-GitHub-Delivery`, persists the
+         *     delivery and job state in Postgres, and returns `202 Accepted`.
+         */
+        post: operations["receiveGitHubCIWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -7204,6 +7959,227 @@ export interface paths {
         get: operations["getOpenAPISpec"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/pairings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a BYOC node pairing session
+         * @description Starts a five-minute, single-use RFC 8628 pairing session for a customer-owned
+         *     compute node. Meadow stores only the SHA-256 hash of `device_code` and returns
+         *     the raw `device_code` once to the initiating `meadow node join` process.
+         *     Requires the `machines` or `admin` scope or a project member session.
+         */
+        post: operations["createBYOCPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/pairings/{pairing_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a BYOC node pairing and pin hardware ceilings
+         * @description Approves a pending BYOC pairing session for the enrolling owner and pins the
+         *     maximum OS, architecture, CPU, memory, GPU SKU, GPU count, GPU VRAM floor, and
+         *     tags on the resulting node. Phase 1 enforces owner-only isolation (`host`, 1
+         *     exclusive slot).
+         */
+        post: operations["approveBYOCPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/pairings/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poll and atomically consume an approved BYOC pairing
+         * @description Polls a BYOC pairing session using the single-use `device_code` and an Ed25519
+         *     proof-of-possession signature over the pairing id. Once approved, the session
+         *     transitions atomically to `consumed` so replaying the code fails.
+         */
+        post: operations["pollBYOCPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List enrolled BYOC nodes for the caller
+         * @description Lists the caller's enrolled BYOC nodes in the current project with pinned
+         *     hardware ceilings, current epoch, status, and live lease heartbeat state.
+         */
+        get: operations["listBYOCNodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/nodes/{node_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a BYOC node immediately
+         * @description Atomically revokes the node, sets `revoked_at`, increments `epoch` on the node
+         *     and its lease, and fences active claims so any subsequent agent call with the
+         *     prior epoch fails closed.
+         */
+        delete: operations["revokeBYOCNode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/agent/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a BYOC node agent heartbeat
+         * @description Stateless outbound HTTPS heartbeat from an enrolled BYOC node agent.
+         *     Authenticated with Ed25519 request signature headers (`X-Meadow-Node-Id`,
+         *     `X-Meadow-Node-Epoch`, `X-Meadow-Timestamp`, `X-Meadow-Nonce`, and
+         *     `X-Meadow-Signature`) over method, path, node id, epoch, timestamp, nonce, and
+         *     body SHA-256. Never accepts a Meadow API key.
+         */
+        post: operations["byocAgentHeartbeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/agent/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poll for pending BYOC node claims
+         * @description Stateless outbound HTTPS poll from an enrolled BYOC node agent authenticated
+         *     by Ed25519 signature and epoch check. Returns at most one pending `claiming`
+         *     (prepare phase) or `starting` (authorized start phase) directive for the node.
+         */
+        post: operations["byocAgentPoll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/agent/prepare-ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge phase-1 prepare for a BYOC claim
+         * @description Reports whether the node prepared resources for a `claiming` slot without
+         *     running user code. Rejecting before start releases the slot safely so an
+         *     explicit pre-start overflow route can proceed.
+         */
+        post: operations["byocAgentPrepareAck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/agent/start-ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge phase-2 start for a BYOC claim
+         * @description Confirms that the node started the authorized job for the persisted
+         *     `start_auth_nonce`. Transitions the claim from `starting` to `running`.
+         */
+        post: operations["byocAgentStartAck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/agent/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report terminal completion of a BYOC claim
+         * @description Transitions a `running` or `ambiguous` claim to `terminal`, records the exit
+         *     code and outcome, and releases the node's exclusive slot.
+         */
+        post: operations["byocAgentComplete"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9105,6 +10081,10 @@ export interface components {
             on_demand_hour?: string;
             /** @example 2.47 */
             spot_hour?: string;
+            /** @description Whole-machine hourly rate in USD keyed by GPU count, including CPU, memory, and boot disk. */
+            machine_hour_by_count?: {
+                [key: string]: string;
+            };
             /** @description Set when only the on-demand price is confirmed and `confirmed` is false for the spot price. */
             on_demand_confirmed?: boolean;
             source: string;
@@ -9278,10 +10258,10 @@ export interface components {
         /**
          * @description The name of a provider. Model providers and machine providers share one list.
          *     Model providers: `anthropic`, `openai`, `google`, `xai`, `azure`, `bedrock`,
-         *     `vertex`, `openrouter`, `fireworks`, `deepseek`, `wafer`, `fal`, `mistral`, `munito`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `arcee`, `truefoundry`, `experientiallabs`, `dotwave`, `morse`, `tinfoil`, `replicate`, `morph`, `sail`, `openrelay`. Machine providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`.
+         *     `vertex`, `openrouter`, `fireworks`, `deepseek`, `wafer`, `fal`, `mistral`, `munito`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `arcee`, `truefoundry`, `experientiallabs`, `dotwave`, `morse`, `tinfoil`, `replicate`, `morph`, `sail`, `openrelay`. Machine providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`.
          * @enum {string}
          */
-        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "blacksmith" | "hyperbrowser" | "boxesdev" | "agent37" | "kernel" | "offstage" | "starsling";
+        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "blacksmith" | "hyperbrowser" | "boxesdev" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
         /**
          * @description A model provider (`anthropic`), or one stored key of it written
          *     `provider:key` (`anthropic:batch`), where `key` is the key's name. A provider
@@ -9697,6 +10677,18 @@ export interface components {
             /** @description Use only these providers. */
             only?: components["schemas"]["MachineProviderRef"][];
             /**
+             * @description When true and neither `order` nor `only` restricts the route, Meadow
+             *     considers every enabled, checked machine provider key in the project
+             *     that meets the request's capabilities, OS, isolation, GPU, region and
+             *     resource requirements. When no `order` or `sort` is set, candidates
+             *     sort by `price`. Leaving this out or setting it to `false` keeps the
+             *     default order (`daytona` then `modal`). An explicit `only` set is never
+             *     widened by newly saved keys, and a locked project rejects a request
+             *     override with 403.
+             * @default false
+             */
+            all_enabled?: boolean;
+            /**
              * @description When false, only the first provider in the route that has a usable key is tried.
              * @default true
              */
@@ -9706,7 +10698,7 @@ export interface components {
              *     in the route's `excluded` with reason `ignored`. A project's
              *     `routing.machines` does not take it and returns 400.
              */
-            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling")[];
+            ignore?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
             /**
              * @description Order the providers by a measure instead of by `order`. The values are
              *     OpenRouter's (https://openrouter.ai/docs/guides/routing/provider-selection.md).
@@ -9852,6 +10844,18 @@ export interface components {
              *       screenshots for session review. `true` under zero data retention returns 400
              *       `zdr_feature_refused`.
              *     - `starsling` takes no machine create options.
+             *     - `digitalocean`: `vpc_uuid` (UUID of the dedicated isolated VPC; required unless pinned on the stored credential), `firewall_id` (optional UUID of a prebound deny-inbound firewall verified at preflight), `region` (DigitalOcean region slug such as `nyc3`, `sfo3`, `tor1`, `ams3`, `sgp1`, `lon1`, `fra1`, `blr1`, `syd1`, `atl1`), `size` (optional explicit Droplet size slug such as `s-2vcpu-4gb`, `s-4vcpu-8gb`, `s-8vcpu-16gb`, `gpu-h100x1-80gb`, `gpu-l40sx1-48gb`), and `image_id` (optional approved immutable DigitalOcean image ID or slug). Droplets always launch with `public_networking: false` and never fall back to public networking.
+             *     - `boxd`: `region`, `fra` (Frankfurt, the default) or `nyc` (New York).
+             *       `auto_suspend_timeout_seconds` (integer >= 0, default 0 for off) sets
+             *       standby timeout in seconds. `auto_hibernate_timeout_seconds` (integer >= 0)
+             *       sets idle hibernation timeout in seconds (0 disables auto-hibernate).
+             *       `idle_ignore_outbound` (boolean) counts only inbound connections as activity
+             *       for idle timers.
+             *     - `byoc`: `node_id` (pin one enrolled node owned by the caller), `tags`
+             *       (array of owner-pinned node tags required), `min_gpu_vram_gb` (integer
+             *       minimum GPU VRAM floor in GiB), and `mode` (`owned_only`, the default, or
+             *       `owned_first` for explicit pre-start overflow to later providers in
+             *       `provider.order`).
              *
              *     These options are off for a new account. While one is off, a create whose
              *     route holds the provider it is set for returns 403 `feature_disabled`, also
@@ -10065,6 +11069,26 @@ export interface components {
              *     feature flag.
              */
             resources?: components["schemas"]["ResourcesChange"];
+            /**
+             * @description When true, permanently isolate every fork from owner env vars, secret
+             *     files, GitHub access, agent sign-ins, and repo setup scripts. Once true,
+             *     this persists forever across later resumes and forks. Behind the
+             *     `sandbox-machine-environments` feature flag.
+             */
+            no_env?: boolean;
+            /**
+             * @description Explicit lifetime in seconds for every fork. When `sandbox-machine-environments`
+             *     is enabled and `ttl_seconds` is omitted, forks default to 3600 seconds
+             *     (1 hour) and never copy `always_on` from the source. Behind the
+             *     `sandbox-machine-environments` feature flag.
+             */
+            ttl_seconds?: number;
+            /**
+             * @description When true, request an always-on fork where allowed by spend and project
+             *     policy. Mutually exclusive with `ttl_seconds`. Behind the
+             *     `sandbox-machine-environments` feature flag.
+             */
+            no_auto_stop?: boolean;
         };
         /**
          * @description The answer to `POST /v1/machines/{machine_id}/fork`: one entry per fork, in order,
@@ -10708,7 +11732,7 @@ export interface components {
         /** @description One machine provider, with each way it can run a machine. */
         Provider: {
             /**
-             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage` or `starsling`.
+             * @description The provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd`.
              * @example modal
              */
             id: string;
@@ -10734,9 +11758,10 @@ export interface components {
         };
         ProviderConfiguration: {
             /**
-             * @description How the machine is kept apart from others on the host: `container` (a
-             *     container on a shared kernel), `gvisor` (a container under gVisor's user-space
-             *     kernel) or `vm` (a virtual machine).
+             * @description How the machine is kept apart from others on the host: `host` (owner-only
+             *     host execution on an enrolled BYOC node), `container` (a container on a
+             *     shared kernel), `gvisor` (a container under gVisor's user-space kernel) or
+             *     `vm` (a virtual machine).
              * @example gvisor
              */
             isolation: string;
@@ -11162,7 +12187,9 @@ export interface components {
             value?: string;
         };
         /**
-         * @description - `creating`: accepted. Meadow is trying providers.
+         * @description - `queued`: accepted into the opt-in capacity queue with zero compute cost and zero
+         *       spend hold until dispatch admission.
+         *     - `creating`: accepted. Meadow is trying providers.
          *     - `running`: ready for exec, file, port, and SSH calls.
          *     - `paused`: stopped by `POST /v1/machines/{machine_id}/pause`, with its files
          *       kept. `POST /v1/machines/{machine_id}/resume` starts it again. Exec, file,
@@ -11171,11 +12198,11 @@ export interface components {
          *     - `terminating`: delete was asked for and the provider has not confirmed yet.
          *     - `terminated`: ended by delete, by `timeout_seconds`, by the idle timeout, or by
          *       the provider at its own lifetime limit.
-         *     - `failed`: no provider could create it, or the provider lost it while it ran. See
-         *       `failure_reason`.
+         *     - `failed`: no provider could create it, the queue deadline expired, admission was
+         *       refused, or the provider lost it while it ran. See `failure_reason`.
          * @enum {string}
          */
-        MachineStatus: "creating" | "running" | "paused" | "terminating" | "terminated" | "failed";
+        MachineStatus: "queued" | "creating" | "running" | "paused" | "terminating" | "terminated" | "failed";
         /**
          * @description Login for a private registry image. On `POST /v1/machines` it needs `image`, and
          *     cannot be combined with `image_id` or a Meadow image id in `image`. On
@@ -11229,6 +12256,17 @@ export interface components {
          *     }
          */
         Resources: {
+            /**
+             * @description A shorthand size preset that expands to `cpu` and `memory_mb` at 2 GiB per CPU
+             *     with `disk_mb` left unset: `xs` (1 CPU, 2048 MB), `s` (2 CPU, 4096 MB, the
+             *     default), `m` (4 CPU, 8192 MB), `l` (8 CPU, 16384 MB), `xl` (16 CPU, 32768 MB),
+             *     and `xxl` (32 CPU, 65536 MB). You may override either `cpu` or `memory_mb`
+             *     alongside `size` (and pass `disk_mb` or `gpu`), but sending both `cpu` and
+             *     `memory_mb` with `size` returns 400. Input-only: responses return canonical
+             *     `cpu`, `memory_mb`, `disk_mb` and `gpu`.
+             * @enum {string}
+             */
+            size?: "xs" | "s" | "m" | "l" | "xl" | "xxl";
             /**
              * @description The most CPU the machine can use. Must be above 0. The unit differs by provider
              *     and Meadow does not convert it: Daytona counts virtual CPUs and rounds up to
@@ -11409,7 +12447,7 @@ export interface components {
              * @description Providers to build on now. Default is every provider in the project's machine
              *     order that the account has a key for. Returns 403 on a locked project.
              */
-            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling")[];
+            build_on?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
             /**
              * @description Register images that already exist at the providers, in place of
              *     `dockerfile`. One entry per provider. Each provider must have a usable key in
@@ -11433,7 +12471,7 @@ export interface components {
              * @description The provider that holds the image.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
             /**
              * @description The provider's name or id for the image: a Daytona snapshot name or id, or a
              *     Modal image id (`im-...`). Where the `modal-image-names` feature flag is on, a
@@ -11454,7 +12492,7 @@ export interface components {
              * @description The provider this build is for.
              * @enum {string}
              */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
             /**
              * @description `building` until the provider finishes. `ready` means machines can start from it on this provider. `failed` carries the reason in `error`.
              * @enum {string}
@@ -11584,7 +12622,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling")[];
+            vendor_copies_may_remain?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
             /** @description The label given at create. Null when none was given. */
             name?: string | null;
             /** @description True when this image is tagged or detected as supporting a graphical desktop (VNC/computer-use). */
@@ -11638,7 +12676,7 @@ export interface components {
              *     `vcr.vercel.com/vercel/sandbox/universal:latest` on Vercel and
              *     `blaxel/base-image:latest` on Blaxel, `instabox/agent-browser:latest`
              *     (InstaBox's default template) on InstaBox, `offstage.cloud/base:macos-27`
-             *     on Offstage and `e2b/base` (E2B's base template) on E2B. The machine's `image` says which image it got. An empty
+             *     on Offstage, `boxd.sh/default:latest` on boxd and `e2b/base` (E2B's base template) on E2B. The machine's `image` says which image it got. An empty
              *     string returns 400.
              * @example python:3.12-slim
              */
@@ -11661,11 +12699,12 @@ export interface components {
             resources?: components["schemas"]["Resources"];
             /**
              * @description Environment variables for every command in the machine. Keys must not be empty. Values are never returned by the API.
-             *     Meadow does not set `MEADOW_BASE_URL` or `MEADOW_API_KEY` in a machine: to let code in it call Meadow, mint a narrow key with `POST /v1/keys` and pass both here.
+             *     Unless `model_access` is sent, Meadow does not set `MEADOW_BASE_URL` or `MEADOW_API_KEY` in a machine. When `model_access` is sent, setting any of its eight injected SDK variables in `env` returns 400.
              */
             env?: {
                 [key: string]: string;
             };
+            model_access?: components["schemas"]["MachineModelAccess"];
             /**
              * @description Longest lifetime, in seconds, from 1 to 86400 (24 hours), or at most the
              *     selected provider configuration's `max_timeout_seconds` from
@@ -11691,6 +12730,42 @@ export interface components {
              */
             timeout_seconds?: number;
             /**
+             * @description Longest lifetime in seconds, equivalent to `timeout_seconds`. Mutually
+             *     exclusive with `timeout_seconds` and `no_auto_stop`. Behind the
+             *     `sandbox-machine-environments` feature flag.
+             */
+            ttl_seconds?: number;
+            /**
+             * @description When true, request an always-on machine with no auto-stop where allowed
+             *     by spend limits and project policy. Mutually exclusive with
+             *     `timeout_seconds` and `ttl_seconds`. Behind the `sandbox-machine-environments`
+             *     feature flag.
+             */
+            no_auto_stop?: boolean;
+            /**
+             * @description Name or id of a project machine environment preset to apply at create.
+             *     When the environment has `safe_for_third_parties` enabled, the machine
+             *     permanently withholds owner env vars, secret files, GitHub access,
+             *     agent sign-ins, and repo setup scripts. Behind the
+             *     `sandbox-machine-environments` feature flag.
+             */
+            environment?: string;
+            /**
+             * @description When true, permanently isolate this machine from owner env vars, secret
+             *     files, GitHub access, agent sign-ins, and repo setup scripts. Explicit
+             *     per-machine `env` values passed in this request still apply. Persists
+             *     forever across resumes and forks. Behind the `sandbox-machine-environments`
+             *     feature flag.
+             */
+            no_env?: boolean;
+            /**
+             * @description When true, allow active prompt turns to extend this machine's finite TTL
+             *     by one step within spend limits and TTL caps. Overrides the environment
+             *     preset's default when sent. Behind the `sandbox-machine-environments` feature
+             *     flag.
+             */
+            auto_extend_on_prompt?: boolean;
+            /**
              * @description Terminate after this many seconds with no API call for the machine and no
              *     background command running. At least 1. Left out, the machine never ends for
              *     being idle. A foreground or streamed `exec` call, a file upload, and a file
@@ -11703,6 +12778,16 @@ export interface components {
              *     with `always_on`.
              */
             idle_timeout_seconds?: number;
+            /**
+             * @description Opt-in capacity queue deadline, in seconds, from 1 to 86400 (24 hours). Left out
+             *     or sent as `0` keeps immediate fail-fast behavior. Requires an `Idempotency-Key`
+             *     header on `POST /v1/machines`, cannot be combined with `count` above 1 or with
+             *     provider-specific wait options such as `provider.options.daytona.queue_timeout_minutes`.
+             *     While queued, the machine holds zero spend and zero active machine slots.
+             *     Behind the feature flag `sandbox-capacity-queue`, off by default: while it is off,
+             *     sending a positive value returns 403 `feature_disabled`.
+             */
+            queue_timeout_seconds?: number;
             /**
              * @description Ports inside the machine to make reachable from outside. They must be listed here:
              *     a port cannot be opened after create. Get the address with
@@ -11819,6 +12904,13 @@ export interface components {
              *     create.
              */
             machine_secrets?: string[];
+            /**
+             * @description Restrict this machine exclusively to the owning person and their own non-machine
+             *     API keys. Other project members, unrelated API keys, machine keys, snapshots,
+             *     and forks are blocked permanently. Requires a caller backed by a person.
+             * @default false
+             */
+            private_owner_only?: boolean;
             workload_identity?: components["schemas"]["WorkloadIdentityRequest"];
             /**
              * @description Outbound network rules. Left out, outbound traffic is open. `block_all`
@@ -11928,17 +13020,30 @@ export interface components {
             };
             /**
              * @description The guest operating system. `linux` is the default of every Linux provider.
-             *     `macos` runs on Daytona where the `sandbox-macos` feature flag is on, on
-             *     InstaBox where the `sandbox-macos-instabox` feature flag is on, and on
-             *     Offstage where `provider-offstage` is on; with none of those it returns 403
-             *     `feature_disabled`. Daytona and InstaBox require
-             *     `reservation.accept_minimum_charge: true`, because each such create buys a
-             *     Mac for at least 24 hours (see `reservation`). Offstage bills per second with
-             *     no 24-hour reservation minimum. `windows` leaves no provider and returns 400
-             *     `no_eligible_provider`.
+             *     `macos` runs on per-second macOS providers (Offstage where `provider-offstage`
+             *     is on, Hyperbrowser where `provider-hyperbrowser` and
+             *     `sandbox-macos-hyperbrowser` are on) and on 24-hour dedicated-host lease
+             *     providers (Daytona where `sandbox-macos` is on, InstaBox where
+             *     `sandbox-macos-instabox` is on); with none of those enabled it returns 403
+             *     `feature_disabled`. Daytona and InstaBox require `allow_reserved_lease: true`
+             *     (or `reservation.accept_minimum_charge: true`), because each such create buys
+             *     a Mac for at least 24 hours (see `reservation`). Offstage and Hyperbrowser
+             *     bill per second with no 24-hour reservation minimum. `windows` leaves no
+             *     provider and returns 400 `no_eligible_provider`.
              * @enum {string}
              */
             os?: "linux" | "macos" | "windows";
+            /**
+             * @description Only with `os: "macos"` when `true`; sending `true` with any other `os`
+             *     returns 400 `parameter_invalid`. `true` accepts buying a fixed-period
+             *     reserved host lease (such as a 24-hour Mac lease on Daytona or InstaBox),
+             *     equivalent to `reservation.accept_minimum_charge: true`. When omitted or
+             *     `false`, Meadow routes `os: "macos"` only to per-second macOS providers
+             *     (`reserved_period_seconds` null) and excludes reserved-lease providers with
+             *     reason `reservation`.
+             * @default false
+             */
+            allow_reserved_lease?: boolean;
             /**
              * @description Only with `os: "macos"`; with any other `os` the call returns 400
              *     `parameter_invalid`. A macOS create buys one Mac for one period of at least 24
@@ -12022,7 +13127,7 @@ export interface components {
              */
             architecture?: "amd64" | "arm64";
             /**
-             * @description The weakest isolation the machine may get, ordered `container`, `gvisor`, `vm`.
+             * @description The weakest isolation the machine may get, ordered `host`, `container`, `gvisor`, `vm`.
              *     A provider configuration below it is left out, with reason `isolation`.
              *     Meadow's Daytona machines are `container`. Modal runs `gvisor` by default and
              *     `vm` with `provider.options.modal.runtime: "vm"`, so `isolation: "vm"` sends a
@@ -12032,7 +13137,7 @@ export interface components {
              *     configuration.
              * @enum {string}
              */
-            isolation?: "container" | "gvisor" | "vm";
+            isolation?: "host" | "container" | "gvisor" | "vm";
             /**
              * @description Keep only providers whose configuration lists this region in `regions` of
              *     `GET /v1/providers`, and start the machine there. The name is the provider's
@@ -12181,8 +13286,8 @@ export interface components {
              *     hard budgets, and renews the hold about every 22 hours, charging the time it
              *     ran. When the next 24 hours do not fit, or the key that created the machine
              *     is revoked, expired or disabled, Meadow pauses the machine (or ends it on a
-             *     provider that cannot pause) and says why in `status_reason`. `model_access`
-             *     and `machine_access` cannot be combined with it yet.
+             *     provider that cannot pause) and says why in `status_reason`. `machine_access`
+             *     cannot be combined with it yet.
              *
              *     `egress_secrets` asks for a provider that adds a stored header value to
              *     outbound HTTPS outside the machine. A create that sends `egress_secrets` asks
@@ -12271,6 +13376,63 @@ export interface components {
              */
             egress_cost?: number | null;
         };
+        /**
+         * @description Mint a machine-bound Meadow API key scoped strictly to `models` and inject standard
+         *     SDK environment variables into the machine (`MEADOW_API_KEY`, `MEADOW_BASE_URL`,
+         *     `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`,
+         *     `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`). Pass `{}` to inherit the calling
+         *     key's bounds without extra limits. The caller needs both `machines` and `models`
+         *     scopes. Raw provider keys never enter the machine, the minted key is revoked when
+         *     the machine ends, and snapshots, forks and persistent copies of the machine are
+         *     refused.
+         *
+         *     Returns 400 if any of the eight injected variables is also set in `env` or
+         *     `machine_secrets`, if `agent` or `agents` is set, if `proxy_traffic_via_sidecar`
+         *     is set, or if `network` blocks Meadow's configured public host. Off by default
+         *     behind the feature `machine-model-access` (`features` on `GET /v1/key`): sending
+         *     it while the feature is off returns 403 `feature_disabled`.
+         */
+        MachineModelAccess: {
+            /**
+             * Format: double
+             * @description Lifetime US dollar spend cap for this machine's minted key. Parsed from the
+             *     raw JSON digits as exact decimal (never a binary float), matching `limit` on
+             *     `POST /v1/keys`. Must not exceed the calling key's `limit` or `model_limit`.
+             *     For `count > 1`, each machine gets its own key and its own `limit` cap, bounded
+             *     by shared ancestor limits.
+             */
+            limit?: number;
+            /**
+             * @description Model ids the minted key may call. Left out, inherits the calling key's
+             *     `allowed_models`. Must be within the calling key's bounds. An empty list
+             *     returns 400.
+             */
+            allowed_models?: string[];
+            /**
+             * @description Model providers the minted key may route to. Left out, inherits the calling
+             *     key's `allowed_providers`. Must be within the calling key's bounds. An empty
+             *     list returns 400.
+             */
+            allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[];
+            /**
+             * @description Enable zero data retention (ZDR) on the minted key. Left out, inherits ZDR
+             *     from the calling key and project. Cannot be set to `false` when the calling
+             *     key or project enforces ZDR. Requires the `zero-data-retention` feature when
+             *     sent explicitly.
+             */
+            zdr?: boolean;
+            /**
+             * @description Maximum model requests the minted key may make over its life. Left out,
+             *     inherits the calling key's `max_requests`. Must not exceed the calling key's
+             *     cap.
+             */
+            max_requests?: number;
+            /**
+             * @description Maximum total model tokens the minted key may use over its life. Left out,
+             *     inherits the calling key's `max_tokens`. Must not exceed the calling key's cap.
+             */
+            max_tokens?: number;
+        };
         Machine: {
             /**
              * @description Always `machine`.
@@ -12297,12 +13459,14 @@ export interface components {
              *     - `build_failed`: every attempt failed to build the image.
              *     - `provider_lost`: the machine was running and the provider lost it, for
              *       example because the image's main command exited on Modal.
+             *     - `queue_timeout`: the capacity queue deadline passed before a provider slot was admitted.
+             *     - `queue_admission_refused`: re-authorization, policy, budget, or key checks refused the queued request at dispatch admission.
              *     - `internal`: Meadow failed.
              * @enum {string|null}
              */
-            failure_reason?: null | "all_providers_failed" | "image_pull_failed" | "build_failed" | "timeout" | "provider_lost" | "internal";
+            failure_reason?: null | "all_providers_failed" | "image_pull_failed" | "build_failed" | "timeout" | "provider_lost" | "queue_timeout" | "queue_admission_refused" | "internal";
             /** @description The provider hosting the machine. Null until one accepts it. */
-            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling") | null;
+            provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc") | null;
             /** @description The provider's own id, for finding the machine in their dashboard. */
             provider_machine_id?: string | null;
             /** @description Every try to create the machine, in order. Empty until the first try ends. */
@@ -12421,6 +13585,18 @@ export interface components {
             mcp_servers?: string[];
             /** @description The names of the machine secrets written into the machine, at create or attached later. Names only, never a value. Left out when none. */
             machine_secrets?: string[];
+            /** @description The id of the Meadow API key minted for this machine when `model_access` was requested and assigned to the winning attempt. Left out before assignment and when `model_access` was not requested. Never contains the key secret. */
+            readonly model_access_key_id?: string;
+            /** @description The project machine environment preset id applied at create, if any. Null otherwise. */
+            environment_id?: string | null;
+            /** @description True when the machine permanently withholds owner env vars, secret files, GitHub access, agent sign-ins, and repo setup scripts. */
+            no_env?: boolean;
+            /** @description True when active prompt turns may automatically extend this machine's finite lifetime within spend and TTL caps. */
+            auto_extend_on_prompt?: boolean;
+            /** @description True when access to this machine is restricted exclusively to `owner_user_id` and copies (snapshots and forks) are permanently blocked. */
+            private_owner_only?: boolean;
+            /** @description The owning user ID for a private owner-only machine. Null when not owner-bound. */
+            owner_user_id?: string | null;
             /** @description The volumes mounted at create. Empty when none. */
             volumes?: components["schemas"]["VolumeMount"][];
             /** @description `direct`: the provider bills the account behind the project's provider key. Always `direct`. */
@@ -12440,6 +13616,7 @@ export interface components {
              *     - `always_on_key_expired`: that key has expired.
              *     - `always_on_key_disabled`: that key, or a key above it, is disabled.
              *     - `always_on_account_disabled`: the account is disabled.
+             *     - `cancelled_while_queued`: cancelled by `DELETE /v1/machines/{machine_id}` before dispatch admission, at zero cost.
              *
              *     For the `always_on_` reasons Meadow pauses the machine, or ends it on a
              *     provider that cannot pause. A paused one stays paused until it is resumed or
@@ -12447,7 +13624,16 @@ export interface components {
              *     reason until the limit, budget or key allows it.
              * @enum {string|null}
              */
-            status_reason?: null | "idle" | "spend_limit" | "always_on_spend_limit" | "always_on_budget" | "always_on_key_revoked" | "always_on_key_expired" | "always_on_key_disabled" | "always_on_account_disabled";
+            status_reason?: null | "idle" | "spend_limit" | "always_on_spend_limit" | "always_on_budget" | "always_on_key_revoked" | "always_on_key_expired" | "always_on_key_disabled" | "always_on_account_disabled" | "cancelled_while_queued";
+            /**
+             * Format: date-time
+             * @description Absolute UTC deadline when a `queued` machine expires if not admitted. Never extended on requeue. Null when not queued.
+             */
+            queue_expires_at?: string | null;
+            /** @description Why the machine is waiting in the capacity queue, such as `capacity_unavailable` or `queued_behind_older_waiters`. Null when not queued. */
+            queue_reason?: string | null;
+            /** @description Suggested polling interval in seconds while `status` is `queued`. Null otherwise. */
+            poll_after_seconds?: number | null;
             /** @description The spend of an always-on machine. Returned by `GET /v1/machines/{machine_id}` and `GET /v1/machines`, and left out of the other machine responses. Null for every other machine. */
             always_on_window?: components["schemas"]["MachineAlwaysOnWindow"] | null;
         };
@@ -12569,7 +13755,30 @@ export interface components {
         };
         MachineRouteCandidate: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
+            /**
+             * @description Name of the stored provider key that a create on this provider would use, or null when none could be resolved.
+             * @example default
+             */
+            provider_key?: string | null;
+            /**
+             * @description The configuration ID selected for this candidate, such as `gvisor`, `gpu`, `headless`, `gui`, `macos`, or `vm`.
+             * @example gvisor
+             */
+            configuration?: string;
+            /**
+             * @description The isolation boundary of the selected configuration.
+             * @example vm
+             * @enum {string}
+             */
+            isolation?: "host" | "container" | "gvisor" | "vm";
+            /**
+             * @description Fixed minimum lease period in seconds when the selected configuration buys a whole machine for a fixed period (for example 86400 for a 24-hour Daytona or InstaBox Mac lease). Null for per-second billing.
+             * @example 90000
+             */
+            reserved_period_seconds?: number | null;
+            /** @description When the request asks for a GPU, the matched GPU model and count for this candidate. Null for CPU-only requests. */
+            gpu?: components["schemas"]["MachineRouteGPU"] | null;
             /** @description True when the circuit breaker moved this provider to the end. It is still tried if every provider before it fails. */
             skipped: boolean;
             /**
@@ -12588,6 +13797,12 @@ export interface components {
              */
             cost_per_hour?: number | null;
             /**
+             * Format: double
+             * @description Estimated spend hold in USD for this candidate at the requested lifetime, or the whole-period lease charge plus running rate for reserved configurations. Null when the price is unknown.
+             * @example 0.07
+             */
+            estimated_hold_usd?: number | null;
+            /**
              * @description `price_table`, `price_estimated` or `price_unknown`, as on the machine `cost` object.
              * @example price_table
              */
@@ -12597,6 +13812,12 @@ export interface components {
              * @example default_disk_assumed
              */
             cost_reason?: string | null;
+            /**
+             * Format: double
+             * @description Maximum USD spend hold Meadow would reserve for this candidate before calling the provider, computed from the create lifetime and hold rules without reserving anything. Null when the provider price is unknown or cannot be held.
+             * @example 0.06
+             */
+            max_hold_usd?: number | null;
             /**
              * @description With `sort` `latency`: the median time from Meadow's create call to running over this account's last 20 creates this provider served in the past 24 hours. Left out when there were none, and with any other sort.
              * @example 1000
@@ -12609,11 +13830,24 @@ export interface components {
              */
             billing?: string;
         };
+        /** @description Matched GPU model and count for a route candidate. */
+        MachineRouteGPU: {
+            /**
+             * @description The matched GPU model name on this provider (preserving `!` when exact matching was requested).
+             * @example H100
+             */
+            type: string;
+            /**
+             * @description Number of GPUs requested.
+             * @example 1
+             */
+            count: number;
+        };
         MachineRouteExclusion: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
             /**
-             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `reservation.accept_minimum_charge: true` or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `gpu` when no configuration offers a requested GPU alongside the rest of the request; `timeout_seconds` when no configuration allows the requested `timeout_seconds` alongside the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key; `private_network_on_other_provider` when `private_network_id` names a network on another provider or key, or the provider has no private networks; `region` when the configuration does not list `region`, cannot place this create there, or a `provider.options` entry names another region.
+             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `allow_reserved_lease: true` or `reservation.accept_minimum_charge: true`, or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `gpu` when no configuration offers a requested GPU alongside the rest of the request; `timeout_seconds` when no configuration allows the requested `timeout_seconds` alongside the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key; `private_network_on_other_provider` when `private_network_id` names a network on another provider or key, or the provider has no private networks; `region` when the configuration does not list `region`, cannot place this create there, or a `provider.options` entry names another region.
              * @example no_provider_key
              */
             reason: string;
@@ -12628,7 +13862,7 @@ export interface components {
         /** @description One provider that Meadow moved to the end of a machine create's route, and why. */
         SkippedProvider: {
             /** @enum {string} */
-            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling";
+            provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
             /**
              * @description The attempt reason that opened the provider's breaker, as in
              *     `attempts[].reason`: `quota_exceeded`, `no_capacity`, `rate_limited`,
@@ -12787,6 +14021,19 @@ export interface components {
                  */
                 accept_minimum_charge?: boolean;
             };
+            /**
+             * @description When true, permanently mark this machine as isolated from owner env vars,
+             *     secret files, GitHub access, agent sign-ins, and repo setup scripts on
+             *     resume and across all future resumes and forks. Behind the
+             *     `sandbox-machine-environments` feature flag.
+             */
+            no_env?: boolean;
+            /**
+             * @description Optional override for the resumed machine's total lifetime in seconds.
+             *     When omitted, the machine keeps its current TTL setting. Behind the
+             *     `sandbox-machine-environments` feature flag.
+             */
+            ttl_seconds?: number;
         };
         /** @description Send exactly one of `network`, `timeout_seconds`, `idle_timeout_seconds`, `labels`, `env`, `resources`, or `provider_secrets`. */
         MachineUpdate: {
@@ -12846,6 +14093,15 @@ export interface components {
          *     machine's value. The units are those of `Resources`. A GPU cannot change.
          */
         ResourcesChange: {
+            /**
+             * @description A shorthand size preset that sets both `cpu` and `memory_mb` at 2 GiB per CPU
+             *     without changing `disk_mb`: `xs` (1 CPU, 2048 MB), `s` (2 CPU, 4096 MB), `m`
+             *     (4 CPU, 8192 MB), `l` (8 CPU, 16384 MB), `xl` (16 CPU, 32768 MB), and `xxl`
+             *     (32 CPU, 65536 MB). You may override either `cpu` or `memory_mb` alongside
+             *     `size`, but sending both `cpu` and `memory_mb` with `size` returns 400.
+             * @enum {string}
+             */
+            size?: "xs" | "s" | "m" | "l" | "xl" | "xxl";
             /** @description The new CPU limit, above 0. */
             cpu?: number;
             /** @description The new memory limit in MB. */
@@ -14262,6 +15518,45 @@ export interface components {
             /** @description Optional model provider to restrict the playground key to. */
             provider?: components["schemas"]["ProviderSlug"];
         };
+        DashboardMachineRun: {
+            /** @description Machine creation parameters, matching POST /v1/dashboard/machines/route. */
+            machine?: components["schemas"]["MachineCreate"];
+            /** @description Command and arguments to run once the machine is running. */
+            command: string[];
+            /**
+             * @description When false (default), the server deletes the machine after the command finishes or if the caller disconnects.
+             * @default false
+             */
+            keep?: boolean;
+            /** @description Command timeout in seconds (default 60, max 300). */
+            exec_timeout_seconds?: number;
+            /** @description Seconds to wait for the machine to reach running (default 120, max 300). */
+            wait_timeout_seconds?: number;
+            /** @description Optional per-user idempotency key so retrying a lost response does not launch a second machine. */
+            idempotency_key?: string;
+        };
+        DashboardMachineRunResult: {
+            /** @enum {string} */
+            object: "dashboard_machine_run";
+            machine: components["schemas"]["Machine"];
+            /** @description Foreground command output and exit code, or null if the machine did not reach running. */
+            exec?: components["schemas"]["ExecResult"] | null;
+            /** @description Error message when the command could not run after the machine was created. */
+            exec_error?: string | null;
+            /** @description True when the caller chose to keep the machine running. */
+            kept: boolean;
+            /**
+             * @description Confirmed cleanup status for the machine.
+             * @enum {string}
+             */
+            cleanup_status: "kept" | "removed" | "terminating" | "failed";
+            /** @description True when this response matched an earlier run with the same idempotency_key. */
+            replayed?: boolean;
+        };
+        DashboardMachineExtend: {
+            /** @description New total lifetime in seconds counted from started_at (never shorter than current). */
+            timeout_seconds: number;
+        };
         KeyCreate: {
             /** @description The project the key belongs to. It can be any project of the account. A key read back after its project was deleted still names that project, and is revoked. */
             project_id: string;
@@ -14342,7 +15637,7 @@ export interface components {
              *       "modal"
              *     ]
              */
-            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling")[];
+            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[];
             /**
              * Format: date-time
              * @description When the key stops working. Must be in the future. Null or left out means it does not expire.
@@ -14746,7 +16041,7 @@ export interface components {
             /** @description The new list of model providers, with the rules of `allowed_models` here. Null removes the list. */
             allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[] | null;
             /** @description The new list of machine providers, with the rules of `allowed_models` here. Null removes the list. */
-            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling")[] | null;
+            allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc")[] | null;
         };
         Key: components["schemas"]["KeyCreate"] & {
             /** @description The key id (`key_...`). Use it to read, update or revoke the key. It is not the secret. */
@@ -15205,6 +16500,8 @@ export interface components {
              *     - `kernel`: `{api_key}`, a Kernel API key.
              *     - `offstage`: `{api_key}`, an Offstage team API key (`sk_offstage_...`).
              *     - `starsling`: `{api_key}`, and optionally `org`, a StarSling bearer token and an optional GitHub organization login that pins org-scoped control-plane calls.
+             *     - `digitalocean`: `{api_key, team_uuid}`, and optionally `vpc_uuid`, `firewall_id`, `region`, `connection_id`, a scoped DigitalOcean team personal access token bound to `team_uuid` via `GET /v2/account`.
+             *     - `boxd`: `{api_key}`, a boxd API key (`bxd_...`).
              *
              *     Any other field returns 400. A string field longer than 8192 bytes returns
              *     400 `parameter_invalid` naming it, before any call to the provider.
@@ -15314,6 +16611,336 @@ export interface components {
             target: string;
             /** @description Let an API key with the `machines` and `machine_secrets` scopes name the secret. Default false. */
             keys_may_use?: boolean;
+        };
+        /**
+         * @description What machines in this environment actually receive. When
+         *     `safe_for_third_parties` is true, every field is false regardless of
+         *     individual toggles.
+         */
+        MachineEnvironmentEffective: {
+            /** @description Whether owner environment variables are passed into machines. */
+            owner_env_vars: boolean;
+            /** @description Whether owner secret files are written into machines. */
+            secret_files: boolean;
+            /** @description Whether owner GitHub credentials are granted to machines. */
+            github_access: boolean;
+            /** @description Whether linked GitHub repositories are cloned into machines. */
+            github_repos: boolean;
+            /** @description Whether owner coding agent sign-ins may be attached to machines. */
+            agent_sign_ins: boolean;
+            /** @description Whether linked repository setup scripts run on machine start. */
+            repo_setup_scripts: boolean;
+        };
+        /** @description A GitHub repository linked to a machine environment preset. */
+        MachineEnvironmentRepo: {
+            /**
+             * @description Always `machine_environment_repo`.
+             * @enum {string}
+             */
+            object: "machine_environment_repo";
+            /** @description The repository link id. */
+            id: string;
+            /** @description The environment id this repository belongs to. */
+            environment_id: string;
+            /** @description GitHub repository in `owner/repo` format. */
+            repo_full_name: string;
+            /** @description Branch cloned on machine start. Defaults to `main`. */
+            base_branch: string;
+            /** @description Optional shell script run after cloning when allowed by `effective`. */
+            setup_script?: string | null;
+            /** @description Set when the environment is `safe_for_third_parties` and this repo will not reach machines. */
+            warning?: string;
+            /**
+             * Format: date-time
+             * @description When the repository was linked.
+             */
+            created_at: string;
+        };
+        /** @description A reusable project machine environment preset. */
+        MachineEnvironment: {
+            /**
+             * @description Always `machine_environment`.
+             * @enum {string}
+             */
+            object: "machine_environment";
+            /** @description The environment id. */
+            id: string;
+            /** @description The project the environment belongs to. */
+            project_id: string;
+            /** @description The unique environment name within the project. */
+            name: string;
+            /** @description When true, withholds all owner env vars, secret files, GitHub access, agent sign-ins, and repo setup scripts regardless of other toggles. */
+            safe_for_third_parties: boolean;
+            /** @description Whether linked GitHub repositories and setup scripts are enabled when `safe_for_third_parties` is false. */
+            github_repos_enabled: boolean;
+            /** @description Default machine lifetime in seconds for machines created with this environment. */
+            default_ttl_seconds?: number | null;
+            /** @description Whether active prompt turns automatically extend finite machine TTL within spend and TTL caps. */
+            auto_extend_on_prompt: boolean;
+            /** @description Maximum total lifetime in seconds that automatic prompt-turn extension may reach. */
+            max_auto_extend_seconds?: number | null;
+            effective: components["schemas"]["MachineEnvironmentEffective"];
+            /** @description GitHub repositories linked to this environment. */
+            repos: components["schemas"]["MachineEnvironmentRepo"][];
+            /** @description Present when `safe_for_third_parties` is true and configured toggles or repos are withheld from machines. */
+            warning?: string;
+            /**
+             * Format: date-time
+             * @description When the environment was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the environment was last updated.
+             */
+            updated_at: string;
+        };
+        /** @description Request body for creating a project machine environment preset. */
+        MachineEnvironmentCreate: {
+            /** @description Environment name, unique within the project. */
+            name: string;
+            /**
+             * @description Withhold all owner credentials, env vars, repos, and scripts from machines in this environment.
+             * @default false
+             */
+            safe_for_third_parties?: boolean;
+            /**
+             * @description Enable linked GitHub repos and setup scripts when `safe_for_third_parties` is false.
+             * @default true
+             */
+            github_repos_enabled?: boolean;
+            /** @description Default finite TTL in seconds for machines created with this environment. */
+            default_ttl_seconds?: number;
+            /**
+             * @description Automatically extend finite TTL while a prompt turn is active.
+             * @default true
+             */
+            auto_extend_on_prompt?: boolean;
+            /** @description Upper cap in seconds for active-prompt TTL auto-extension. */
+            max_auto_extend_seconds?: number;
+        };
+        /** @description Request body for updating a project machine environment preset. */
+        MachineEnvironmentUpdate: {
+            /** @description Toggle third-party isolation on or off. */
+            safe_for_third_parties?: boolean;
+            /** @description Toggle linked GitHub repositories and setup scripts. */
+            github_repos_enabled?: boolean;
+            /** @description Default finite TTL in seconds, or null to clear. */
+            default_ttl_seconds?: number | null;
+            /** @description Toggle active-prompt TTL auto-extension. */
+            auto_extend_on_prompt?: boolean;
+            /** @description Upper cap in seconds for active-prompt auto-extension, or null to clear. */
+            max_auto_extend_seconds?: number | null;
+        };
+        /** @description Request body for linking a GitHub repository to a machine environment. */
+        MachineEnvironmentRepoCreate: {
+            /** @description GitHub repository in `owner/repo` format. */
+            repo_full_name: string;
+            /**
+             * @description Branch to clone. Defaults to `main`.
+             * @default main
+             */
+            base_branch?: string;
+            /** @description Optional shell script run after cloning when allowed by `effective`. */
+            setup_script?: string;
+        };
+        /** @description Non-secret metadata for one coding agent conversation thread on a machine. */
+        MachineConversation: {
+            /**
+             * @description Always `machine_conversation`.
+             * @enum {string}
+             */
+            object: "machine_conversation";
+            /** @description The conversation id (`convo_...`). */
+            id: string;
+            /** @description The machine hosting this conversation. */
+            machine_id: string;
+            /** @description The project owning the machine. */
+            project_id: string;
+            /** @description Short non-secret label for the conversation. */
+            title: string;
+            /**
+             * @description Coding agent harness running this thread.
+             * @enum {string}
+             */
+            harness: "claude" | "codex" | "opencode" | "agy";
+            /** @description Optional model id pinned for this thread. */
+            model?: string | null;
+            /**
+             * @description Current turn state.
+             * @enum {string}
+             */
+            status: "idle" | "running" | "interrupted" | "error";
+            /** @description Active turn id while running, or null. */
+            active_turn_id?: string | null;
+            /**
+             * Format: int64
+             * @description Highest event sequence number emitted on this conversation.
+             */
+            last_event_seq: number;
+            /**
+             * Format: date-time
+             * @description When the conversation was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the conversation last changed.
+             */
+            updated_at: string;
+        };
+        /** @description Request body for `POST /v1/machines/{machine_id}/prompt`. */
+        MachinePromptRequest: {
+            /** @description Prompt text sent to the coding agent harness. Never logged. */
+            prompt: string;
+            /** @description Existing conversation id to continue. Mutually exclusive with `new`. */
+            conversation_id?: string;
+            /**
+             * @description Start a new parallel conversation thread on the machine.
+             * @default false
+             */
+            new?: boolean;
+            /**
+             * @description Harness to run (`claude`, `codex`, `opencode`, or `agy`).
+             * @enum {string}
+             */
+            harness?: "claude" | "codex" | "opencode" | "agy";
+            /** @description Optional model id for this turn. */
+            model?: string;
+            /** @description Optional reasoning effort level (`low`, `medium`, `high`). */
+            reasoning_effort?: string;
+            /** @description Optional short title for a new conversation. */
+            title?: string;
+        };
+        /** @description Response from `POST /v1/machines/{machine_id}/prompt`. */
+        MachinePromptResponse: {
+            /**
+             * @description Always `machine_prompt`.
+             * @enum {string}
+             */
+            object: "machine_prompt";
+            conversation: components["schemas"]["MachineConversation"];
+            /** @description The started turn id. */
+            turn_id: string;
+            /**
+             * Format: int64
+             * @description Sequence number of the `turn_started` event.
+             */
+            start_seq: number;
+            /** @description True when Meadow extended the machine lifetime for this prompt turn. */
+            ttl_extended: boolean;
+            /**
+             * Format: date-time
+             * @description Updated machine expiry when `ttl_extended` is true.
+             */
+            new_expires_at?: string | null;
+        };
+        /** @description Request body for `POST /v1/machines/{machine_id}/steer`. */
+        MachineSteerRequest: {
+            /** @description Target running conversation id. Optional when only one conversation is running. */
+            conversation_id?: string;
+            /** @description Mid-turn guidance text delivered to the running harness. Never logged. */
+            message: string;
+        };
+        /** @description Response from `POST /v1/machines/{machine_id}/steer`. */
+        MachineSteerResponse: {
+            /**
+             * @description Always `machine_steer`.
+             * @enum {string}
+             */
+            object: "machine_steer";
+            /** @description Steered conversation id. */
+            conversation_id: string;
+            /** @description Active turn id that received the steer message. */
+            turn_id: string;
+            /**
+             * Format: int64
+             * @description Sequence number of the `steer_queued` event.
+             */
+            queued_seq: number;
+            /**
+             * Format: int64
+             * @description Sequence number of the `steer_applied` event.
+             */
+            applied_seq: number;
+        };
+        /** @description Optional request body for `POST /v1/machines/{machine_id}/interrupt`. */
+        MachineInterruptRequest: {
+            /** @description Target running conversation id. Optional when only one conversation is running. */
+            conversation_id?: string;
+        };
+        /** @description Response from `POST /v1/machines/{machine_id}/interrupt`. */
+        MachineInterruptResponse: {
+            /**
+             * @description Always `machine_interrupt`.
+             * @enum {string}
+             */
+            object: "machine_interrupt";
+            /** @description Interrupted conversation id. */
+            conversation_id: string;
+            /** @description Turn id that received SIGINT. */
+            turn_id?: string | null;
+            /** @description True when SIGINT was sent to the conversation process group. */
+            signaled: boolean;
+        };
+        /** @description Request body for `POST /v1/machines/{machine_id}/agent-logins`. */
+        StartMachineAgentLoginRequest: {
+            agent: components["schemas"]["Agent"];
+            /** @description Explicit private alias for this account (lowercase letters, digits, `_`, or `-`, 1 to 64 characters). Never falls back silently to `default`. */
+            alias: string;
+            mode?: components["schemas"]["MachineAgentLoginMode"];
+            /** @description Optional optimistic concurrency check against the current generation for `(owner_user_id, machine_id, agent)`. Returns 409 conflict on mismatch. */
+            expected_generation?: number;
+        };
+        /**
+         * @description Official client authentication flow used inside the private machine.
+         * @enum {string}
+         */
+        MachineAgentLoginMode: "native_login" | "device_code" | "browser_code";
+        /**
+         * @description Current lifecycle state of a private agent login handshake.
+         * @enum {string}
+         */
+        MachineAgentLoginState: "pending" | "awaiting_browser" | "connected" | "cancelled" | "expired" | "failed";
+        /** @description Non-secret metadata for a private coding agent sign-in attempt on a machine. Never contains OAuth tokens, refresh tokens, setup tokens, or terminal output. */
+        MachineAgentLogin: {
+            /**
+             * @description Always `machine_agent_login`.
+             * @enum {string}
+             */
+            object: "machine_agent_login";
+            /** @description Opaque login operation ID (`mal_...`). */
+            id: string;
+            /** @description Private machine ID running the official client login. */
+            machine_id: string;
+            /** @description User ID of the person who owns this private login. */
+            owner_user_id: string;
+            agent: components["schemas"]["Agent"];
+            /** @description Validated account alias. */
+            alias: string;
+            mode: components["schemas"]["MachineAgentLoginMode"];
+            /** @description Monotonic generation number for `(owner_user_id, machine_id, agent)`. */
+            generation: number;
+            state: components["schemas"]["MachineAgentLoginState"];
+            /** @description Next step for the caller (`open_verification_uri`, `complete_browser_login`, `connected`, `retry`, or `cancelled`). */
+            next_action: string;
+            /** @description Verified provider HTTPS sign-in URL. Null when unavailable or after terminal state. */
+            verification_uri?: string | null;
+            /** @description Verified provider hostname extracted from `verification_uri`. */
+            verification_host?: string | null;
+            /** @description Short Codex device verification code to enter on OpenAI verification page. Null for non-device flows. */
+            device_user_code?: string | null;
+            /** @description Single-use opaque channel ticket returned only on initial creation for isolated browser login flows. Always null on GET. */
+            channel_ticket?: string | null;
+            /**
+             * Format: date-time
+             * @description When the pending login challenge expires.
+             */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         /** @description Request body for `POST /v1/machines/{machine_id}/agent-sign-ins`. */
         AttachMachineAgentSignInRequest: {
@@ -15793,7 +17420,7 @@ export interface components {
         };
         /**
          * @description What Meadow remembers about recent machine creates on this provider with this
-         *     account's key. Present for machine providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`) only. It is a circuit breaker.
+         *     account's key. Present for machine providers (`daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`) only. It is a circuit breaker.
          *     `closed`: the provider is tried in its usual place. `open`: it failed lately, so a
          *     create with another provider in its route tries the other one first, until
          *     `retry_at`. `half_open`: one create is trying it again, and that create's result
@@ -15869,6 +17496,415 @@ export interface components {
              * @enum {string}
              */
             target?: "run" | "job" | "attempt";
+        };
+        CIProviderPolicy: {
+            /**
+             * @description How Meadow selects qualifying Docker machine providers.
+             * @enum {string}
+             */
+            mode?: "all_enabled" | "project_routing" | "only";
+            order?: string[];
+            only?: string[];
+            ignore?: string[];
+            /** @enum {string} */
+            sort?: "price" | "latency";
+        };
+        CIConformanceProviderResult: {
+            provider: string;
+            eligible: boolean;
+            isolation?: string;
+            detail?: string;
+            /** Format: date-time */
+            checked_at: string;
+        };
+        CIInstallation: {
+            /** @enum {string} */
+            object: "ci_installation";
+            id: string;
+            project_id: string;
+            /** Format: int64 */
+            github_installation_id: number;
+            /** Format: int64 */
+            github_repo_id: number;
+            repo_full_name: string;
+            enabled: boolean;
+            paused: boolean;
+            provider_policy: components["schemas"]["CIProviderPolicy"];
+            /** @enum {string} */
+            isolation_policy: "vm" | "container";
+            concurrency_cap: number;
+            max_runtime_seconds: number;
+            allow_fork_prs: boolean;
+            ci_api_key_id?: string | null;
+            conformance_status: {
+                [key: string]: components["schemas"]["CIConformanceProviderResult"];
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateCIInstallationRequest: {
+            /** Format: int64 */
+            github_installation_id: number;
+            /** Format: int64 */
+            github_repo_id: number;
+            repo_full_name: string;
+            provider_policy?: components["schemas"]["CIProviderPolicy"];
+            /** @enum {string} */
+            isolation_policy?: "vm" | "container";
+            concurrency_cap?: number;
+            max_runtime_seconds?: number;
+            allow_fork_prs?: boolean;
+            ci_api_key_id?: string | null;
+        };
+        UpdateCIInstallationRequest: {
+            enabled?: boolean;
+            paused?: boolean;
+            provider_policy?: components["schemas"]["CIProviderPolicy"];
+            /** @enum {string} */
+            isolation_policy?: "vm" | "container";
+            concurrency_cap?: number;
+            max_runtime_seconds?: number;
+            allow_fork_prs?: boolean;
+            ci_api_key_id?: string | null;
+        };
+        CIConformanceRequest: {
+            installation_id: string;
+        };
+        CIJob: {
+            /** @enum {string} */
+            object: "ci_job";
+            id: string;
+            installation_id: string;
+            project_id: string;
+            /** Format: int64 */
+            github_installation_id: number;
+            /** Format: int64 */
+            github_repo_id: number;
+            repo_full_name: string;
+            /** Format: int64 */
+            github_job_id: number;
+            /** Format: int64 */
+            github_run_id: number;
+            run_attempt: number;
+            job_name: string;
+            head_branch: string;
+            head_sha: string;
+            label: string;
+            /** @enum {string} */
+            size: "s" | "m" | "l";
+            /** @enum {string} */
+            status: "queued" | "provisioning" | "waiting_pickup" | "running" | "completed" | "cancelled" | "failed";
+            conclusion: string;
+            machine_id?: string | null;
+            provider: string;
+            /** Format: int64 */
+            runner_id?: number | null;
+            runner_name: string;
+            /** Format: date-time */
+            queue_started_at: string;
+            /** Format: date-time */
+            claimed_at?: string | null;
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** @enum {string} */
+            cleanup_state: "none" | "pending" | "confirmed";
+            fallback_detail: string;
+            cache_hit: string;
+            error_detail: string;
+            cost_usd?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CIWebhookAck: {
+            delivery_id: string;
+            outcome: string;
+            job_id?: string;
+            duplicate?: boolean;
+        };
+        /**
+         * @description Intended client protocol carried over the connection.
+         * @enum {string}
+         */
+        MachineConnectionPurpose: "ssh" | "orca" | "t3";
+        /**
+         * @description Selected transport for the machine connection.
+         * @enum {string}
+         */
+        MachineConnectionTransport: "native_ssh" | "websocket_relay";
+        MachineConnectionCreate: {
+            purpose?: components["schemas"]["MachineConnectionPurpose"];
+            /** @description Optional SSH public key presented by the local client. */
+            client_public_key?: string;
+            /** @description Requested session lifetime in seconds (60 to 3600, default 3600). */
+            ttl_seconds?: number;
+            /** @description Force Tier 2 binary WebSocket relay even when native SSH is available. */
+            prefer_relay?: boolean;
+        };
+        MachineConnectionNativeSSH: {
+            host: string;
+            port: number;
+            username: string;
+            /** @description Ephemeral SSH private key when the provider uses key authentication. */
+            private_key?: string;
+            /** Format: date-time */
+            expires_at?: string;
+        };
+        MachineConnectionRelay: {
+            /** @description Relay WebSocket URL. Never place grants in this URL; send them in TLS headers or the first frame. */
+            websocket_url: string;
+            /** @description Single-use 60-second grant for the local client leg. Returned once and stored only as a SHA-256 hash. */
+            client_grant: string;
+            /** @description Single-use 60-second grant for the guest leg. Returned once and stored only as a SHA-256 hash. */
+            guest_grant: string;
+            /** Format: date-time */
+            grant_expires_at: string;
+        };
+        MachineConnection: {
+            /** @enum {string} */
+            object: "machine_connection";
+            /** @example conn_0000a1b2 */
+            id: string;
+            /** @example mch_0000a1b2 */
+            machine_id: string;
+            provider: string;
+            purpose: components["schemas"]["MachineConnectionPurpose"];
+            transport: components["schemas"]["MachineConnectionTransport"];
+            /**
+             * @description Connection state (pending, open, or closed).
+             * @example pending
+             */
+            status: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            grant_expires_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Pinned SSH host public key for strict verification. */
+            host_key?: string;
+            /** @description Pinned SSH host key SHA-256 fingerprint when the provider returns a fingerprint only. */
+            host_key_fingerprint?: string;
+            native_ssh?: components["schemas"]["MachineConnectionNativeSSH"];
+            relay?: components["schemas"]["MachineConnectionRelay"];
+        };
+        MachineConnectionClosed: {
+            /** @enum {string} */
+            object: "machine_connection_closed";
+            /** @example conn_0000a1b2 */
+            id: string;
+            /** @example mch_0000a1b2 */
+            machine_id: string;
+            /** @example closed */
+            status: string;
+            revoked: boolean;
+        };
+        CICachePurgeResult: {
+            /** @enum {string} */
+            object: "ci_cache_purge";
+            purged_count: number;
+        };
+        BYOCPairingCreateRequest: {
+            /** @description Human-readable node name. */
+            node_name: string;
+            /** @description Standard base64-encoded 32-byte Ed25519 public key. */
+            public_key_ed25519: string;
+            /** @description Local hostname shown on the approval screen. */
+            requester_hostname?: string;
+            /** @description Optional loopback callback URL on 127.0.0.1 or localhost. */
+            loopback_callback_url?: string;
+            /** @enum {string} */
+            proposed_os: "linux" | "macos";
+            /** @enum {string} */
+            proposed_arch: "amd64" | "arm64";
+            proposed_cpu: number;
+            proposed_memory_mb: number;
+            proposed_disk_mb?: number;
+            proposed_gpu_sku?: string;
+            proposed_gpu_count?: number;
+            proposed_gpu_vram_gb?: number;
+            proposed_tags?: string[];
+        };
+        BYOCPairingCreated: {
+            /** @enum {string} */
+            object: "byoc_pairing";
+            id: string;
+            project_id: string;
+            node_name: string;
+            /** @description Single-use pairing secret returned once. Meadow stores only its SHA-256 hash. */
+            device_code: string;
+            /** @description Short RFC 8628 verification code to compare during approval. */
+            user_code: string;
+            /** @description SHA-256 hex fingerprint of the node Ed25519 public key. */
+            key_fingerprint: string;
+            requester_hostname?: string;
+            requester_addr?: string;
+            loopback_callback_url?: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "consumed" | "denied" | "expired";
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        BYOCPairingApproveRequest: {
+            user_code: string;
+            key_fingerprint: string;
+            /** @enum {string} */
+            approved_os: "linux" | "macos";
+            /** @enum {string} */
+            approved_arch: "amd64" | "arm64";
+            approved_cpu: number;
+            approved_memory_mb: number;
+            approved_disk_mb?: number;
+            approved_gpu_sku?: string;
+            approved_gpu_count?: number;
+            approved_gpu_vram_gb?: number;
+            approved_tags?: string[];
+        };
+        BYOCPairingPollRequest: {
+            pairing_id: string;
+            device_code: string;
+            /** @description Base64 Ed25519 signature over `meadow-byoc-pair-v1:<pairing_id>`. */
+            proof_signature: string;
+        };
+        BYOCPairingPollResponse: {
+            /** @enum {string} */
+            object: "byoc_pairing_poll";
+            pairing_id: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "consumed" | "denied" | "expired";
+            node?: components["schemas"]["BYOCNode"];
+        };
+        BYOCNodeLease: {
+            /** Format: int64 */
+            epoch: number;
+            /** Format: date-time */
+            heartbeat_at: string;
+            free_slots: number;
+            active_machine_id?: string | null;
+            active_job_digest?: string | null;
+            consecutive_prepare_failures: number;
+            /** Format: date-time */
+            degraded_until?: string | null;
+            reported_free_vram_gb?: number | null;
+        };
+        BYOCNode: {
+            /** @enum {string} */
+            object: "byoc_node";
+            id: string;
+            project_id: string;
+            owner_user_id: string;
+            name: string;
+            key_fingerprint: string;
+            /** @enum {string} */
+            status: "pending_pair" | "active" | "draining" | "revoked";
+            /** @enum {string} */
+            isolation_tier: "host";
+            /** @enum {string} */
+            approved_os: "linux" | "macos";
+            /** @enum {string} */
+            approved_arch: "amd64" | "arm64";
+            approved_cpu: number;
+            approved_memory_mb: number;
+            approved_disk_mb?: number;
+            approved_gpu_sku: string;
+            approved_gpu_count: number;
+            approved_gpu_vram_gb: number;
+            approved_tags: string[];
+            max_slots: number;
+            /** Format: int64 */
+            epoch: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            revoked_at?: string | null;
+            lease?: components["schemas"]["BYOCNodeLease"];
+        };
+        BYOCNodeList: {
+            /** @enum {string} */
+            object: "list";
+            data: components["schemas"]["BYOCNode"][];
+            has_more: boolean;
+        };
+        BYOCAgentHeartbeatRequest: {
+            free_slots: number;
+            active_machine_id?: string;
+            active_job_digest?: string;
+            reported_free_vram_gb?: number;
+        };
+        BYOCAgentHeartbeatResponse: {
+            /** @enum {string} */
+            object: "byoc_agent_heartbeat";
+            node_id: string;
+            /** Format: int64 */
+            epoch: number;
+            /** @enum {string} */
+            status: "active" | "draining" | "revoked";
+            /** Format: date-time */
+            server_time: string;
+            next_heartbeat_seconds: number;
+        };
+        BYOCAgentPollRequest: {
+            max_wait_seconds?: number;
+        };
+        BYOCClaim: {
+            /** @enum {string} */
+            object: "byoc_claim";
+            id: string;
+            node_id: string;
+            project_id: string;
+            machine_id: string;
+            /** Format: int64 */
+            node_epoch: number;
+            /** @enum {string} */
+            status: "claiming" | "prepared" | "starting" | "running" | "ambiguous" | "terminal";
+            job_digest: string;
+            command?: string[];
+            start_auth_nonce?: string;
+            shared_cache_write_allowed: boolean;
+            /** Format: date-time */
+            prepare_deadline_at: string;
+            /** Format: date-time */
+            start_deadline_at?: string | null;
+            /** Format: date-time */
+            job_deadline_at: string;
+            exit_code?: number | null;
+            outcome?: string;
+            detail?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            terminal_at?: string | null;
+        };
+        BYOCAgentPollResponse: {
+            /** @enum {string} */
+            object: "byoc_agent_poll";
+            node_id: string;
+            /** Format: int64 */
+            epoch: number;
+            /** Format: date-time */
+            server_time: string;
+            claim?: components["schemas"]["BYOCClaim"];
+        };
+        BYOCAgentPrepareAckRequest: {
+            claim_id: string;
+            accepted: boolean;
+            detail?: string;
+        };
+        BYOCAgentStartAckRequest: {
+            claim_id: string;
+            start_auth_nonce: string;
+        };
+        BYOCAgentCompleteRequest: {
+            claim_id: string;
+            /** @enum {string} */
+            outcome: "completed" | "failed" | "cancelled" | "outcome_unknown";
+            exit_code?: number;
+            detail?: string;
         };
     };
     responses: {
@@ -16361,6 +18397,8 @@ export interface components {
     parameters: {
         /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
         MachineId: string;
+        /** @description The opaque private agent login `id` returned by `POST /v1/machines/{machine_id}/agent-logins`. */
+        AgentLoginId: string;
         /** @description The recording `id` returned by `POST /v1/machines/{machine_id}/desktop/recordings` or its list. It is the provider's id. */
         RecordingId: string;
         /** @description The `name` the machine declared the sidecar with. */
@@ -17527,6 +19565,131 @@ export interface operations {
             429: components["responses"]["MachineRateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createMachineConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "purpose": "ssh",
+                 *       "ttl_seconds": 4000,
+                 *       "prefer_relay": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineConnectionCreate"];
+            };
+        };
+        responses: {
+            /** @description Connection grant created. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Always `no-store`. Grants and private keys must not be cached. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineConnection"];
+                };
+            };
+            /** @description Invalid connection request parameters. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description The key lacks the `machines` scope, or the flag `machine-connections` is off (`code: feature_disabled`). */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The machine does not exist in this project. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["MachineNotRunning"];
+            429: components["responses"]["MachineRateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMachineConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /**
+                 * @description The `id` returned by `createMachineConnection`.
+                 * @example conn_0000a1b2
+                 */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection revoked and closed. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineConnectionClosed"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description The key lacks the `machines` scope. */
+            403: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The machine or connection does not exist in this project. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
         };
     };
@@ -18911,6 +21074,212 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    promptMachineAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "new": true,
+                 *       "harness": "claude",
+                 *       "model": "claude-sonnet-4-6",
+                 *       "reasoning_effort": "high",
+                 *       "title": "Add unit tests",
+                 *       "prompt": "Add table-driven unit tests for the parser."
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachinePromptRequest"];
+            };
+        };
+        responses: {
+            /** @description The conversation turn was accepted by `meadow-agentd`. */
+            202: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachinePromptResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["MachineNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMachineConversations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversations on the machine. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["MachineConversation"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    steerMachineAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "conversation_id": "convo_000000000000000000008865",
+                 *       "message": "Keep the diff minimal and avoid extra dependencies."
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineSteerRequest"];
+            };
+        };
+        responses: {
+            /** @description The steer message was delivered. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSteerResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["MachineNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    interruptMachineAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "conversation_id": "convo_000000000000000000008865"
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineInterruptRequest"];
+            };
+        };
+        responses: {
+            /** @description The targeted conversation was signaled. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineInterruptResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["MachineNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    streamMachineEvents: {
+        parameters: {
+            query?: {
+                /** @description Optional conversation id to filter events. */
+                convo?: string;
+                /** @description Replay events strictly after this monotonic sequence number. */
+                after_seq?: number;
+                /** @description When true, keep the SSE stream open for live events after replaying persisted ones. */
+                follow?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Structured Server-Sent Events stream. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["MachineNotRunning"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
     sendDesktopInput: {
         parameters: {
             query?: never;
@@ -19571,6 +21940,123 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    startMachineAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartMachineAgentLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Private agent login started. Returns non-secret handshake metadata and a single-use channel ticket where applicable. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `no-store`, so responses carrying a single-use channel ticket are never cached. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineAgentLogin"];
+                };
+            };
+            /** @description Invalid `agent`, `alias`, `mode`, or `expected_generation`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["MachineRateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMachineAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /** @description The opaque private agent login `id` returned by `POST /v1/machines/{machine_id}/agent-logins`. */
+                login_id: components["parameters"]["AgentLoginId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current private agent login status. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineAgentLogin"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["MachineRateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelMachineAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /** @description The opaque private agent login `id` returned by `POST /v1/machines/{machine_id}/agent-logins`. */
+                login_id: components["parameters"]["AgentLoginId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Login cancelled. Returns the updated non-secret login metadata. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineAgentLogin"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["MachineRateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     attachMachineAgentSignIn: {
         parameters: {
             query?: never;
@@ -19829,7 +22315,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["SidecarNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["MachineRateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["MachineProviderError"];
@@ -19895,7 +22381,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["SidecarNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["MachineRateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["MachineProviderError"];
@@ -19943,7 +22429,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["SidecarNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["MachineRateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["MachineProviderError"];
@@ -19984,7 +22470,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["SidecarNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["MachineRateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["MachineProviderError"];
@@ -20027,7 +22513,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["SidecarNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["MachineRateLimited"];
             500: components["responses"]["InternalError"];
@@ -20292,7 +22778,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["ResourceNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -20346,7 +22832,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["ResourceNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["MachineProviderError"];
@@ -20384,7 +22870,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage` or `starsling`. */
+                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean` or `boxd`. */
                 provider: string;
             };
             cookie?: never;
@@ -21926,7 +24412,7 @@ export interface operations {
                  * @description The machine provider whose build log to read (`daytona`, `modal`, `e2b`, or `agent37`).
                  * @example daytona
                  */
-                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling";
+                provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc";
             };
             cookie?: never;
         };
@@ -22407,6 +24893,268 @@ export interface operations {
                 project_id: string;
                 /** @description The person's user id. */
                 user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMachineEnvironments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's machine environment presets. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["MachineEnvironment"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ProjectNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createMachineEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "base",
+                 *       "safe_for_third_parties": true,
+                 *       "github_repos_enabled": true,
+                 *       "default_ttl_seconds": 4000,
+                 *       "auto_extend_on_prompt": true,
+                 *       "max_auto_extend_seconds": 10000
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineEnvironmentCreate"];
+            };
+        };
+        responses: {
+            /** @description The created environment preset. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineEnvironment"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["ProjectNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMachineEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machine environment preset. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineEnvironment"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMachineEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateMachineEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "safe_for_third_parties": true,
+                 *       "default_ttl_seconds": 7000
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineEnvironmentUpdate"];
+            };
+        };
+        responses: {
+            /** @description The updated machine environment preset. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineEnvironment"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    addMachineEnvironmentRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "repo_full_name": "octocat/hello-world",
+                 *       "base_branch": "main",
+                 *       "setup_script": "npm ci"
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineEnvironmentRepoCreate"];
+            };
+        };
+        responses: {
+            /** @description The linked repository entry. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineEnvironmentRepo"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMachineEnvironmentRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project `id`. */
+                project_id: string;
+                /** @description The environment `id` or `name`. */
+                env_id: string;
+                /** @description The linked repository entry `id`. */
+                repo_id: string;
             };
             cookie?: never;
         };
@@ -22913,6 +25661,237 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    dashboardRouteMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description At most 1 MiB. The body of `POST /v1/machines`. */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "image": "python:3.12-slim",
+                 *       "resources": {
+                 *         "cpu": 1,
+                 *         "memory_mb": 1000,
+                 *         "disk_mb": 3000
+                 *       },
+                 *       "provider": {
+                 *         "order": [
+                 *           "daytona",
+                 *           "modal"
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineCreate"];
+            };
+        };
+        responses: {
+            /** @description The route a create with this body would take now. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineRoute"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["ProjectNotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    dashboardRunMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description At most 1 MiB. */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "machine": {
+                 *         "image": "python:3.12-slim",
+                 *         "resources": {
+                 *           "cpu": 1,
+                 *           "memory_mb": 1000
+                 *         }
+                 *       },
+                 *       "command": [
+                 *         "python3",
+                 *         "-c",
+                 *         "print('hello from meadow')"
+                 *       ],
+                 *       "keep": false,
+                 *       "exec_timeout_seconds": 60,
+                 *       "wait_timeout_seconds": 100
+                 *     }
+                 */
+                "application/json": components["schemas"]["DashboardMachineRun"];
+            };
+        };
+        responses: {
+            /** @description The machine state, command result, and cleanup outcome. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardMachineRunResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            402: components["responses"]["Error"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["ProjectNotFound"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    dashboardPauseMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "force": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachinePauseRequest"];
+            };
+        };
+        responses: {
+            /** @description The paused machine. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    dashboardResumeMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "reboot": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["MachineResumeRequest"];
+            };
+        };
+        responses: {
+            /** @description The running machine. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            402: components["responses"]["Error"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    dashboardExtendMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "timeout_seconds": 2000
+                 *     }
+                 */
+                "application/json": components["schemas"]["DashboardMachineExtend"];
+            };
+        };
+        responses: {
+            /** @description The extended machine. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            402: components["responses"]["Error"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     listProviderKeys: {
         parameters: {
             query?: never;
@@ -23133,7 +26112,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["ResourceNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["Error"];
@@ -23195,7 +26174,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             404: components["responses"]["ResourceNotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["Error"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["Error"];
@@ -25336,6 +28315,329 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listCIInstallations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CI installations for the project. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        has_more: boolean;
+                        data: components["schemas"]["CIInstallation"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createCIInstallation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "github_installation_id": 10000000,
+                 *       "github_repo_id": 1000000000,
+                 *       "repo_full_name": "acme/backend",
+                 *       "provider_policy": {
+                 *         "mode": "all_enabled",
+                 *         "sort": "price"
+                 *       },
+                 *       "isolation_policy": "vm",
+                 *       "concurrency_cap": 8,
+                 *       "max_runtime_seconds": 4000,
+                 *       "allow_fork_prs": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateCIInstallationRequest"];
+            };
+        };
+        responses: {
+            /** @description Installation created. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CIInstallation"];
+                };
+            };
+            /** @description Invalid installation request. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description The GitHub installation and repository are already bound. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCIInstallation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CI installation id (`cii_...`). */
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateCIInstallation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CI installation id (`cii_...`). */
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "paused": true,
+                 *       "concurrency_cap": 4
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateCIInstallationRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated installation. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CIInstallation"];
+                };
+            };
+            /** @description Invalid update request. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listCIJobs: {
+        parameters: {
+            query?: {
+                /** @description Filter by CI installation id. */
+                installation_id?: string;
+                /** @description Filter by job status. */
+                status?: "queued" | "provisioning" | "waiting_pickup" | "running" | "completed" | "cancelled" | "failed";
+                /** @description Maximum jobs to return (1 to 200, default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CI jobs for the project. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        has_more: boolean;
+                        data: components["schemas"]["CIJob"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    runCIConformance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "installation_id": "cii_0000000000009f9f"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CIConformanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Conformance check completed. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CIInstallation"];
+                };
+            };
+            /** @description Invalid request. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    purgeCICaches: {
+        parameters: {
+            query?: {
+                /** @description Optional GitHub repository id to scope the purge. */
+                github_repo_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cache entries purged. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CICachePurgeResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    receiveGitHubCIWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Delivery verified and persisted. */
+            202: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CIWebhookAck"];
+                };
+            };
+            /** @description Invalid payload or blocked label/policy. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
@@ -25426,6 +28728,378 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    createBYOCPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "node_name": "studio-mini",
+                 *       "public_key_ed25519": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                 *       "requester_hostname": "studio-mini.local",
+                 *       "loopback_callback_url": "http://127.0.0.1:43123/callback",
+                 *       "proposed_os": "macos",
+                 *       "proposed_arch": "arm64",
+                 *       "proposed_cpu": 12,
+                 *       "proposed_memory_mb": 30000,
+                 *       "proposed_gpu_sku": "",
+                 *       "proposed_gpu_count": 0,
+                 *       "proposed_gpu_vram_gb": 0,
+                 *       "proposed_tags": [
+                 *         "macos",
+                 *         "xcode"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCPairingCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Pairing session created. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCPairingCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    approveBYOCPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Pairing session id (`pair_...`). */
+                pairing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "user_code": "ABCD-EFGH",
+                 *       "key_fingerprint": "0000000000000000000000000000000000000000000000000000000000000001",
+                 *       "approved_os": "macos",
+                 *       "approved_arch": "arm64",
+                 *       "approved_cpu": 12,
+                 *       "approved_memory_mb": 30000,
+                 *       "approved_gpu_sku": "",
+                 *       "approved_gpu_count": 0,
+                 *       "approved_gpu_vram_gb": 0,
+                 *       "approved_tags": [
+                 *         "macos",
+                 *         "xcode"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCPairingApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Pairing approved and node enrolled. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCNode"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    pollBYOCPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "pairing_id": "pair_00000001",
+                 *       "device_code": "byoc_pair_000000000000000000000001",
+                 *       "proof_signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCPairingPollRequest"];
+            };
+        };
+        responses: {
+            /** @description Current pairing status or enrolled node metadata. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCPairingPollResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listBYOCNodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Enrolled BYOC nodes. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCNodeList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    revokeBYOCNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description BYOC node id (`node_...`). */
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked node record with incremented epoch. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCNode"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    byocAgentHeartbeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "free_slots": 1,
+                 *       "reported_free_vram_gb": 20
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCAgentHeartbeatRequest"];
+            };
+        };
+        responses: {
+            /** @description Heartbeat accepted. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCAgentHeartbeatResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    byocAgentPoll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "max_wait_seconds": 5
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCAgentPollRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending claim directive, or null when idle. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCAgentPollResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    byocAgentPrepareAck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "claim_id": "clm_00000001",
+                 *       "accepted": true,
+                 *       "detail": "workspace and GPU VRAM verified"
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCAgentPrepareAckRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated claim state. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCClaim"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    byocAgentStartAck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "claim_id": "clm_00000001",
+                 *       "start_auth_nonce": "nonce_00000001"
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCAgentStartAckRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated claim state. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCClaim"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    byocAgentComplete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "claim_id": "clm_00000001",
+                 *       "outcome": "completed",
+                 *       "exit_code": 0,
+                 *       "detail": "clean exit and workspace reset"
+                 *     }
+                 */
+                "application/json": components["schemas"]["BYOCAgentCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Terminal claim record. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BYOCClaim"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
         };
     };
 }
