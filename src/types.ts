@@ -19,6 +19,10 @@ export type MachineData = Schemas["Machine"];
  * that branches on it should handle one it does not know.
  */
 export type MachineStatus = Schemas["MachineStatus"];
+/** Minimal stored status snapshot returned by `machines.status` (`GET /v1/machines/{machine_id}/status`). */
+export type MachineStatusSnapshot = Schemas["MachineStatusSnapshot"];
+/** Advisory memory and disk pressure summary on `MachineMetrics.resource_pressure`. */
+export type MachineResourcePressure = Schemas["MachineResourcePressure"];
 /** Machine-bound model API key configuration for `MachineCreate.model_access`. */
 export type MachineModelAccess = Schemas["MachineModelAccess"];
 /** GPU details on a route preview candidate. */

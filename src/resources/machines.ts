@@ -40,6 +40,7 @@ import type {
   MachineCreate,
   MachineListParams,
   MachineRoute,
+  MachineStatusSnapshot,
   MachineUpdate,
   Snapshot,
   SnapshotCreateParams,
@@ -295,6 +296,22 @@ export class Machines {
    */
   async get(machineId: string, options: RequestOptions = {}): Promise<Machine> {
     return new Machine(this, await this.#read(machineId, options));
+  }
+
+  /**
+   * Reads a machine's stored status passively without updating idle activity,
+   * acquiring a lease, or calling the provider.
+   *
+   * @param machineId - The machine's `id`.
+   * @returns The stored status snapshot.
+   * @throws {NotFoundError} When the machine does not exist or the key cannot see it.
+   */
+  async status(machineId: string, options: RequestOptions = {}): Promise<WithRequestID<MachineStatusSnapshot>> {
+    const { data } = await this.#core.api.GET("/v1/machines/{machine_id}/status", {
+      params: { path: { machine_id: pathId(machineId, "machineId") } },
+      fetch: this.#core.fetchFor({ ...options, safe: true }),
+    });
+    return withRequestID(data!);
   }
 
   /** The machine object as the API returns it, without the helper methods. */
@@ -1323,6 +1340,11 @@ export class Machine implements AsyncDisposable {
     const latest = await this.#machines.get(this.id, options);
     copyFields(this, latest.toJSON(), latest._request_id);
     return this;
+  }
+
+  /** Reads the machine's stored status passively without touching idle activity. See `Machines.status`. */
+  getStatus(options?: RequestOptions): Promise<WithRequestID<MachineStatusSnapshot>> {
+    return this.#machines.status(this.id, options);
   }
 
   /** Changes one setting on the machine, then updates these fields. See `Machines.update`. */

@@ -168,8 +168,8 @@ describe("v0.4.0 fields, providers and redaction", () => {
       poll_after_seconds: 5,
     };
     const { fetch, seen } = scripted(reply(202, queued), reply(200, running));
-    const providers: ProviderSlug[] = ["boxd", "byoc", "digitalocean"];
-    assert.equal(providers.length, 3);
+    const providers: ProviderSlug[] = ["boxd", "byoc", "digitalocean", "aws", "gcp", "runpod"];
+    assert.equal(providers.length, 6);
     const machine = await client(fetch).machines.create({
       resources: { size: "s" },
       provider: { only: ["digitalocean"], all_enabled: true },
@@ -221,5 +221,77 @@ describe("v0.4.0 fields, providers and redaction", () => {
     assert.equal(obj.client_grant, token);
     assert.ok(!inspect(obj).includes(token));
     assert.ok(!JSON.stringify(obj).includes(token));
+  });
+});
+
+describe("v0.4.1 passive status, resource pressure and providers", () => {
+  it("reads passive machine status on the resource and handle", async () => {
+    const snapshot = {
+      object: "machine_status",
+      id: "mch_0000000000000000000000a1",
+      status: "running",
+      provider: "runpod",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      expires_at: "2026-01-01T01:00:00Z",
+      stale_reconcile_notice: "stored control-plane state without live provider reconciliation",
+    };
+    const { fetch, seen } = scripted(reply(200, snapshot), reply(200, running), reply(200, snapshot));
+    const c = client(fetch);
+    const got = await c.machines.status("mch_0000000000000000000000a1");
+    assert.equal(got.status, "running");
+    assert.equal(got.provider, "runpod");
+    assert.match(got.stale_reconcile_notice, /stored control-plane state/);
+    assert.equal(seen[0]!.method, "GET");
+    assert.equal(seen[0]!.url.pathname, "/v1/machines/mch_0000000000000000000000a1/status");
+
+    const m = await c.machines.get("mch_0000000000000000000000a1");
+    const viaHandle = await m.getStatus();
+    assert.equal(viaHandle.provider, "runpod");
+    assert.equal(seen[2]!.url.pathname, "/v1/machines/mch_0000000000000000000000a1/status");
+  });
+
+  it("exposes resource_pressure on machine metrics and key management fields", async () => {
+    const metricsBody = {
+      object: "machine_metrics",
+      machine_id: "mch_0000000000000000000000a1",
+      provider: "aws",
+      source: "guest",
+      sampled_at: "2026-01-01T00:00:00Z",
+      cpu: { count: 2, used_percent: 42 },
+      memory: { limit_bytes: 2147483648, used_bytes: 1825361100, used_percent: 85 },
+      disk: { total_bytes: 10737418240, used_bytes: 6442450944, used_percent: 60 },
+      resource_pressure: {
+        level: "warning",
+        memory_pressure_pct: 85,
+        disk_pressure_pct: 60,
+        reasons: ["memory_high"],
+        advisory_only: true,
+      },
+    };
+    const keyBody = {
+      id: "key_0000000000000000000000k1",
+      project_id: "prj_0000000000000000000000p1",
+      created_at: "2026-01-01T00:00:00Z",
+      secret: "mdw_test_00000000000000000000000000000000",
+    };
+    const { fetch, seen } = scripted(reply(200, metricsBody), reply(201, keyBody));
+    const c = client(fetch);
+    const metrics = await c.machines.metrics("mch_0000000000000000000000a1");
+    assert.equal(metrics.resource_pressure?.level, "warning");
+    assert.equal(metrics.resource_pressure?.advisory_only, true);
+
+    await c.keys.create({
+      project_id: "prj_0000000000000000000000p1",
+      model_limit: 10,
+      machine_limit: 20,
+      limit_action: "pause_machines",
+      tool_hold: "estimated",
+      spend_headers: true,
+      allowed_machine_providers: ["aws", "gcp", "runpod"],
+    });
+    assert.deepEqual(JSON.parse(seen[1]!.body).allowed_machine_providers, ["aws", "gcp", "runpod"]);
+    assert.equal(JSON.parse(seen[1]!.body).tool_hold, "estimated");
+    assert.equal(JSON.parse(seen[1]!.body).spend_headers, true);
   });
 });

@@ -13,6 +13,7 @@ const METHOD_FOR: Record<string, string> = {
   listMachines: "machines.list",
   routeMachine: "machines.previewRoute",
   getMachine: "machines.get",
+  getMachineStatus: "machines.status",
   updateMachine: "machines.update",
   deleteMachine: "machines.delete",
   execInMachine: "machines.exec",
@@ -222,6 +223,7 @@ const NOT_WRAPPED: ReadonlySet<string> = new Set([
   "deleteE2BWebhook",
   "finishBoatOAuth",
   "listE2BWebhooks",
+  "receiveBoatWebhook",
   "receiveE2BWebhook",
   "startBoatOAuth",
   // Machine connections, environments, agent conversations and private agent logins.
@@ -262,7 +264,8 @@ const NOT_WRAPPED: ReadonlySet<string> = new Set([
   "listBYOCNodes",
   "pollBYOCPairing",
   "revokeBYOCNode",
-  // Dashboard calls: playground keys, sign-out and dashboard machine actions.
+  // Dashboard calls: self-serve workspaces, playground keys, sign-out and dashboard machine actions.
+  "createMyWorkspace",
   "createPlaygroundKey",
   "dashboardExtendMachine",
   "dashboardPauseMachine",
