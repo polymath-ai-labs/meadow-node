@@ -1194,6 +1194,7 @@ export const MACHINE_FIELDS = [
   "terminated_at",
   "cost",
   "paused_at",
+  "resumed_at",
   "paused_delete_at",
   "image",
   "gpu",
