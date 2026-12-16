@@ -29,7 +29,8 @@ const SYNTHETIC_DATETIME = /^2026-01-(0[1-9]|1\d|2[0-8])T\d\d:\d\d:00Z$/;
 const MIXED_RUN = /[A-Za-z0-9]{8,}/g;
 const MADE_UP_RUN = /^0{4,}[0-9a-f]{0,4}$|^0{4,}[0-9A-F]{0,4}$/;
 const PROVENANCE_EXACT = /REPLACED/g;
-const PROVENANCE_ANY_CASE = /\bcaptured\b|hosted beta|replaced here|replaced\)|shortened|(?:written|added|filled in) by hand/gi;
+const PROVENANCE_ANY_CASE =
+  /\bcaptured\b|hosted beta|replaced here|replaced\)|shortened[,)]|,\s*shortened\b|(?:written|added|filled in) by hand/gi;
 
 /** Parses YAML keeping integers (as `bigint`) apart from floats (as `number`). */
 export function load(text: string): unknown {
@@ -150,5 +151,8 @@ describe("spec examples", () => {
     assert.deepEqual(violations(load("example:\n  tokens_used: 2000\n  cost: 2.0\n")), []);
     assert.deepEqual(textViolations("summary: The secret is replaced here."), ["replaced here"]);
     assert.deepEqual(textViolations("note: REPLACED, Captured, written by hand"), ["REPLACED", "Captured", "written by hand"]);
+    assert.deepEqual(textViolations("description: Required if proposed and may only be shortened."), []);
+    assert.deepEqual(textViolations("summary: Two entries, shortened"), [", shortened"]);
+    assert.deepEqual(textViolations("summary: A token (shortened)"), ["shortened)"]);
   });
 });

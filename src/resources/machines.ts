@@ -133,6 +133,14 @@ export class Machines {
    *   first create that mounts a volume binds it to one provider and key, and
    *   every later create that mounts it runs only there, with no fallback.
    *   `read_only` works on Modal only, so it leaves Daytona out.
+   *   `isolation: "host"` alone can still route to paid cloud providers and
+   *   does not automatically select enrolled BYOC hosts. To target only your
+   *   enrolled BYOC Mac or Linux server, pin `provider: { only: ["byoc"] }`
+   *   with `isolation: "host"` (one-shot nodes take a startup `command`
+   *   without `workdir`; interactive attached hosts are Preview and require
+   *   `byoc-attach` and no startup `command`). Paid cloud fallback requires an
+   *   ordered `provider.order` list starting with `"byoc"` and
+   *   `provider.options.byoc.mode: "owned_first"`.
    * @param options - Per-call options. `idempotencyKey` sets the key.
    * @returns The machine, with methods that act on it. `await using` deletes it at the end of the block.
    * @throws {MachineFailedError} When the machine in the answer is `failed`,
@@ -711,10 +719,12 @@ export class Machines {
   }
 
   /**
-   * A PNG of the machine's screen, 1024 by 768 pixels. Meadow starts the
-   * desktop on the first desktop call, which takes a few seconds. Only a
-   * Daytona machine whose image has the desktop packages has a desktop, such
-   * as the default image. Safe to repeat.
+   * A PNG of the machine's screen. Meadow starts the desktop on the first
+   * desktop call, which takes a few seconds. Available on supported
+   * desktop-capable providers such as Daytona Linux and macOS, InstaBox
+   * Firecracker Linux, E2B, Blaxel, Boat, Agent 37, Kernel, and Munito
+   * (container images such as Daytona's need the desktop packages, which the
+   * default image includes). Safe to repeat.
    *
    * @param machineId - The machine's `id`.
    * @returns The PNG's bytes.
@@ -741,19 +751,21 @@ export class Machines {
   /**
    * A short-lived link to the machine's live desktop, for a person or an
    * agent to watch it and, unless `view_only`, take over the mouse and
-   * keyboard. `kind` is `meadow_proxy` (`url` opens Meadow's viewer page,
-   * while `websocket_url` and the single-use `ticket` serve your own client),
-   * `novnc_page` (a browser page in `url`) or `vnc_websocket` (only
-   * `websocket_url`). The link and ticket are bearer credentials: `url`,
-   * `websocket_url` and `ticket` are readable fields that do not print. Safe
-   * to repeat; each call returns a new link.
+   * keyboard. Available on supported desktop-capable providers such as
+   * Daytona Linux and macOS, InstaBox Firecracker Linux, E2B, Blaxel, Boat,
+   * Agent 37, Kernel, and Munito. `kind` is `meadow_proxy` (`url` opens
+   * Meadow's viewer page, while `websocket_url` and the single-use `ticket`
+   * serve your own client), `novnc_page` (a browser page in `url`) or
+   * `vnc_websocket` (only `websocket_url`). The link and ticket are bearer
+   * credentials: `url`, `websocket_url` and `ticket` are readable fields that
+   * do not print. Safe to repeat; each call returns a new link.
    *
    * @param machineId - The machine's `id`.
    * @param params - `ttl_seconds` (60 to 14400, 900 by default; Meadow
    *   shortens it to the machine's remaining lifetime) and `view_only`.
    * @returns The link, with `kind`, `url`, `websocket_url`, `ticket`, `expires_at` and `view_only`.
    * @throws {FeatureDisabledError} When the `desktop-stream` feature is off for the account.
-   * @throws {BadRequestError} With `code` `unsupported` when the machine has no live desktop, such as a macOS machine.
+   * @throws {BadRequestError} With `code` `unsupported` when the machine's provider or image has no live desktop.
    *
    * @example
    * ```ts

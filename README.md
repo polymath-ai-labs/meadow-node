@@ -9,7 +9,7 @@ Documentation: https://docs.usemeadow.ai. Cookbooks: https://docs.usemeadow.ai/c
 ## Install
 
 ```bash
-npm install meadow-node@0.4.4
+npm install meadow-node@0.4.5
 ```
 
 Needs Node.js 22 or newer. See [Supported versions](#supported-versions). To try changes on `main` before they are released, install from GitHub; npm builds the package on install, which takes a minute:
@@ -126,7 +126,8 @@ A proxy or other dispatcher you install with undici's `setGlobalDispatcher`, suc
 - `create` takes the routing filters `capabilities` (such as `["pause"]`, `["desktop"]` or `["docker"]`), `isolation` (`host`, `container`, `gvisor` or `vm`), `os`, a top-level `gpu` (`"H100"` or `{ type, count }`), and `provider` with `order`, `only`, `ignore` and `options`. When they leave no provider, it throws `BadRequestError` with `code` `no_eligible_provider` and `details.excluded`. `previewRoute` takes the same body and shows the route without creating anything.
 - `capabilities: ["always_on"]` with no `timeout_seconds` makes a machine with no end time, which costs money until you delete it. A project allows them with `max_always_on_machines`. The machine shows `always_on`, `status_reason` and `always_on_window`.
 - A machine shows the data it sent and received in `network_usage`, and `cost.egress_cost`. `max_egress_gb` on a key or a project caps egress. `providers.list()` shows each provider's `egress` price, and `usage.get()` the totals.
-- `os: "macos"` routes to enabled per-second macOS providers or enrolled BYOC Macs (with `isolation: "host"`) without lease consent. Pass `allow_reserved_lease: true` or `reservation: { accept_minimum_charge: true }` to opt in to 24-hour reserved Mac leases on Daytona or InstaBox. A failed start that a spend limit stopped carries `spendCode` on `MachineFailedError`.
+- `os: "macos"` routes to enabled per-second macOS providers without lease consent. Pass `allow_reserved_lease: true` or `reservation: { accept_minimum_charge: true }` to opt in to 24-hour reserved Mac leases on Daytona or InstaBox. A failed start that a spend limit stopped carries `spendCode` on `MachineFailedError`.
+- `isolation: "host"` alone does not automatically select enrolled BYOC hosts and can still route to paid cloud providers. To target only your enrolled BYOC Mac or Linux server, pin `provider: { only: ["byoc"] }` with `isolation: "host"` (for one-shot nodes, pass a startup `command` without `workdir`; interactive attached hosts are Preview and require `byoc-attach` and no startup `command`). Paid cloud fallback requires an ordered `provider.order` list starting with `"byoc"` and `provider.options.byoc.mode: "owned_first"`.
 - `create` takes `agents`, a list of one to three coding agents (`codex`, `claude-code`, `antigravity`), each with an optional stored `sign_in`. The older `agent` and `agent_sign_in` still sign in one agent. `attachAgentSignIn` adds one more to a running machine. See [Agent sign-ins](#agent-sign-ins).
 - `update` changes one category on a machine per call: `network`, `timeout_seconds`, `idle_timeout_seconds` (an integer in seconds, or `null` to turn the idle timeout off), `labels`, `env`, `resources` or `provider_secrets`. `machine.update(...)` updates the handle in place.
 - `delete` returns `null` when the machine is gone, or the machine in `terminating` when the provider is slow.
@@ -266,7 +267,7 @@ await writer.exec("echo hello > /data/hello.txt");
 
 ### Desktop
 
-A Daytona machine whose image has the desktop packages, such as the default image, has a desktop. Create it with `capabilities: ["desktop"]`. `getDesktopScreen` returns a 1024 by 768 PNG, and `sendDesktopInput` sends one `click`, `drag`, `scroll`, `text` or `key` input. `desktopActions` sends up to 20 inputs in one call and can return a screenshot in the same answer.
+Supported desktop-capable providers (such as Daytona Linux and macOS, InstaBox Firecracker Linux, E2B, Blaxel, Boat, Agent 37, Kernel, and Munito) expose a desktop. Create the machine with `capabilities: ["desktop"]`; container images such as Daytona's need the desktop packages, which the default image includes. `getDesktopScreen` returns a PNG of the display, and `sendDesktopInput` sends one `click`, `drag`, `scroll`, `text` or `key` input. `desktopActions` sends up to 20 inputs in one call and can return a screenshot in the same answer.
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -274,6 +275,10 @@ import { writeFile } from "node:fs/promises";
 await writeFile("screen.png", await client.machines.getDesktopScreen(machineId));
 await client.machines.sendDesktopInput(machineId, { type: "click", x: 512, y: 384 });
 await client.machines.sendDesktopInput(machineId, { type: "key", keys: ["ctrl", "c"] });
+await client.machines.desktopActions(machineId, {
+  actions: [{ type: "click", x: 512, y: 384 }, { type: "text", text: "hello" }],
+  screenshot_after: true,
+});
 ```
 
 `getDesktopStream(machineId, { ttl_seconds, view_only })` returns a short-lived link to watch the live desktop in a browser, and take it over unless `view_only`. `kind` is `meadow_proxy` (`url` opens Meadow's viewer page, while `websocket_url` and the single-use `ticket` serve your own VNC client), `novnc_page` (a page in `url`) or `vnc_websocket` (only `websocket_url`). The link and ticket are bearer credentials: `url`, `websocket_url` and `ticket` are readable fields that never print. While the `desktop-stream` feature is off for the account, it throws `FeatureDisabledError`.

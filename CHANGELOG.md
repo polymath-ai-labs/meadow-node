@@ -4,6 +4,20 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-16
+
+Generated from the Meadow API spec at commit `42e9fa53`.
+
+### Changed
+
+- Synced generated OpenAPI types in `src/generated/schema.ts` with Meadow `42e9fa53`, including `DELETE /v1/byoc/pairings/{pairing_id}` (`cancelBYOCPairing`), interactive BYOC attachment fields (`BYOCHardware`, `BYOCReview`, `pending_reviews`, interactive session polling fields), and updated BYOC routing and sidecar/queue constraints.
+- Clarified BYOC host placement in `README.md` and `Machines.create` docstrings: bare `isolation: "host"` can still route to paid cloud providers, targeting only enrolled BYOC hosts requires `provider: { only: ["byoc"] }` with `isolation: "host"`, and paid cloud overflow requires an ordered `provider.order` list with `provider.options.byoc.mode: "owned_first"`.
+- Updated desktop and desktop stream docstrings in `src/resources/machines.ts` and `README.md` to reflect multi-provider desktop support (including Daytona Linux and macOS, InstaBox Firecracker Linux, E2B, Blaxel, Boat, Agent 37, Kernel, and Munito) and verified `desktopActions` examples use `{ type: "text", text: "hello" }`.
+
+### Fixed
+
+- Narrowed `PROVENANCE` in `scripts/import_spec.py` and `test/spec-examples.test.ts` so `shortened` matches example recording notes (`shortened)`, `shortened,`, `, shortened`) without rejecting schema descriptions such as `available_until`.
+
 ## [0.4.4] - 2026-12-16
 
 Generated from the Meadow API spec at commit `07145d899978dd7007f93ea7cb5cd12ba9d0554e`.
