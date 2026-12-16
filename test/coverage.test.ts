@@ -249,6 +249,7 @@ const NOT_WRAPPED: ReadonlySet<string> = new Set([
   "submitMachineAgentLoginCode",
   "updateMachineEnvironment",
   // CI installations, jobs, caches, conformance and webhooks.
+  "consumeCIOAuthNonce",
   "createCIInstallation",
   "deleteCIInstallation",
   "listCIInstallations",

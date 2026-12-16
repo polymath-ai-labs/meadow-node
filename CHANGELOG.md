@@ -4,6 +4,16 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-16
+
+Generated from the Meadow API spec at commit `07145d899978dd7007f93ea7cb5cd12ba9d0554e`.
+
+### Added
+
+- `Machine.resumed_at` exposes when a paused machine was last resumed (`resumed_at` on `Machine` in OpenAPI).
+- Documented `host` isolation and separated 24-hour reserved macOS lease consent (`allow_reserved_lease` / `reservation`) from per-second hosted macOS providers and enrolled BYOC Macs in `README.md`.
+- Synced generated OpenAPI types in `src/generated/schema.ts` for `POST /v1/projects/{project_id}/ci/oauth-nonces/consume` and `CreateCIInstallationRequest` proof requirements.
+
 ## [0.4.3] - 2026-12-15
 
 Generated from the Meadow API spec at commit `ec5e510f190d660ddbbfa12ed918f31eee8c3a29`.

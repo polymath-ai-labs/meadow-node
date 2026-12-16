@@ -2037,7 +2037,8 @@ export interface paths {
          * Resume a paused machine
          * @description Starts a `paused` machine again on the same provider. The files are as they were,
          *     and processes start again from the image (or continue when created with
-         *     `memory_pause`). The machine becomes `running` and `paused_at` becomes null.
+         *     `memory_pause`). The machine becomes `running`, `paused_at` becomes null, and
+         *     `resumed_at` is set to the UTC resume timestamp.
          *     Resuming a `running` machine changes nothing and returns it. Any other status
          *     returns 409, and so does a paused machine past its `expires_at`, which Meadow is
          *     ending. The request body is optional; pass `{"reboot": true}` to discard a
@@ -5277,8 +5278,10 @@ export interface paths {
          *
          *     Requires `expected_updated_at` matching the budget's current
          *     `updated_at` timestamp. Returns 409 `conflict` with
-         *     `param: "expected_updated_at"` if the budget changed concurrently, and
-         *     404 `budget_not_found` when no budget is set.
+         *     `param: "expected_updated_at"` if the budget changed concurrently,
+         *     400 `invalid_request` if any email recipient does not belong to an
+         *     active member of the account, and 404 `budget_not_found` when no
+         *     budget is set.
          *
          *     Scope: `admin`.
          */
@@ -8159,6 +8162,35 @@ export interface paths {
          *     Preview: behind the `ci-portable-caches` feature flag, off by default. Scope: `admin`.
          */
         delete: operations["purgeCICaches"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/ci/oauth-nonces/consume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project id. */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Consume a single-use GitHub OAuth nonce for CI setup
+         * @description Atomically records the SHA-256 hash of a one-time GitHub OAuth callback
+         *     or code-handoff nonce across replicas so no serverless web instance can
+         *     replay a previously consumed cookie. Meadow never stores or logs the raw
+         *     nonce.
+         *
+         *     Dashboard `admin` and `owner` sessions only. Preview: behind the
+         *     `ci-github-app` feature flag, off by default.
+         */
+        post: operations["consumeCIOAuthNonce"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -11799,7 +11831,7 @@ export interface components {
          *       "error": null,
          *       "machine_ended": false,
          *       "created_at": "2026-01-01T00:50:00Z",
-         *       "expires_at": "2026-01-01T01:16:00Z"
+         *       "expires_at": "2026-01-01T01:17:00Z"
          *     }
          */
         Snapshot: {
@@ -13953,6 +13985,11 @@ export interface components {
             paused_at?: string | null;
             /**
              * Format: date-time
+             * @description UTC timestamp of the most recent resume from paused state, if the machine has been resumed.
+             */
+            resumed_at?: string | null;
+            /**
+             * Format: date-time
              * @description When Meadow automatically deletes this machine if it remains paused after being paused at a spend limit (72 hours after pause by default). Null otherwise, and cleared on resume.
              */
             paused_delete_at?: string | null;
@@ -15754,7 +15791,7 @@ export interface components {
                  * @enum {string}
                  */
                 type: "email";
-                /** @description Addresses that get the alert. At most 20. */
+                /** @description Addresses that get the alert. At most 20. Every address must belong to an active member of the account. */
                 recipients: string[];
             } | null;
         };
@@ -15808,7 +15845,7 @@ export interface components {
                  * @enum {string}
                  */
                 type: "email";
-                /** @description Addresses that get the alert. At most 20. */
+                /** @description Addresses that get the alert. At most 20. Every address must belong to an active member of the account. */
                 recipients: string[];
             } | null;
         };
@@ -18138,7 +18175,7 @@ export interface components {
             max_runtime_seconds?: number;
             allow_fork_prs?: boolean;
             ci_api_key_id?: string | null;
-        };
+        } | unknown | unknown;
         UpdateCIInstallationRequest: {
             enabled?: boolean;
             paused?: boolean;
@@ -18152,6 +18189,23 @@ export interface components {
         };
         CIConformanceRequest: {
             installation_id: string;
+        };
+        ConsumeCIOAuthNonceRequest: {
+            /** @description Single-use GitHub OAuth nonce or sealed code identifier. Hashed with SHA-256 on the server and never stored or logged in plaintext. */
+            nonce: string;
+            /**
+             * @description Which OAuth step is consuming the nonce (`callback` for the state cookie or `handoff` for the sealed code cookie).
+             * @enum {string}
+             */
+            purpose: "callback" | "handoff";
+            /**
+             * Format: date-time
+             * @description RFC3339 timestamp after which the spent nonce row is eligible for pruning.
+             */
+            expires_at: string;
+        };
+        ConsumeCIOAuthNonceResponse: {
+            consumed: boolean;
         };
         CIJob: {
             /** @enum {string} */
@@ -29601,6 +29655,67 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    consumeCIOAuthNonce: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project id. */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "nonce": "0000000000000000000000000000d5e9",
+                 *       "purpose": "callback",
+                 *       "expires_at": "2026-01-01T01:15:00Z"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ConsumeCIOAuthNonceRequest"];
+            };
+        };
+        responses: {
+            /** @description Nonce recorded for the first time. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsumeCIOAuthNonceResponse"];
+                };
+            };
+            /** @description Invalid nonce consumption request. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            404: components["responses"]["ProjectNotFound"];
+            /** @description The nonce was already consumed. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
