@@ -265,6 +265,7 @@ const NOT_WRAPPED: ReadonlySet<string> = new Set([
   "byocAgentPoll",
   "byocAgentPrepareAck",
   "byocAgentStartAck",
+  "cancelBYOCPairing",
   "createBYOCPairing",
   "listBYOCNodes",
   "pollBYOCPairing",

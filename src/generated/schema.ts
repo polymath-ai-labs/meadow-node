@@ -184,6 +184,11 @@ export interface paths {
          *     `terminating`, and finishes the teardown in the background. Treat both as
          *     success. Poll `GET /v1/machines/{machine_id}` if you need to see `terminated`.
          *
+         *     For an interactive BYOC machine, Meadow waits briefly for the host agent to
+         *     stop the session and remove its working directory before freeing the slot. If
+         *     the agent is offline or slow, Meadow returns 202 `terminating`; check the host
+         *     directly after an agent crash.
+         *
          *     Safe to call twice: deleting a machine that has already ended returns 204.
          *
          *     Scope: `machines`.
@@ -8305,12 +8310,33 @@ export interface paths {
         /**
          * Start a BYOC node pairing session
          * @description Starts a five-minute, single-use RFC 8628 pairing session for a customer-owned
-         *     compute node. Meadow stores only the SHA-256 hash of `device_code` and returns
-         *     the raw `device_code` once to the initiating `meadow node join` process.
-         *     Requires the `machines` or `admin` scope or a project member session.
+         *     compute node. Meadow stores only the SHA-256 hash of `device_code` and a keyed
+         *     HMAC digest of `user_code`, returning both once to the initiating `meadow node join`
+         *     or `meadow machine attach` process. Requires the `machines` scope and a signed-in
+         *     person or person-minted API key.
          */
         post: operations["createBYOCPairing"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byoc/pairings/{pairing_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a pending or unconsumed BYOC pairing
+         * @description Only the enrolling owner can cancel. After activation, revoke the node instead.
+         */
+        delete: operations["cancelBYOCPairing"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8330,7 +8356,7 @@ export interface paths {
          * @description Approves a pending BYOC pairing session for the enrolling owner and pins the
          *     maximum OS, architecture, CPU, memory, GPU SKU, GPU count, GPU VRAM floor, and
          *     tags on the resulting node. Phase 1 enforces owner-only isolation (`host`, 1
-         *     exclusive slot).
+         *     exclusive slot). The node stays pending until the agent proves possession before expiry.
          */
         post: operations["approveBYOCPairing"];
         delete?: never;
@@ -11000,11 +11026,10 @@ export interface components {
              *     `all_enabled: true` is set, Meadow uses the project's order; otherwise
              *     plain Linux CPU creates use `daytona` then `modal`, GPU creates also
              *     consider configured managed GPU providers (`instabox`, `munito`,
-             *     `primeintellect`, and owner-authorized `byoc` with `isolation: "host"`)
+             *     `primeintellect`)
              *     while excluding opt-in cloud VM and GPU providers (`aws`, `beam`, `boxd`,
              *     `digitalocean`, `gcp`, `lambda`, `runpod`), and `os: "macos"` prefers
-             *     per-second macOS providers (`hyperbrowser`, `offstage`, and
-             *     owner-authorized `byoc` with `isolation: "host"`) ahead of 24-hour
+             *     per-second macOS providers (`hyperbrowser` and `offstage`) ahead of 24-hour
              *     lease providers (`daytona`, `instabox`), which require
              *     `reservation.accept_minimum_charge: true` or
              *     `allow_reserved_lease: true`. Setting `sort` alone does not opt into
@@ -11201,7 +11226,7 @@ export interface components {
              *       for idle timers.
              *     - `byoc`: `node_id` (pin one enrolled node owned by the caller), `tags`
              *       (array of owner-pinned node tags required), `min_gpu_vram_gb` (integer
-             *       minimum GPU VRAM floor in GiB), and `mode` (`owned_only`, the default, or
+             *       minimum usable GiB per GPU, requires a GPU request), and `mode` (`owned_only`, the default, or
              *       `owned_first` for explicit pre-start overflow to later providers in
              *       `provider.order`).
              *     - `aws`: `instance_type` (optional explicit EC2 Linux CPU or GPU instance type
@@ -13212,7 +13237,8 @@ export interface components {
              * @description Opt-in capacity queue deadline, in seconds, from 1 to 86400 (24 hours). Left out
              *     or sent as `0` keeps immediate fail-fast behavior. Requires an `Idempotency-Key`
              *     header on `POST /v1/machines`, cannot be combined with `count` above 1 or with
-             *     provider-specific wait options such as `provider.options.daytona.queue_timeout_minutes`.
+             *     provider-specific wait options such as `provider.options.daytona.queue_timeout_minutes`,
+             *     and is rejected on BYOC requests (including `owned_first` cloud overflow).
              *     While queued, the machine holds zero spend and zero active machine slots.
              *     Behind the feature flag `sandbox-capacity-queue`, off by default: while it is off,
              *     sending a positive value returns 403 `feature_disabled`.
@@ -13536,9 +13562,10 @@ export interface components {
             auto_delete_on_storage_expiry?: boolean;
             /**
              * @description Startup entrypoint command argv for the machine, overriding the image
-             *     default. Supported on Modal; other providers are excluded from the route
-             *     with reason `missing_capability`. Behind the `sandbox-start-command`
-             *     feature flag.
+             *     default. Supported on Modal and Prime Intellect behind the `sandbox-start-command`
+             *     feature flag, and on BYOC one-shot nodes (when `workdir` is empty) even while
+             *     `sandbox-start-command` is off. Other providers are excluded from the route
+             *     with reason `missing_capability`.
              */
             command?: string[];
             /**
@@ -13558,6 +13585,9 @@ export interface components {
             architecture?: "amd64" | "arm64";
             /**
              * @description The weakest isolation the machine may get, ordered `host`, `container`, `gvisor`, `vm`.
+             *     Host isolation alone can still route to paid providers. For owned hosts only,
+             *     set `isolation: "host"` and `provider.only: ["byoc"]`. For paid overflow, use
+             *     an explicit `provider.order` starting with `byoc` and `provider.options.byoc.mode: "owned_first"`.
              *     A provider configuration below it is left out, with reason `isolation`.
              *     Meadow's Daytona machines are `container`. Modal runs `gvisor` by default and
              *     `vm` with `provider.options.modal.runtime: "vm"`, so `isolation: "vm"` sends a
@@ -13611,6 +13641,7 @@ export interface components {
              * @description Up to 8 containers to run beside the machine's main one, on Modal. They start
              *     once the main container runs, before the machine reads `running`; a sidecar
              *     Modal refuses fails the create and deletes the machine. They end with it.
+             *     Sidecars are rejected on BYOC requests, including `owned_first` cloud overflow.
              *
              *     Each sidecar needs egress rules no broader than the machine's `network`. A
              *     sidecar that sends none is refused while the machine's network is open, and
@@ -18343,6 +18374,15 @@ export interface components {
             purged_count: number;
         };
         BYOCPairingCreateRequest: {
+            /** @description Request interactive host attachment. Requires the byoc-attach flag. */
+            interactive?: boolean;
+            /** @description Offer this pending interactive host for review to its owner in the dashboard. Requires interactive set to true and the byoc-attach flag. */
+            dashboard_review?: boolean;
+            /**
+             * Format: date-time
+             * @description Latest allowed cutoff set by the host.
+             */
+            proposed_available_until?: string;
             /** @description Human-readable node name. */
             node_name: string;
             /** @description Standard base64-encoded 32-byte Ed25519 public key. */
@@ -18386,6 +18426,15 @@ export interface components {
             created_at: string;
         };
         BYOCPairingApproveRequest: {
+            /** @description Display name selected during interactive review. */
+            approved_name?: string;
+            /** @description Allow foreground operations in a private host workspace until the claim ends. Required to be true when approving a dashboard-reviewed pairing. */
+            interactive?: boolean;
+            /**
+             * Format: date-time
+             * @description Hard cutoff for this host. Required if proposed and may only be shortened.
+             */
+            available_until?: string;
             user_code: string;
             key_fingerprint: string;
             /** @enum {string} */
@@ -18428,6 +18477,14 @@ export interface components {
             reported_free_vram_gb?: number | null;
         };
         BYOCNode: {
+            detected?: components["schemas"]["BYOCHardware"];
+            /** @description Allow foreground operations in a private host workspace until the claim ends. */
+            interactive?: boolean;
+            /**
+             * Format: date-time
+             * @description Hard cutoff for this host. Omit for a permanent attachment.
+             */
+            available_until?: string;
             /** @enum {string} */
             object: "byoc_node";
             id: string;
@@ -18459,7 +18516,31 @@ export interface components {
             revoked_at?: string | null;
             lease?: components["schemas"]["BYOCNodeLease"];
         };
+        /** @description Hardware reported at attachment before the owner's routing limits. */
+        BYOCHardware: {
+            os: string;
+            arch: string;
+            cpu: number;
+            memory_mb: number;
+            disk_mb: number;
+            gpu_sku: string;
+            gpu_count: number;
+            gpu_vram_gb: number;
+        };
+        BYOCReview: {
+            id: string;
+            node_name: string;
+            key_fingerprint: string;
+            detected: components["schemas"]["BYOCHardware"];
+            tags: string[];
+            /** Format: date-time */
+            available_until?: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         BYOCNodeList: {
+            /** @description Unexpired dashboard requests for this owner and project. Excludes verification codes. */
+            pending_reviews?: components["schemas"]["BYOCReview"][];
             /** @enum {string} */
             object: "list";
             data: components["schemas"]["BYOCNode"][];
@@ -18484,6 +18565,15 @@ export interface components {
             next_heartbeat_seconds: number;
         };
         BYOCAgentPollRequest: {
+            /** @description Check a running claim and receive its next operation. */
+            session_claim_id?: string;
+            operation_id?: string;
+            sequence?: number;
+            /**
+             * Format: byte
+             * @description One JSON operation result frame encoded as base64.
+             */
+            reply?: string;
             max_wait_seconds?: number;
         };
         BYOCClaim: {
@@ -18518,6 +18608,21 @@ export interface components {
         BYOCAgentPollResponse: {
             /** @enum {string} */
             object: "byoc_agent_poll";
+            session_active?: boolean;
+            operation_active?: boolean;
+            /**
+             * Format: date-time
+             * @description Absolute cutoff for executing the delivered operation.
+             */
+            operation_deadline?: string;
+            operation_id?: string;
+            /**
+             * Format: byte
+             * @description A single JSON host operation encoded as base64. Delivered at most once.
+             */
+            operation?: string;
+            /** @description The server accepted this sequence. Otherwise retry while the operation is active. */
+            accepted?: boolean;
             node_id: string;
             /** Format: int64 */
             epoch: number;
@@ -29903,6 +30008,33 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    cancelBYOCPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Pairing session id (`pair_...`). */
+                pairing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pairing cancelled. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["ResourceNotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["RateLimited"];
         };
     };

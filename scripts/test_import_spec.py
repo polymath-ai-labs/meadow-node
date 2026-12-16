@@ -198,6 +198,9 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(out["examples"]["c"]["value"]["username"], "EXAMPLE_ONE_TIME_TOKEN")
         self.assertEqual(out["examples"]["d"]["summary"], "GET /v1/keys?limit=2.")
         self.assertIsNone(spec_tool.PROVENANCE.search(str(out)))
+        self.assertIsNone(spec_tool.PROVENANCE.search("Hard cutoff for this host. Required if proposed and may only be shortened."))
+        self.assertIsNotNone(spec_tool.PROVENANCE.search("Two entries, shortened"))
+        self.assertIsNotNone(spec_tool.PROVENANCE.search("A token (shortened)"))
 
     def test_summary_notes_are_dropped(self) -> None:
         cases = {
