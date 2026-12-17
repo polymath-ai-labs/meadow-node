@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   BadRequestError,
   ConflictError,
+  InternalServerError,
   MeadowError,
   Machine,
   MachineFailedError,
@@ -32,6 +33,18 @@ function failed(overrides: Record<string, unknown> = {}): Record<string, unknown
     ...overrides,
   };
 }
+
+describe("machines.update", () => {
+  it("retries a fixed lifetime after a 500 but never adds time twice", async () => {
+    const { fetch, seen } = scripted(server500(), server500(), reply(200, { ...running, auto_extend_while_active: true }));
+    const c = client(fetch, { maxRetries: 1 });
+    await assert.rejects(c.machines.update(ID, { extend_by_seconds: 60 }), InternalServerError);
+    assert.equal(seen.length, 1);
+    const machine = await c.machines.update(ID, { timeout_seconds: 3600 });
+    assert.equal(machine.auto_extend_while_active, true);
+    assert.equal(seen.length, 3);
+  });
+});
 
 describe("machines.create", () => {
   it("sends no image when none is given, and every new create field as given", async () => {

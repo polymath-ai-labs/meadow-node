@@ -4,6 +4,16 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-17
+
+Generated from the Meadow API spec at commit `0b15cadd`.
+
+### Added
+
+- Use `machine.update({ extend_by_seconds: 60 })` to add a minute. Each successful call adds time again. Use `timeout_seconds` to set a fixed total.
+- Machine handles now expose `failure_summary`, `agent_sign_in_pools`, `webhook_signed`, `auto_extend_while_active` and `expiring_warning_seconds`.
+- Generated types now cover machine inboxes, bus channels, agent sign-ins and project logins.
+
 ## [0.4.5] - 2026-12-16
 
 Generated from the Meadow API spec at commit `42e9fa53`.
