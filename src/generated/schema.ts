@@ -891,7 +891,9 @@ export interface paths {
         /**
          * Get the address of an exposed port
          * @description Returns a URL on the provider's network for a port inside the machine, and the
-         *     headers you must send with every request to it. The port must have been listed
+         *     headers you must send with every request to it. Ports are private by default:
+         *     the `ports` capability promises this protected access, not a public address.
+         *     Use `POST` on this path to make a port public. The port must have been listed
          *     in `ports` at create. Start your server in the machine first, for example with a
          *     background exec.
          *
@@ -934,11 +936,16 @@ export interface paths {
          *     - Ports 22, 2222, 5900, 6080, 6901, 8080, 8888 and 22222 are kept for machine
          *       management, desktops and terminals and are never public: 400 `port_reserved`.
          *       A provider may refuse more ports of its own.
-         *     - `ttl_seconds`, from 60 to 3600, ends the public access after that many
-         *       seconds. A provider that cannot end it on time returns 400 `unsupported`.
-         *       Without it, a provider that gives a signed link (Daytona) ends it after
-         *       3600 seconds, and the other providers keep the port public until you call
-         *       `DELETE` on this path or the machine ends. `expires_at` says which.
+         *     - Use `ttl_seconds` for 60 to 86400 seconds of access. Meadow limits
+         *       it to the time left on a finite machine. Use `ttl: "machine"` to match
+         *       a finite machine's remaining lifetime, up to 86400 seconds. Choose
+         *       at most one field. Both modes require at least 60 seconds left.
+         *       Always-on machines refuse `ttl: "machine"`.
+         *     - Daytona v0 Linux accepts only numeric lifetimes and defaults to 3600
+         *       seconds. Blaxel accepts both modes. Providers that cannot expire a
+         *       port early return 400 `unsupported` for `ttl_seconds`. Without either
+         *       field, ports on providers other than Daytona stay public until
+         *       `DELETE` or machine shutdown.
          *     - `cors_origins` lists the browser origins allowed to read the port's
          *       responses from another site, such as `https://app.example.com`. At most
          *       10, no wildcard. A provider that cannot set them returns 400 `unsupported`.
@@ -971,7 +978,7 @@ export interface paths {
          *
          *     A provider that gives only a signed link Meadow does not store (Daytona)
          *     cannot take it back: this returns 400 `unsupported`, and the link ends at its
-         *     `expires_at`, at most one hour after the publish.
+         *     `expires_at`, at most 24 hours after the publish. The default is one hour.
          *
          *     Each unpublish writes the audit event `machine.port.unpublished` with the
          *     port and the provider.
@@ -1996,8 +2003,10 @@ export interface paths {
         put?: never;
         /**
          * Pause a machine
-         * @description Stops a `running` machine and keeps its files. For a files-only pause (`pause`),
-         *     its processes end and each running command ends as `killed`. For a memory pause
+         * @description Stops a `running` machine and keeps its files. A files-only pause (`pause`)
+         *     promises the files only. Meadow ends each running command as `killed`, and the
+         *     machine's processes may end. On some providers, such as Munito, the same pause
+         *     also keeps processes, so do not rely on a clean boot. For a memory pause
          *     (`memory_pause`), processes and background commands survive and stay `running`
          *     across the pause. The machine becomes `paused` with `paused_at` set. A
          *     paused machine still counts toward `max_machines`, and its `expires_at` does not
@@ -2040,9 +2049,10 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused machine
-         * @description Starts a `paused` machine again on the same provider. The files are as they were,
-         *     and processes start again from the image (or continue when created with
-         *     `memory_pause`). The machine becomes `running`, `paused_at` becomes null, and
+         * @description Starts a `paused` machine again on the same provider. The files are as they were.
+         *     Only a machine created with `memory_pause` is promised that its processes
+         *     continue. After a files-only pause, processes may start fresh, and on some
+         *     providers they continue. The machine becomes `running`, `paused_at` becomes null, and
          *     `resumed_at` is set to the UTC resume timestamp.
          *     Resuming a `running` machine changes nothing and returns it. Any other status
          *     returns 409, and so does a paused machine past its `expires_at`, which Meadow is
@@ -2463,6 +2473,160 @@ export interface paths {
         get: operations["listMachineConversations"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List unacknowledged inbox messages for a machine
+         * @description Lists non-expired inbox messages for a machine in creation order. By default,
+         *     returns only unacknowledged (`pending` and `delivered`) messages so agents
+         *     can catch up after a reconnect. Pass `include_acked=true` to include
+         *     acknowledged messages.
+         *
+         *     When zero data retention (ZDR) is enabled on the project, key or machine, this
+         *     route answers `403` `zdr_disallowed`.
+         *
+         *     Scope: `machines` (or signed-in project member).
+         */
+        get: operations["listMachineInboxMessages"];
+        put?: never;
+        /**
+         * Send a message to a machine's push inbox
+         * @description Stores a JSON message for a machine and, when the machine is running, writes
+         *     `/run/meadow/inbox/<message_id>.json` atomically with mode `0600`. Meadow
+         *     never executes inbox message content as a command.
+         *
+         *     Payload size is capped at 64 KiB serialized. Retrying with the same
+         *     `idempotency_key` (body field or `Idempotency-Key` header) and the same
+         *     payload returns the original message; reusing the key with a different
+         *     payload returns `409` `idempotency_key_reused`.
+         *
+         *     When zero data retention (ZDR) is enabled on the project, key or machine, this
+         *     route answers `403` `zdr_disallowed`.
+         *
+         *     Scope: `machines` (or signed-in project member).
+         */
+        post: operations["sendMachineInboxMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/inbox/{message_id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /** @description The inbox message id (`msg_...`). */
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge a machine inbox message
+         * @description Marks an inbox message as `acked` atomically. Acknowledging an already
+         *     acknowledged message is idempotent and returns the message metadata without the body.
+         *
+         *     Scope: `machines` (or signed-in project member).
+         */
+        post: operations["ackMachineInboxMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bus/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List project-scoped bus channels
+         * @description Lists all bus channels in the caller's project, ordered by name.
+         *
+         *     Scope: `machines` (or signed-in project member). Keys issued to a machine
+         *     and keys with `machine_scope: own` cannot access project channels.
+         */
+        get: operations["listBusChannels"];
+        put?: never;
+        /**
+         * Create a project-scoped bus channel
+         * @description Creates a named bus channel scoped to the caller's project. Channel names
+         *     must match `^[a-z0-9][a-z0-9_-]{0,62}$` and are unique within a project.
+         *
+         *     Scope: `machines` (or signed-in project member). Keys issued to a machine
+         *     and keys with `machine_scope: own` cannot access project channels.
+         */
+        post: operations["createBusChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bus/channels/{channel}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project bus channel name. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read recent messages from a project bus channel
+         * @description Returns non-expired messages posted to the named channel in the caller's
+         *     project, newest first.
+         *
+         *     When zero data retention (ZDR) is enabled on the project or key, this
+         *     route answers `403` `zdr_disallowed`.
+         *
+         *     Scope: `machines` (or signed-in project member). Keys issued to a machine
+         *     and keys with `machine_scope: own` cannot access project channels.
+         */
+        get: operations["listBusChannelMessages"];
+        put?: never;
+        /**
+         * Post a message to a project bus channel
+         * @description Posts a message to a project-scoped bus channel. Parses `@<machine-name>`,
+         *     `@<machine-id>`, and `@here` mentions from `body` and fans out inbox
+         *     messages to matching running machines in the same project. Machines
+         *     with zero data retention are skipped.
+         *
+         *     Retry with the same `Idempotency-Key` and body in this channel to
+         *     retrieve the original post without repeating delivery. Reusing a key
+         *     with a different body returns `409` `idempotency_key_reused`.
+         *
+         *     Meadow never executes bus message content as commands. When zero data
+         *     retention (ZDR) is enabled on the project or key, this route answers
+         *     `403` `zdr_disallowed`.
+         *
+         *     Scope: `machines` (or signed-in project member). Keys issued to a machine
+         *     and keys with `machine_scope: own` cannot access project channels.
+         */
+        post: operations["postBusChannelMessage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3414,10 +3578,12 @@ export interface paths {
          *     `codex` or `antigravity`) to a machine that started with one agent or with none.
          *
          *     The same ownership and env-conflict rules apply as at machine create:
-         *     `claude-code` and `antigravity` sign-ins belong to the person who stored them
+         *     `claude-code`, `codex` and `antigravity` sign-ins belong to the person who stored them
          *     (403 `agent_sign_in_not_yours` for another person or an unowned key), and
-         *     conflicting variables set in the machine's create `env` return 400
-         *     `parameter_invalid`.
+         *     conflicting variables set in the machine's create `env` or `model_access`
+         *     SDK aliases return 400 `parameter_invalid`. Machines created with
+         *     `model_access` accept post-create attach when their injected environment
+         *     variables do not conflict with the agent.
          *
          *     Returns 409 `conflict` if the machine is not `running`, or if that `agent` is
          *     already attached and `replace` is not `true`. Attaching a sign-in marks the
@@ -3435,10 +3601,137 @@ export interface paths {
          *     Records a `machine.agent_sign_in_attached` audit log entry and updates
          *     `last_used_at` on the picked sign-in.
          *
+         *     A pick never takes a sign-in that is cooling down after a reported rate limit
+         *     (`POST /v1/machines/{machine_id}/agent-sign-in/rotate`). A named one that is
+         *     cooling, or a pick that finds only cooling sign-ins, returns 429
+         *     `agent_sign_in_cooling` with `details.retry_at`.
+         *
+         *     On a `private_owner_only` machine, `claude-code` can take a `pool` of the
+         *     owner's own sign-ins: 2 to 20 `names`, or `all_owned`. Meadow installs one of
+         *     them at a time, so the machine never holds the whole set. Replacing an existing
+         *     owner-only assignment, by a pool or a single sign-in, needs `replace: true` and
+         *     `expected_generation`. A native login of the same agent on the machine returns
+         *     409. Pools, and the owner-only record of a single `claude-code` sign-in on a
+         *     private machine, are behind the `agent-sign-in-pools` feature flag, off by
+         *     default: while it is off, `pool` returns 403 `feature_disabled`. Records a
+         *     `machine.agent_sign_in_switched` audit log entry instead.
+         *
          *     Scope: `machines`, or a signed-in `member` or higher in the dashboard (with
          *     `x-meadow-project`).
          */
         post: operations["attachMachineAgentSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/agent-sign-ins/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /**
+                 * @description The coding agent whose sign-in to detach from the machine.
+                 * @example claude-code
+                 */
+                agent: components["schemas"]["Agent"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Detach a coding agent sign-in from a running machine
+         * @description You must own the running machine and the attached sign-in. Finish or
+         *     interrupt active turns first. The machine needs Python 3. Meadow checks
+         *     the installed credential against the revision it wrote. For Claude Code
+         *     it removes only `CLAUDE_CODE_OAUTH_TOKEN` from `~/.claude/settings.json`.
+         *
+         *     An invalid agent returns 400. A missing attachment returns 404. Meadow
+         *     returns 409 if the machine is stopped, the agent is busy, or Meadow
+         *     cannot confirm the agent is idle or verify the file.
+         *
+         *     Guest removal can finish before the database update. Retry an interrupted
+         *     removal to confirm absence and finish the update. Pending removal blocks
+         *     turns and replacement for that agent. Meadow records the attachment change
+         *     and the `machine.agent_sign_in_detached` audit entry together.
+         *
+         *     Restart running agents. Removal keeps the project sign-in and cannot
+         *     invalidate copies or revoke access at the provider. Snapshots, forks
+         *     and persistent Mac copies stay blocked.
+         *
+         *     Scope: `machines`, or a signed-in `member` or higher in the dashboard (with
+         *     `x-meadow-project`).
+         */
+        delete: operations["detachMachineAgentSignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machines/{machine_id}/agent-sign-in/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch the active sign-in of a private machine, or report a rate limit
+         * @description Switches the active `claude-code` sign-in of a running `private_owner_only`
+         *     machine to another member of its pool, without rebuilding the machine. Only the
+         *     person who owns the machine can call it. Meadow installs the new sign-in in
+         *     `$HOME/.claude/settings.json` (mode 0600) with an atomic rename and keeps no copy
+         *     of the previous file.
+         *
+         *     `expected_generation` must be the machine's current `generation` (see
+         *     `agent_sign_in_pools` on `GET /v1/machines/{machine_id}`). A stale generation
+         *     returns 409. With `sign_in`, Meadow takes that member or refuses; it never falls
+         *     through to another. Without it, Meadow takes the member no pick has used for
+         *     longest, skipping the active one, any that is cooling down, and any that was
+         *     replaced, deleted or moved since the pool was attached. When every other valid
+         *     member is cooling down it returns 429 `agent_sign_in_cooling` with
+         *     `retry-after` and `details.retry_at`. When none is valid it returns 409
+         *     `agent_sign_in_unavailable`.
+         *
+         *     `reason: rate_limited` reports a confirmed limit of the active sign-in first.
+         *     Send `report_seq`, the machine's `next_report_seq`, and optionally
+         *     `retry_after_seconds` (5 minutes when left out). Every copy of that sign-in, in
+         *     any project, is skipped until the reset, including by new machines. A reset over
+         *     24 hours puts the sign-in on a review hold instead, until you store a fresh one.
+         *     A report never shortens an active reset. The sequence is consumed even when the
+         *     switch then fails, or with `report_only: true`, which records the report and
+         *     switches nothing. A machine with a single owner-only sign-in can report but not
+         *     switch.
+         *
+         *     A running `claude` keeps the sign-in it started with. Finish or stop the
+         *     current turn, then start the client again (`restart_required`). Meadow never
+         *     reruns a turn.
+         *
+         *     `Idempotency-Key` is required. A retry with the same key and body returns the
+         *     recorded outcome and never switches again. A switch interrupted after the
+         *     rename is finished, or undone, by the next switch on the machine, from digests
+         *     Meadow keeps of the file before and after. When the file changed in between,
+         *     Meadow leaves it alone and returns 409 until the owner attaches a sign-in again
+         *     with `replace: true`.
+         *
+         *     Records `machine.agent_sign_in_reported` and `machine.agent_sign_in_switched`
+         *     audit log entries, never the sign-in. Behind the `agent-sign-in-pools` feature
+         *     flag, off by default (403 `feature_disabled`).
+         *
+         *     Scope: `machines` (a key created by the machine's owner), or the signed-in owner
+         *     in the dashboard (with `x-meadow-project`).
+         */
+        post: operations["rotateMachineAgentSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3922,7 +4215,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`, `lambda` or `beam`. */
+                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`, `lambda` or `beam`. `starsling` is CI-only and is not returned here; use `/v1/providers/starsling` control-plane routes. */
                 provider: string;
             };
             cookie?: never;
@@ -4786,9 +5079,12 @@ export interface paths {
          *
          *     Rules:
          *
-         *     - Exactly one of `dockerfile` and `builds` is required. `dockerfile` is at most
-         *       512 KiB. `builds` cannot be combined with `build_context_id`,
-         *       `registry_auth`, `rebuild` or `build_on`.
+         *     - Give exactly one of `dockerfile`, `preset`, and `builds`. The Dockerfile limit is 512 KiB.
+         *     - The `worker` preset builds an Ubuntu 24.04 recipe for Linux on amd64.
+         *       Omit `build_context_id` with a preset.
+         *     - Meadow rejects requests to install agents. Use your own image for agents.
+         *     - Set `with_docker` to install Docker. Start the daemon separately.
+         *     - `builds` cannot be combined with `dockerfile`, `preset`, `with_agents`, `with_docker`, `build_context_id`, `registry_auth`, `rebuild` or `build_on`.
          *     - `build_on` picks the providers to build on now. Left out, Meadow builds on every
          *       provider in the project's machine order that the account has a key for. A provider
          *       that is not built here builds on first use by a machine, which counts toward
@@ -5240,7 +5536,8 @@ export interface paths {
          *     per window. See the `budgetEvent` webhook.
          *
          *     The body replaces the whole budget. Thresholds already crossed in the current
-         *     window do not alert again.
+         *     window do not alert again. Email addresses in `notification_channel.recipients`
+         *     must belong to verified account members.
          *
          *     Scope: `admin`.
          */
@@ -5994,7 +6291,7 @@ export interface paths {
          * List stored provider credentials
          * @description Returns one entry per stored key, sorted by provider name and then by
          *     `position`, in one response. Secrets are never returned. `last4` shows the last four
-         *     characters of the key so you can tell which one is stored.
+         *     characters of the key so you can tell which one is stored. For `custom` it always shows `****`.
          *
          *     An API key sees the keys of its own project. A signed-in person who sends
          *     `x-meadow-project` sees that project's keys. A signed-in person who sends no
@@ -6048,6 +6345,7 @@ export interface paths {
          *     | `anthropic` | `api_key`, and optionally `workspace_id` |
          *     | `xai` | `api_key`, and optionally `region` (`us`), or `client_cert_pem` and `client_key_pem` |
          *     | `fireworks` | `api_key`, and optionally `region` (`us`) and `account_id` |
+         *     | `custom` | `base_url` (public HTTPS origin plus `/v1`), `models` (array of aliases), and either `auth: api_key` with `api_key` or `auth: xai_relay_token` with `kid`, `signing_key` (32 bytes, base64 encoded) and optional `operations` |
          *     | `modalmodelapis` | `api_key` (Proxy Token `wk-<id>.ws-<secret>`), and optionally `region` (`us` or `eu`) |
          *     | `wafer` | `api_key`, and optionally `region` (`us`) |
          *     | `mistral` | `api_key`, and optionally `region` (`us` or `eu`) |
@@ -6079,7 +6377,7 @@ export interface paths {
          *     | `byoc` | Not stored via `/v1/provider-keys/byoc` (returns 400 `parameter_invalid`). Enroll customer-owned machines with Ed25519 pairing via `POST /v1/byoc/pairings` or `meadow node join`. |
          *     | `aws` | `role_arn`, `external_id`, `region`, `subnet_id`, `security_group_id`, and optionally `ami_id`, `key_name`, `connection_id`, `broker_access_key_id`, `broker_secret_access_key`, `broker_session_token` (scoped customer IAM role assumed via STS `AssumeRole` with `ExternalId`, verified via `GetCallerIdentity`, and bound to the customer's AWS account, region, private subnet, and deny-inbound security group; separate from `bedrock`) |
          *     | `gcp` | `project_id`, `subnetwork`, `zone` (or `region`), plus one auth mode (`wif_audience` + `service_account_email` with optional `sts_token_url` / `subject_token`, or `service_account_json`, or short-lived `access_token`), and optionally `project_number`, `source_image`, `network_tag`, `connection_id`, `allow_public_ip` (scoped Compute Engine provisioning credentials verified via subnetwork read; separate from `vertex`) |
-         *     | `runpod` | `api_key` (a RunPod API key scoped to `pods:read` and `pods:write`, verified via `GET /v1/pods`; launches Secure Cloud Pods only) |
+         *     | `runpod` | `api_key` (a RunPod API key scoped to `pods:read` and `pods:write`, verified via `GET https://api.runpod.io/v2/pods?limit=1`; launches Secure Cloud Pods only. New Runpod machines are suspended; the key still reads and deletes existing ones) |
          *     | `lambda` | `api_key`, `workspace_id`, `ssh_key_name` (an existing public key in that Lambda Cloud workspace) |
          *     | `beam` | `token` (a Beam API token from https://platform.beam.cloud/settings/api-keys; the token selects the workspace) |
          *
@@ -6115,6 +6413,12 @@ export interface paths {
          *       check lists models and Bedrock's asks AWS who the key is. Both pass for an
          *       account that may not invoke models. Make one small call after you store a
          *       credential.
+         *     - `custom`: restricted preview. With `api_key`, Meadow checks `GET <base_url>/models`
+         *       using the bearer key. With `xai_relay_token`, Meadow checks the key format locally
+         *       and calls `GET /health` at the approved relay origin without credentials. A successful
+         *       health check proves only that the relay is reachable. It leaves `verified_at` unset.
+         *       Each signing key belongs to one project. Relay operations depend on the alias.
+         *       See `CustomEndpointCredentials` for the two exclusive shapes.
          *     - `openrouter`: store an inference key. A management key returns 400.
          *     - `fireworks`: the check is `GET https://api.fireworks.ai/v1/accounts`.
          *       `deepseek`: the check is `GET https://api.deepseek.com/models`.
@@ -6690,6 +6994,135 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/agent-credentials/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview or copy your own sign-ins to this project
+         * @description Set preview to true first. Send the revision with preview false to copy that set. Occupied slots stay unchanged. A change to the set returns 409. Copies do not sync.
+         *
+         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        post: operations["copyAgentCredentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/agent-logins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a project sign-in without a running machine
+         * @description Start one short-lived sign-in. Open the link in a new tab. Never share a sign-in code. The provider must have enabled this integration.
+         *
+         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        post: operations["startProjectAgentLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/agent-logins/{login_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example pal_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Check your project sign-in
+         * @description Wait at least `interval_seconds` from the last reply before checking again. Meadow polls for Codex approval and increases the delay after temporary failures.
+         *     A Claude sign-in with status `saving` is processing the code. Keep checking without submitting it again. Only `connected` confirms a save. Start a new sign-in after `failed` or `expired`.
+         *
+         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        get: operations["getProjectAgentLogin"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel your project sign-in
+         * @description Clear a pending attempt. A previous sign-in stays in place.
+         *
+         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        delete: operations["cancelProjectAgentLogin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/agent-logins/{login_id}/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example pal_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a Claude Code sign-in
+         * @description Submit the code once in the request body. Include the state suffix when supplied. If the reply is lost, check the sign-in status before taking another action.
+         *
+         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        post: operations["submitProjectAgentLoginCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agent-credentials": {
         parameters: {
             query?: never;
@@ -6709,6 +7142,46 @@ export interface paths {
         get: operations["listAgentCredentials"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-credentials/{id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The stored sign-in id (`ac_...`) from `GET /v1/agent-credentials`.
+                 * @example ac_0000a1b2
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a stored coding agent sign-in against its provider
+         * @description Runs a non-destructive health check for one stored coding agent sign-in in
+         *     the project in context. If Meadow already tracks an active cooldown or review
+         *     hold for that sign-in, Meadow returns `rate_limited` immediately without
+         *     calling the provider. Otherwise Meadow probes the upstream provider with a
+         *     short timeout and classifies the response as `valid`, `revoked`,
+         *     `org_disabled`, `rate_limited`, or `unverified`.
+         *
+         *     Only the person who stored the sign-in (or an API key they created with the
+         *     `admin` scope) may verify it. Raw tokens and upstream error bodies are never
+         *     returned or logged. Records an `agent_credential.verified` audit log entry
+         *     with the credential ID and status. Only Claude Code uses `model`.
+         *     Expired sessions, missing model permissions and incomplete responses
+         *     return `unverified`.
+         *
+         *     Scope: `admin`.
+         */
+        post: operations["verifyAgentCredential"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6883,7 +7356,8 @@ export interface paths {
          *     per window. See the `budgetEvent` webhook.
          *
          *     The body replaces the whole budget. Thresholds already crossed in the current
-         *     window do not alert again.
+         *     window do not alert again. Email addresses in `notification_channel.recipients`
+         *     must belong to verified account members.
          *
          *     Scope: `admin`.
          */
@@ -6955,9 +7429,10 @@ export interface paths {
          *     Every valid request gets the same answer, 202 `{"status":"received"}`, whether
          *     the address is new, already asked, was approved, or belongs to an account. An
          *     address that asked 3 times in the last hour gets the same answer and nothing is
-         *     stored. More than 300 requests an hour in total get 429
-         *     `access_request_rate_limited` with `Retry-After`. There is no limit per sender:
-         *     the website calls from its server, so every visitor shares its address.
+         *     stored. Those repeats consume no additional slots. The hourly limit is 300 in total.
+         *     Visitors with a verified dashboard signature also have a limit of 10
+         *     attempts per hour. Either limit returns 429
+         *     `access_request_rate_limited` with `Retry-After` for all addresses.
          *
          *     A bad field gets 400 naming the field in `error.param`. The answer never repeats
          *     a value from the request. The body is at most 4 KiB. Any `Authorization` or
@@ -6993,11 +7468,11 @@ export interface paths {
          *     `POST /v1/invites/{invite_id}/accept`, with the same id, from a session whose
          *     verified email is the invited address.
          *
-         *     An unknown, used, revoked or expired token, or one that is not an invite id at
-         *     all, gets the same 404 `invite_not_found`. More than 600 reads an hour from one
-         *     sender get 429 `rate_limited`. The website calls from its server, so that limit
-         *     covers all its visitors together. The token carries 130 random bits, so guessing
-         *     gains nothing within it.
+         *     Unknown, used, withdrawn or expired tokens and invitations to disabled
+         *     accounts all get 404 `invite_not_found`. More than 600 reads per sender per
+         *     hour per instance get 429 `rate_limited`. The dashboard can sign a visitor ID
+         *     so visitors behind the same server have separate limits. The token carries 130
+         *     random bits, so guessing gains nothing within it.
          *
          *     ```bash
          *     curl -sS "$MEADOW_BASE_URL/v1/invite-links/$INVITE_ID"
@@ -7053,9 +7528,10 @@ export interface paths {
          * @description Returns the person the session token names, their memberships, each with the
          *     account name and the person's role, the invites they can accept, and which
          *     features are on for them (`features`). `setup_needed` tells the dashboard
-         *     whether to offer setup. A signed-in person who belongs to no account also
-         *     gets 200. Their `memberships` is empty and `open_invites` lists the open
-         *     invites to their email.
+         *     whether to offer setup in the selected account. Without a header, `account_id`
+         *     is null for zero or multiple enabled memberships. Use `X-Meadow-Account` to select
+         *     a membership by ID. People with several accounts can still discover them,
+         *     sign out and accept invitations without selecting an account.
          *     Every other route except `POST /v1/me/sign-out`,
          *     `POST /v1/me/workspace`, and
          *     `POST /v1/invites/{invite_id}/accept` answers a person in no account with
@@ -7065,9 +7541,10 @@ export interface paths {
          *     No request joins or creates an account by itself: the person accepts one of
          *     `open_invites` with `POST /v1/invites/{invite_id}/accept`, or creates a
          *     personal workspace with `POST /v1/me/workspace` when `self_serve_eligible`
-         *     is true. `open_invites` is empty when the person already belongs to an
-         *     account, and when `user.email_verified` is false: an invite matches only an
-         *     email the sign-in provider verified.
+         *     is true. `open_invites` lists invitations for the verified email even when
+         *     the person already belongs to another account. It is empty for an unverified email.
+         *     With only disabled memberships, a verified person can still discover and
+         *     accept an open invitation to an enabled account. Omit the account header.
          *
          *     People: any signed-in person, with or without an account. An API key gets 403
          *     `scope_missing`.
@@ -7094,7 +7571,7 @@ export interface paths {
         };
         /**
          * Get the signed-in person's dashboard preferences
-         * @description Returns the person's saved dashboard layout. A person who saved nothing gets an
+         * @description Returns the person's saved dashboard layout for this account. A person who saved nothing gets an
          *     empty `home_layout` and a null `updated_at`.
          *
          *     People: any role.
@@ -7107,7 +7584,7 @@ export interface paths {
         /**
          * Replace the signed-in person's dashboard preferences
          * @description Replaces the whole document. `home_layout` is any JSON object; the body is at
-         *     most 16 KiB. Each person has their own; no one else can read or change it.
+         *     most 16 KiB. Each person has a separate layout in each account.
          *
          *     People: any role.
          *
@@ -7177,10 +7654,12 @@ export interface paths {
          *     When self-serve signup is disabled on the server (the default), every
          *     session call gets 403 `self_serve_disabled` and nothing is created.
          *
-         *     Idempotent and safe under retries: if the person already belongs to an
-         *     account, or a concurrent call creates it first, Meadow creates nothing
-         *     else and answers 200 with `created: false` and the existing account and
-         *     project ids.
+         *     A retry returns the selected account and its first visible project with
+         *     `created: false`. Meadow never creates an extra workspace for an existing
+         *     member. With multiple memberships, send `X-Meadow-Account` or receive
+         *     403 `no_account_access`.
+         *
+         *     Each API instance accepts five attempts per verified user per hour.
          *
          *     People: any signed-in person with a verified email. An API key gets 403
          *     `scope_missing`.
@@ -7288,7 +7767,7 @@ export interface paths {
          * List the open invites of the account
          * @description Invites that are not accepted, revoked or expired, oldest first.
          *
-         *     People: any role.
+         *     People: owner only.
          *
          *     ```bash
          *     curl -sS "$MEADOW_BASE_URL/v1/invites" -H "Authorization: Bearer $SESSION_TOKEN"
@@ -7300,10 +7779,10 @@ export interface paths {
          * Invite a person by email
          * @description Invites an email address with a role. The invite lasts 7 days and is used once,
          *     when the person accepts it with `POST /v1/invites/{invite_id}/accept` from a
-         *     session with that address, verified. No request joins an account by itself. A
-         *     person who already belongs to an account cannot accept a second one. The
-         *     sign-up check lets an invited address in, and Supabase sends the sign-in link
-         *     when the person asks for one.
+         *     session with that address, verified. Only accepting an invitation joins the
+         *     account. To let an existing member of another account join, enable
+         *     `people-multi-account-joins` on the inviting account. Supabase sends the
+         *     sign-in link when the invited person asks for one.
          *
          *     Meadow emails the invite after it is saved: the subject names the inviter and
          *     the account, and the one link opens the invite page. The email never makes the
@@ -7318,8 +7797,8 @@ export interface paths {
          *     email is not sent (`email_error` `send_failed` or `account_limit`). An address on
          *     a test domain, such as `example.com`, is never emailed (`send_failed`).
          *
-         *     One open invite per address: a second is 409 `invite_exists`, and no email is
-         *     sent. An address already in the account is 409 `already_member`. An account may
+         *     Each account can have one open invite per address. A second returns 409
+         *     `invite_exists` without email. An existing member gets 409 `already_member`. An account may
          *     send 20 invites an hour (429 `invite_rate_limited`).
          *
          *     People: `owner`.
@@ -7424,16 +7903,18 @@ export interface paths {
          * Accept an invite and join its account
          * @description Joins the signed-in person to the invite's account with the invite's role. In
          *     one transaction it adds the membership, marks the invite used and writes a
-         *     `member.joined` audit entry. This is the only way into an account: no request
-         *     joins by itself, and there is no membership before this call. The invite link
-         *     carries the invite id, so the invite page accepts with the same id.
+         *     `member.joined` audit entry. Opening a link never joins the account.
+         *     Other memberships and their roles stay unchanged. Use the returned
+         *     `account_id` in `X-Meadow-Account` to work in the new account.
+         *     During rollout, a second join requires `people-multi-account-joins` on
+         *     the invited account. Otherwise Meadow returns 403 `feature_disabled`
+         *     and leaves the invitation open.
          *
          *     The session's email must be the invite's, and verified (`user.email_verified` on
-         *     `GET /v1/me`); an unverified email gets 403 `email_not_verified`. A person who
-         *     already belongs to an account gets 409 `already_member`: one account per person.
-         *     Both are answered before the invite is looked up, so neither says whether an
-         *     invite exists. An unknown, used, revoked or expired invite, one of a disabled
-         *     account, or one sent to another address gets the same 404 `invite_not_found`.
+         *     `GET /v1/me`). An unverified email gets 403 `email_not_verified`. A current
+         *     member of the invited account gets 409 `already_member` for their own
+         *     invitation. Unknown, withdrawn, expired or otherwise used invitations,
+         *     disabled accounts and other addresses get 404 `invite_not_found`.
          *
          *     People: any signed-in person, with or without an account. An API key gets 403
          *     `scope_missing`.
@@ -7473,6 +7954,9 @@ export interface paths {
          *     `verified_at` are left as they were. If the provider cannot be reached the call
          *     returns 502, and you can retry. A credential replaced while the check ran returns
          *     409: check again.
+         *
+         *     For `custom` with `xai_relay_token`, Meadow checks `GET /health` without credentials.
+         *     This leaves `verified_at` unset.
          *
          *     A Bedrock key stored as `api_key` is not checked with AWS: Meadow checks only its
          *     `region`, sets `verified_at` and returns 200. A 200 for it does not show that
@@ -7601,7 +8085,8 @@ export interface paths {
         /**
          * Check a named key again
          * @description Runs the check `POST /v1/provider-keys/{provider}/verify` runs, on one named
-         *     key. It does not try the models in `allowed_models`. A Bedrock key stored as
+         *     key. It does not try the models in `allowed_models`. A `custom` relay health
+         *     check leaves `verified_at` unset. A Bedrock key stored as
          *     `api_key` is not checked with AWS: the call checks only its `region`, sets
          *     `verified_at` and returns 200.
          *
@@ -7885,6 +8370,7 @@ export interface paths {
          *     account or project has `deepseek-peak-pricing` enabled, `deepseek` is omitted
          *     from `unpriced_providers` on that caller's response; unauthenticated requests
          *     and accounts with the flag off still see `deepseek` in `unpriced_providers`.
+         *     A session with an explicit `X-Meadow-Account` must select a valid membership.
          *     OpenRouter's model list is public in the same way and
          *     carries each model's prices as decimal strings
          *     (https://openrouter.ai/docs/api-reference/models/get-models).
@@ -7897,8 +8383,9 @@ export interface paths {
          *     `prices_as_of` gives, for each provider, the day every one of its entries was last
          *     compared with the provider's page. A provider whose date is more than
          *     `stale_after_days` days old, or that has entries and no date, is listed in
-         *     `stale_vendors`. Its prices may be out of date: check them on the provider's page
-         *     before you rely on them. The same 30-day rule fails Meadow's own price check.
+         *     `stale_providers` (and its deprecated alias `stale_vendors`). Its prices may be
+         *     out of date: check them on the provider's page before you rely on them. The same
+         *     30-day rule fails Meadow's own price check.
          */
         get: operations["getPricing"];
         put?: never;
@@ -8420,7 +8907,8 @@ export interface paths {
         post?: never;
         /**
          * Revoke a BYOC node immediately
-         * @description Atomically revokes the node, sets `revoked_at`, increments `epoch` on the node
+         * @description The enrolling user or an account owner can revoke a node in this project.
+         *     Atomically revokes the node, sets `revoked_at`, increments `epoch` on the node
          *     and its lease, and fences active claims so any subsequent agent call with the
          *     prior epoch fails closed.
          */
@@ -8563,19 +9051,21 @@ export interface webhooks {
          *     | `type` | When |
          *     | --- | --- |
          *     | `machine.creating` | The machine was accepted. |
-         *     | `machine.provider_failed` | One provider failed during create and Meadow is moving on. |
+         *     | `machine.provider_failed` | A provider failed during creation. `transient` is `true` if another provider remains and `false` otherwise. |
          *     | `machine.running` | The machine is ready for commands. |
          *     | `machine.paused` | The machine was paused. |
          *     | `machine.egress_cap_reached` | The machine sent its `max_egress_gb`. Its network is blocked, or it is being deleted: `network_usage.egress_cap.action` in the payload says which. |
          *     | `machine.resumed` | A paused machine runs again. |
          *     | `machine.terminated` | The machine ended: deleted, timed out, idle, or ended by the provider at its lifetime limit. |
-         *     | `machine.failed` | No provider could create it, or the provider lost it. |
+         *     | `machine.failed` | No provider could create it, or the provider lost it. `transient` is `false`. |
          *     | `machine.storage_expiring` | A persistent macOS machine's disk reaches `persistent_storage.storage_expires_at` in 3 days, and again in 1 day. |
          *     | `machine.storage_expired` | A persistent macOS machine's disk passed `storage_expires_at`: it can no longer start, or it is being deleted when `auto_delete_on_storage_expiry` is true. |
+         *     | `machine.expiring` | A timed running machine entered its expiring warning window (default 10 minutes before `expires_at`, configurable via `expiring_warning_seconds`). Sent at most once per deadline; stale alerts are suppressed after extension. |
          *
-         *     **Verify the signature.** Each delivery is signed twice: with the Standard
-         *     Webhooks headers, which existing libraries verify, and with Meadow's older
-         *     `X-Meadow-Signature` header, which stays for now. Check either one.
+         *     **Verify the signature.** Every delivery carries `X-Meadow-Signature`.
+         *     Project secrets also support Standard Webhooks. To get both signatures
+         *     with a machine secret, use `whsec_` followed by a base64-encoded key.
+         *     Check either signature. Project rotation only affects project secrets.
          *
          *     *Standard Webhooks* (https://www.standardwebhooks.com). Three headers:
          *     `webhook-id` is the event id, the same on every retry of one event.
@@ -8593,10 +9083,10 @@ export interface webhooks {
          *
          *     *Meadow's own header.* Each delivery also carries
          *     `X-Meadow-Signature: t=<unix seconds>,v1=<hex>`. `v1` is the HMAC-SHA256 of the
-         *     string `<t>.<raw body>`, keyed with the project's webhook secret (the whole
-         *     `whsec_...` string), in lower-case hex. `t` is the time of this delivery
-         *     attempt, so it changes on a retry. Reject a `t` more than 5 minutes from your
-         *     clock. Compare in constant time.
+         *     string `<t>.<raw body>`, keyed with the machine's `webhook_secret` when set or
+         *     the project's webhook secret (the whole `whsec_...` string), in lower-case hex.
+         *     `t` is the time of this delivery attempt, so it changes on a retry. Reject a `t`
+         *     more than 5 minutes from your clock. Compare in constant time.
          *
          *     For 24 hours after the secret is rotated, the header carries one more `v1` for
          *     each earlier secret that is still inside its 24 hours, newest first. Accept the
@@ -9741,6 +10231,11 @@ export interface components {
              */
             stale_after_days: number;
             /** @description Providers whose `prices_as_of` is older than `stale_after_days`, or that have entries and no date. Empty when every provider is current. */
+            stale_providers: string[];
+            /**
+             * @deprecated
+             * @description Deprecated alias for `stale_providers`. Providers whose `prices_as_of` is older than `stale_after_days`, or that have entries and no date. Empty when every provider is current.
+             */
             stale_vendors: string[];
             models: components["schemas"]["PricingModel"][];
             tools: components["schemas"]["PricingTool"][];
@@ -10262,7 +10757,8 @@ export interface components {
              * Format: date
              * @description The last day the provider's page says these rates apply, such as a
              *     launch price. From the next day (UTC) the provider is in
-             *     `stale_vendors`, and a machine create holds no rate for it, so a key
+             *     `stale_providers` (and its deprecated alias `stale_vendors`), and a
+             *     machine create holds no rate for it, so a key
              *     with a dollar limit or a project with a hard budget is refused with
              *     403 `key_spend_price_unknown`, as is an always-on create, until the
              *     row is read again.
@@ -10612,10 +11108,10 @@ export interface components {
         /**
          * @description The name of a provider. Model providers and machine providers share one list.
          *     Model providers: `anthropic`, `openai`, `google`, `xai`, `azure`, `bedrock`,
-         *     `vertex`, `openrouter`, `fireworks`, `deepseek`, `wafer`, `modalmodelapis`, `fal`, `mistral`, `munito`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `arcee`, `truefoundry`, `experientiallabs`, `dotwave`, `morse`, `tinfoil`, `replicate`, `morph`, `sail`, `openrelay`. Machine providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`, `lambda`, `beam`.
+         *     `vertex`, `openrouter`, `fireworks`, `deepseek`, `wafer`, `modalmodelapis`, `custom`, `fal`, `mistral`, `munito`, `luma`, `runanywhere`, `isoquant`, `openlake`, `meshapi`, `arcee`, `truefoundry`, `experientiallabs`, `dotwave`, `morse`, `tinfoil`, `replicate`, `morph`, `sail`, `openrelay`. Machine providers: `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`, `lambda`, `beam`.
          * @enum {string}
          */
-        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "modalmodelapis" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "blacksmith" | "hyperbrowser" | "boxesdev" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod" | "lambda" | "beam";
+        ProviderSlug: "anthropic" | "openai" | "google" | "xai" | "azure" | "bedrock" | "vertex" | "openrouter" | "fireworks" | "deepseek" | "modalmodelapis" | "custom" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay" | "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "blacksmith" | "hyperbrowser" | "boxesdev" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod" | "lambda" | "beam";
         /**
          * @description A model provider (`anthropic`), or one stored key of it written
          *     `provider:key` (`anthropic:batch`), where `key` is the key's name. A provider
@@ -10711,6 +11207,7 @@ export interface components {
              *     - `image_pull_failed`, `build_failed`: the provider could not pull or build
              *       the image (machines).
              *     - `provider_lost`: the provider lost the machine while it was starting.
+             *     - `max_per_provider`: skipped because the provider already reached `provider.max_per_provider` active machines in this project.
              *     - `conversion_refused`: a model call Meadow refused while converting it to
              *       this provider's format, with `outcome` `refused`. No provider was called
              *       for it, and `detail` names the field that could not be converted.
@@ -10718,7 +11215,7 @@ export interface components {
              * @example quota_exceeded
              * @enum {string}
              */
-            reason?: "served" | "no_capacity" | "quota_exceeded" | "rate_limited" | "timeout" | "auth_failed" | "provider_key_limited" | "invalid_request" | "refused" | "unsupported" | "no_provider_key" | "image_pull_failed" | "build_failed" | "provider_lost" | "conversion_refused" | "vendor_error";
+            reason?: "served" | "no_capacity" | "quota_exceeded" | "rate_limited" | "timeout" | "auth_failed" | "provider_key_limited" | "invalid_request" | "refused" | "unsupported" | "no_provider_key" | "image_pull_failed" | "build_failed" | "provider_lost" | "max_per_provider" | "conversion_refused" | "vendor_error";
             /**
              * @description Set on a machine create try that could not buy a machine because the key or
              *     a hard budget has no room for it: the 402 code the create's hold was refused
@@ -11051,6 +11548,9 @@ export interface components {
              *     (including opt-in cloud VM and GPU providers `aws`, `beam`, `boxd`,
              *     `digitalocean`, `gcp`, `lambda`, and `runpod`) that meets the request's
              *     capabilities, OS, isolation, GPU, region and resource requirements.
+             *     A provider that takes no new machines (`boxd` and `runpod` for now) is
+             *     left out with reason `unsupported` and requirement `provider`. A route
+             *     left with no provider returns 400 `no_eligible_provider`.
              *     When no `order` or `sort` is set, candidates sort by `price`. Leaving
              *     this out or setting it to `false` keeps the automatic route (`daytona`
              *     then `modal` for Linux CPU, plus configured managed GPU providers for
@@ -11091,6 +11591,52 @@ export interface components {
              * @enum {string}
              */
             sort?: "price" | "latency";
+            /**
+             * @description Rank eligible providers by a cost and speed policy instead of by `order`:
+             *
+             *     - `cheap`: lowest hourly list price first, with unknown prices last.
+             *     - `balanced`: combines hourly list price with recent observed create
+             *       latency and provider health so neither slow cheap providers nor costly
+             *       fast providers dominate.
+             *     - `fast`: healthy providers with the lowest observed median create
+             *       latency first, breaking ties by hourly list price.
+             *
+             *     An explicit `order` on the same level wins over `cost_tier`. A request
+             *     `cost_tier` wins over project `order` or `sort`.
+             * @enum {string}
+             */
+            cost_tier?: "cheap" | "balanced" | "fast";
+            /**
+             * @description Hard hourly list price cap in US dollars (positive decimal, as a JSON
+             *     number such as `0.50` or string such as `"0.50"`). Enforced through
+             *     fallback: any candidate whose list hourly price exceeds this cap is
+             *     excluded with reason `exceeds_max_usd_per_hour`, and any candidate
+             *     whose hourly price is unknown is excluded with reason `price_unknown`.
+             *     Returns 400 `no_eligible_provider` when no candidate qualifies.
+             */
+            max_usd_per_hour?: number | string;
+            /**
+             * @description After policy, capability, and cost filters run, prefer providers with
+             *     fewer creating and running machines in this project. For a batch,
+             *     each placement counts toward the next choice. With an explicit
+             *     `order`, Meadow uses that order to break ties.
+             *     Combining `spread: true` with a nonempty `order` and
+             *     `allow_fallbacks: false` returns 400 `parameter_invalid`. This rule
+             *     also applies when the request inherits settings from the project.
+             *     Use `only` to restrict the pool without specifying an order.
+             * @default false
+             */
+            spread?: boolean;
+            /**
+             * @description Limit creating, running, and paused machines per provider in this
+             *     project. Pausing a machine keeps its slot for resume. Meadow checks
+             *     the cap atomically at dispatch, including retries and concurrent
+             *     creates. With fallbacks enabled, Meadow skips full providers and
+             *     records `max_per_provider` in `attempts`. If every eligible provider
+             *     is full, Meadow returns 429 or queues the request when
+             *     `queue_timeout_seconds` is set.
+             */
+            max_per_provider?: number;
             /**
              * @description How long to wait on one provider before trying the next, in seconds. The
              *     provider machine is created with a lifetime that covers this wait, so a value
@@ -11176,7 +11722,7 @@ export interface components {
              *       var names to secret names; requires `provider-named-secrets` and
              *       `allowed_provider_secrets` on the `munito` key), and `hostname` (DNS label
              *       for `<hostname>.<network>.internal` inside private networks).
-             *     - `blacksmith` takes `workload` (lowercase workload label for usage reporting, default `meadow`), `tenant` (optional customer or team identifier), `idle_timeout_seconds` (60 to 604800 seconds before automatic pause), `idle_delete_timeout_seconds` (3600 to 2592000 seconds to delete once paused or failed), and `labels` (string labels attached to the machine).
+             *     - `blacksmith` takes `workload` (lowercase workload label for usage reporting, default `meadow`), `tenant` (optional customer or team identifier), `idle_timeout_seconds` (60 to 90000 seconds before automatic pause; Blacksmith pauses a machine after 25 hours of running either way), `idle_delete_timeout_seconds` (3600 to 2592000 seconds to delete once paused or failed), and `labels` (string labels attached to the machine).
              *     - `hyperbrowser`:
              *       - `runtime`: `"firecracker"` (default Linux microVM) or `"macos"` (Apple silicon macOS beta, behind `sandbox-macos-hyperbrowser`).
              *       - `region`: `"us"`, `"us-central"`, `"us-west"`, `"us-east"`, `"asia-south"` or `"europe-west"` (macOS uses `"us"` only).
@@ -11258,8 +11804,10 @@ export interface components {
              *       (optional explicit RunPod Secure Cloud CPU flavor ID such as `cpu3c` or
              *       `cpu3g`), `min_vram_gb` (optional minimum per-GPU VRAM in GiB), and
              *       `data_center_id` (optional Secure Cloud datacenter ID such as `us-tx-3` or
-             *       `eu-ro-1`). Pods always launch on RunPod Secure Cloud (`cloudType: "SECURE"`)
-             *       with ephemeral container and pod volume storage deleted on teardown.
+             *       `eu-ro-1`). New Runpod machines are suspended while Meadow qualifies the
+             *       Runpod v2 API, so these options take effect only when placement reopens.
+             *       Pods launch on RunPod Secure Cloud (`cloud: "SECURE"`) with one ephemeral
+             *       container disk, deleted on teardown.
              *     - `lambda`: optional `region` and `instance_type` strings restrict selection to a Lambda Cloud region and instance type. The type must match the requested GPU and count.
              *     - `beam`: `pool`, the name of a Beam compute pool in the token's workspace
              *       (1 to 63 letters, digits, dots, hyphens or underscores, starting with a
@@ -11472,11 +12020,13 @@ export interface components {
              */
             volumes?: components["schemas"]["VolumeMount"][];
             /**
-             * @description The size of every fork, in place of the source's (Boat only). A field left
-             *     out keeps the source's value. The forks hold the new size's list rate, as a
-             *     create does. A Boat type with a smaller disk than the source's returns 400
-             *     `unsupported`, as does any other provider. Behind the `sandbox-resize`
-             *     feature flag.
+             * @description The size of every fork, in place of the source's. Only Boat and Agent 37
+             *     forks take it. A fork on any other provider returns 400 `unsupported`. A
+             *     field left out keeps the source's value. The forks hold the new size's list
+             *     rate, as a create does. A `disk_mb` smaller than the source's returns 400
+             *     `unsupported`, and so does a Boat type with a smaller disk than the source's.
+             *     Behind the `sandbox-resize` feature flag and the provider's own fork flag
+             *     (`sandbox-fork-boat` or `sandbox-fork-agent37`).
              */
             resources?: components["schemas"]["ResourcesChange"];
             /**
@@ -11856,7 +12406,7 @@ export interface components {
          *       "error": null,
          *       "machine_ended": false,
          *       "created_at": "2026-01-01T00:50:00Z",
-         *       "expires_at": "2026-01-01T01:17:00Z"
+         *       "expires_at": "2026-01-01T01:19:00Z"
          *     }
          */
         Snapshot: {
@@ -12181,6 +12731,14 @@ export interface components {
             gpus: string[];
             /** @description The longest `timeout_seconds` it takes. Null means no limit. */
             max_timeout_seconds: number | null;
+            /** @description Maximum vCPU supported on this configuration, when enforced by the provider adapter. Omitted when unknown or plan-dependent. */
+            max_cpu?: number;
+            /** @description Maximum memory in MiB supported on this configuration, when enforced by the provider adapter. Omitted when unknown or plan-dependent. */
+            max_memory_mb?: number;
+            /** @description Maximum disk in MiB on the largest shape for this configuration. Smaller shapes may have lower limits. Omitted when unknown or plan-dependent. */
+            max_disk_mb?: number;
+            /** @description True when the caller can publish a declared port on this configuration using `POST /v1/machines/{machine_id}/ports/{port}`. False when public ports are disabled for the caller. */
+            supports_public_ports?: boolean;
             /**
              * @description Set when each create on this configuration buys a whole machine for this many
              *     seconds, charged in full even when the machine ends early: 86400 for Daytona
@@ -12878,16 +13436,29 @@ export interface components {
             template: string;
             tags: string[];
         };
-        /** @description Exactly one of `dockerfile` (build) and `builds` (register) is required. */
+        /** @description Exactly one of `dockerfile` (build), `preset` (worker recipe), and `builds` (register) is required. */
         ImageCreate: {
             /** @description A label for people. Not part of the image identity. Must not be empty when sent. */
             name?: string;
             /**
-             * @description The Dockerfile text, at most 512 KiB. Not a path.
+             * @description The Dockerfile text, at most 512 KiB. Not a path. Cannot be combined with `preset` or `builds`.
              * @example FROM python:3.12-slim
              *     RUN pip install --no-cache-dir httpx==0.27.2
              */
             dockerfile?: string;
+            /**
+             * @description Both names select the same Ubuntu 24.04 build recipe for Linux on amd64.
+             *     Omit `dockerfile`, `build_context_id`, and `builds`.
+             * @enum {string}
+             */
+            preset?: "worker" | "worker-ubuntu-24.04";
+            /** @description Agent installation is unavailable. Omit this field with `builds`. */
+            with_agents?: string[];
+            /**
+             * @description Install Docker without starting the daemon. Use a worker preset or one
+             *     `FROM ubuntu:24.04` stage with a literal user. Omit this field with `builds`.
+             */
+            with_docker?: boolean;
             /** @description Local files for the build, from `POST /v1/build-contexts`. Without it, `COPY` of local files fails. */
             build_context_id?: string;
             registry_auth?: components["schemas"]["RegistryAuth"];
@@ -13154,7 +13725,7 @@ export interface components {
             resources?: components["schemas"]["Resources"];
             /**
              * @description Environment variables for every command in the machine. Keys must not be empty. Values are never returned by the API.
-             *     Unless `model_access` is sent, Meadow does not set `MEADOW_BASE_URL` or `MEADOW_API_KEY` in a machine. When `model_access` is sent, setting any of its eight injected SDK variables in `env` returns 400.
+             *     Unless `model_access` is sent, Meadow does not set `MEADOW_BASE_URL` or `MEADOW_API_KEY` in a machine. When `model_access` is sent, setting any of its injected variables in `env` returns 400.
              */
             env?: {
                 [key: string]: string;
@@ -13220,6 +13791,25 @@ export interface components {
              *     flag.
              */
             auto_extend_on_prompt?: boolean;
+            /**
+             * @description In the last 10 minutes, Meadow can add up to 30 minutes for a running
+             *     background command or activity in the past 10 minutes. Commands, file
+             *     transfers, and desktop input count. The creating key must still be valid
+             *     and allow the provider and the `machines` scope. Meadow reserves the
+             *     extra cost first. The total cannot exceed 86400 seconds or a lower
+             *     provider or environment cap. Machines with `always_on` and providers
+             *     without `extend_lifetime` return 400. Keys minted into a machine return
+             *     403. Requires the `sandbox-extend-lifetime` feature flag.
+             */
+            auto_extend_while_active?: boolean;
+            /**
+             * @description Lead time in seconds before `expires_at` when Meadow emits the Preview
+             *     `machine.expiring` webhook (from 60 to 1800). Defaults to 600 (10 minutes)
+             *     when omitted. Never fires on `always_on` machines or machines whose total
+             *     lifetime is shorter than or equal to the warning window. Refused with 400 on
+             *     `always_on` machines.
+             */
+            expiring_warning_seconds?: number;
             /**
              * @description Terminate after this many seconds with no API call for the machine and no
              *     background command running. At least 1. Left out, the machine never ends for
@@ -13434,10 +14024,16 @@ export interface components {
                  * @description Only these IPv4 ranges may connect to the machine's ports, such as
                  *     `["203.0.113.0/24"]`. At most 20 entries. An empty list returns 400; send
                  *     `["0.0.0.0/0"]` to allow every address. Modal enforces it on the port links
-                 *     `POST /v1/machines/{machine_id}/ports/{port}` returns. Boat enforces it on
-                 *     its host, and Meadow waits for Boat to report it enforced before the
-                 *     machine is served; Boat takes it only while `sandbox-network-rules-v2` is
-                 *     on for the account. A create with it
+                 *     `POST /v1/machines/{machine_id}/ports/{port}` returns. Boat applies it to
+                 *     direct connections and to its HTTPS port links, new WebSocket handshakes
+                 *     included. Boat takes public IPv4 ranges only: a private or reserved range,
+                 *     such as `203.0.113.0/24`, or `0.0.0.0/0` leaves Boat out with reason
+                 *     `unsupported`. Meadow serves a Boat machine, gives out a port link and
+                 *     publishes a port only while Boat shows the list in effect on both paths, at
+                 *     create, fork and resume. A Boat machine with it has no desktop. Boat takes it
+                 *     only while `sandbox-network-rules-v2` is on for the account. On Boat, a
+                 *     `PATCH` that Boat saved and has not confirmed returns 502, and the machine
+                 *     shows the new rules. A create with it
                  *     leaves out every other provider with reason `missing_capability`. Modal
                  *     refuses it with `ssh` (Modal's SSH tunnel is not covered) and with
                  *     `block_all` unless the account has live network rules. `PATCH
@@ -13457,6 +14053,24 @@ export interface components {
              * @description Where to send this machine's status events. Must be `https`, and its host must resolve now, only to public addresses. Left out, the project's `webhook_url` is used.
              */
             webhook_url?: string;
+            /**
+             * @description Choose which events go to this machine's `webhook_url`. The URL is required.
+             *     Omit this field or pass an empty list to receive all machine events.
+             *     Use full names like `machine.running` or short names like `running`.
+             *     Legacy `sandbox.*` aliases also work. Use `provider_lost` to match
+             *     `machine.failed` only when the provider lost the machine.
+             *     Unknown names return 400 `parameter_invalid`.
+             */
+            webhook_events?: string[];
+            /**
+             * @description Optional per-machine HMAC-SHA256 signing secret (16 to 256 characters) for
+             *     deliveries to this machine's `webhook_url`. Requires `webhook_url`. Stored
+             *     encrypted at rest and never returned in responses or logs. When set,
+             *     deliveries for this machine are signed with this secret in
+             *     `X-Meadow-Signature` (and in `webhook-signature` when it starts with
+             *     `whsec_` followed by base64) instead of the project's webhook secret.
+             */
+            webhook_secret?: string;
             /**
              * @description The GPUs to attach. A string such as `H100` means one GPU of that type. An
              *     object is the same as `resources.gpu`, except that its `type` may also be one
@@ -13715,6 +14329,15 @@ export interface components {
              *     Daytona, `pause` also makes Daytona keep the machine when it stops, which
              *     Daytona allows only at create: a machine created without it cannot pause.
              *
+             *     `docker` with no `image`, `image_id`, or `snapshot_id` uses a Docker-ready
+             *     default image with `dockerd` running before `status` reaches `running`.
+             *     Daytona starts `docker:28.3.3-dind` and boots `dockerd` automatically. Blaxel
+             *     starts `blaxel/docker-in-sandbox:latest`. Boat and InstaBox Firecracker run
+             *     `dockerd` in their default images. Other providers are skipped on no-image
+             *     `docker` creates unless you pass `image`, `image_id`, or `snapshot_id`.
+             *     Combining `docker` and `desktop` with no image keeps only providers whose
+             *     default image has both, such as InstaBox Firecracker.
+             *
              *     `ssh` also turns SSH on, as `ssh: true` does. `ports` only filters: list the
              *     ports in `ports` as before. `volumes` filters providers now, and the routes that use it are not
              *     available yet (see Known limits). `desktop` routes the create to Daytona (Linux
@@ -13761,6 +14384,9 @@ export interface components {
              *     get a longer `timeout_seconds` later with `PATCH /v1/machines/{machine_id}`.
              *     Where the `sandbox-extend-lifetime` feature is off, asking for it returns
              *     403 `feature_disabled`.
+             *
+             *     No configuration currently lists `public_ports`. Requesting it
+             *     returns 400 `no_eligible_provider`. Use `ports` for private links.
              */
             capabilities?: string[];
         };
@@ -13839,22 +14465,45 @@ export interface components {
              * @example 0.008
              */
             egress_cost?: number | null;
+            /**
+             * @description Estimated US dollars per hour for a creating, running, or paused machine.
+             *     Meadow uses list prices from `GET /v1/pricing` for the provider, region,
+             *     size, and state. The estimate excludes provider options such as spot pricing.
+             *     It stays separate from the cost the provider reports.
+             *     Null for reserved, queued, or ended machines and when Meadow lacks a
+             *     serving provider or a current price.
+             * @example 0.1400
+             */
+            estimated_hourly_rate?: string | null;
+            /**
+             * @description `list_price` means Meadow used `GET /v1/pricing`. This includes estimates
+             *     that assume a default disk size when Daytona omits it. The source is
+             *     null when `estimated_hourly_rate` is null.
+             * @example list_price
+             * @enum {string|null}
+             */
+            estimated_rate_source?: "list_price" | null;
         };
         /**
          * @description Mint a machine-bound Meadow API key scoped strictly to `models` and inject standard
          *     SDK environment variables into the machine (`MEADOW_API_KEY`, `MEADOW_BASE_URL`,
          *     `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`,
-         *     `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`). Pass `{}` to inherit the calling
-         *     key's bounds without extra limits. The caller needs both `machines` and `models`
-         *     scopes. Raw provider keys never enter the machine, the minted key is revoked when
-         *     the machine ends, and snapshots, forks and persistent copies of the machine are
-         *     refused.
+         *     `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`). When combined with `agent` or
+         *     `agents`, Meadow still injects `MEADOW_API_KEY`, `MEADOW_BASE_URL` and every
+         *     non-conflicting SDK alias, omits default SDK aliases that conflict with the
+         *     requested agents (`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` for `claude-code`;
+         *     `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL` for `antigravity`), and writes each
+         *     agent's mode 0600 sign-in file separately. Pass `{}` to inherit the calling key's
+         *     bounds without extra limits. The caller needs both `machines` and `models` scopes.
+         *     Raw provider keys never enter the machine, the minted key is revoked when the
+         *     machine ends, and snapshots, forks and persistent copies of the machine are refused.
          *
-         *     Returns 400 if any of the eight injected variables is also set in `env` or
-         *     `machine_secrets`, if `agent` or `agents` is set, if `proxy_traffic_via_sidecar`
-         *     is set, or if `network` blocks Meadow's configured public host. Off by default
-         *     behind the feature `machine-model-access` (`features` on `GET /v1/key`): sending
-         *     it while the feature is off returns 403 `feature_disabled`.
+         *     Returns 400 if any injected variable is also set in `env` or `machine_secrets`, if
+         *     `env` sets a variable that conflicts with a requested agent, if `sidecars` or
+         *     `proxy_traffic_via_sidecar` is set, or if `network` blocks Meadow's configured
+         *     public host. Off by default behind the feature `machine-model-access` (`features`
+         *     on `GET /v1/key`): sending it while the feature is off returns 403
+         *     `feature_disabled`.
          */
         MachineModelAccess: {
             /**
@@ -13877,7 +14526,7 @@ export interface components {
              *     key's `allowed_providers`. Must be within the calling key's bounds. An empty
              *     list returns 400.
              */
-            allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "modalmodelapis" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[];
+            allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "modalmodelapis" | "custom" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[];
             /**
              * @description Enable zero data retention (ZDR) on the minted key. Left out, inherits ZDR
              *     from the calling key and project. Cannot be set to `false` when the calling
@@ -13929,6 +14578,8 @@ export interface components {
              * @enum {string|null}
              */
             failure_reason?: null | "all_providers_failed" | "image_pull_failed" | "build_failed" | "timeout" | "provider_lost" | "queue_timeout" | "queue_admission_refused" | "internal";
+            /** @description Human-readable per-provider summary of failed attempts when `status` is `failed`. Omitted otherwise. */
+            failure_summary?: string;
             /** @description The provider hosting the machine. Null until one accepts it. */
             provider?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod" | "lambda" | "beam") | null;
             /** @description The provider's own id, for finding the machine in their dashboard. */
@@ -13974,6 +14625,13 @@ export interface components {
              *     none are attached. Never contains a credential secret.
              */
             agents?: components["schemas"]["MachineAgentSignIn"][];
+            /**
+             * @description The owner-only sign-in assignments of a `private_owner_only` machine, with
+             *     their generation and next report sequence. Present only on
+             *     `GET /v1/machines/{machine_id}` and the attach response, and only for the
+             *     machine's owner.
+             */
+            agent_sign_in_pools?: components["schemas"]["MachineAgentSignInPool"][];
             /**
              * @description The outbound network rules in force: the rules given at create, or the rules
              *     of the last `PATCH /v1/machines/{machine_id}`. All three fields are always
@@ -14056,12 +14714,18 @@ export interface components {
             machine_secrets?: string[];
             /** @description The id of the Meadow API key minted for this machine when `model_access` was requested and assigned to the winning attempt. Left out before assignment and when `model_access` was not requested. Never contains the key secret. */
             readonly model_access_key_id?: string;
+            /** @description True when this machine was created with a per-machine `webhook_secret`. The secret itself is never returned. Left out otherwise. */
+            readonly webhook_signed?: boolean;
             /** @description The project machine environment preset id applied at create, if any. Null otherwise. */
             environment_id?: string | null;
             /** @description True when the machine permanently withholds owner env vars, secret files, GitHub access, agent sign-ins, and repo setup scripts. */
             no_env?: boolean;
             /** @description True when active prompt turns may automatically extend this machine's finite lifetime within spend and TTL caps. */
             auto_extend_on_prompt?: boolean;
+            /** @description True when recent control-plane activity may automatically extend this machine's finite lifetime within spend and TTL caps. */
+            auto_extend_while_active?: boolean;
+            /** @description Configured lead time in seconds before `expires_at` for the Preview `machine.expiring` webhook (60 to 1800), or null when using the 600 second default. */
+            expiring_warning_seconds?: number | null;
             /** @description True when access to this machine is restricted exclusively to `owner_user_id` and copies (snapshots and forks) are permanently blocked. */
             private_owner_only?: boolean;
             /** @description The owning user ID for a private owner-only machine. Null when not owner-bound. */
@@ -14214,6 +14878,11 @@ export interface components {
              * @enum {string}
              */
             sort?: "price" | "latency";
+            /**
+             * @description The `cost_tier` that ordered the route. Left out when no cost tier applied.
+             * @enum {string}
+             */
+            cost_tier?: "cheap" | "balanced" | "fast";
             /** @description True when the order came from `provider.order` or the project's `routing.machines.order`. Such a route is tried as written unless its first provider is open on a hard signal. */
             order_configured: boolean;
             allow_fallbacks: boolean;
@@ -14316,12 +14985,12 @@ export interface components {
             /** @enum {string} */
             provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod" | "lambda" | "beam";
             /**
-             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `allow_reserved_lease: true` or `reservation.accept_minimum_charge: true`, or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `gpu` when no configuration offers a requested GPU alongside the rest of the request; `timeout_seconds` when no configuration allows the requested `timeout_seconds` alongside the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key; `private_network_on_other_provider` when `private_network_id` names a network on another provider or key, or the provider has no private networks; `region` when the configuration does not list `region`, cannot place this create there, or a `provider.options` entry names another region.
+             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `allow_reserved_lease: true` or `reservation.accept_minimum_charge: true`, or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `gpu` when no configuration offers a requested GPU alongside the rest of the request; `timeout_seconds` when no configuration allows the requested `timeout_seconds` alongside the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key; `private_network_on_other_provider` when `private_network_id` names a network on another provider or key, or the provider has no private networks; `region` when the configuration does not list `region`, cannot place this create there, or a `provider.options` entry names another region; `exceeds_max_usd_per_hour` when the candidate hourly list price exceeds `provider.max_usd_per_hour`; `price_unknown` when the candidate hourly price is unknown under `provider.max_usd_per_hour`; `max_per_provider` when the provider already has `provider.max_per_provider` active machines in this project.
              * @example no_provider_key
              */
             reason: string;
             /**
-             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `private_network_id`, `provider.ignore`, `os`, `isolation`, `gpu`, `timeout_seconds`, `region`, `reservation.accept_minimum_charge` or `count`. Null with `no_provider_key` and `unsupported`.
+             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `private_network_id`, `provider.ignore`, `provider.max_usd_per_hour`, `provider.max_per_provider`, `os`, `isolation`, `gpu`, `timeout_seconds`, `region`, `reservation.accept_minimum_charge` or `count`. Null with `no_provider_key` and `unsupported`.
              * @example docker
              */
             requirement?: string | null;
@@ -14504,7 +15173,7 @@ export interface components {
              */
             ttl_seconds?: number;
         };
-        /** @description Send exactly one of `network`, `timeout_seconds`, `idle_timeout_seconds`, `labels`, `env`, `resources`, or `provider_secrets`. */
+        /** @description Send exactly one of `network`, `timeout_seconds`, `extend_by_seconds`, `idle_timeout_seconds`, `labels`, `env`, `resources`, or `provider_secrets`. */
         MachineUpdate: {
             /**
              * @description The machine's new idle timeout in seconds. Send `null` to turn the idle
@@ -14527,6 +15196,14 @@ export interface components {
              *     only grow. Needs the `extend_lifetime` capability.
              */
             timeout_seconds?: number;
+            /**
+             * @description Add this many seconds to the current lifetime. Each successful retry
+             *     adds the time again. To retry safely, use `timeout_seconds` alone
+             *     with a fixed total from `started_at`. You cannot send both fields.
+             *     The total cannot exceed 86400 seconds or a lower provider cap.
+             *     Needs the `extend_lifetime` capability.
+             */
+            extend_by_seconds?: number;
             /**
              * @description Replaces the caller's labels on a running machine at both Meadow and
              *     the provider. Send `{}` to clear caller labels. Guarded by the
@@ -14989,7 +15666,12 @@ export interface components {
         PortPublishRequest: {
             /** @description Must be true. For a private link, use `GET` on the same path. */
             public: boolean;
-            /** @description End the public access after this many seconds. A provider that cannot end it on time returns 400 `unsupported`. */
+            /**
+             * @description Set `machine` to match a finite machine's remaining lifetime, from 60 to 86400 seconds. Daytona and always-on machines refuse this mode. Cannot be combined with `ttl_seconds`.
+             * @enum {string}
+             */
+            ttl?: "machine";
+            /** @description End the public access after this many seconds (clamped to the machine's remaining lifetime on finite machines). Cannot be combined with `ttl`. A provider that cannot end it early returns 400 `unsupported`. */
             ttl_seconds?: number;
             /** @description Browser origins, such as `https://app.example.com`, allowed to read responses across origins. No path and no wildcard. A provider that cannot set them returns 400 `unsupported`. */
             cors_origins?: string[];
@@ -15473,13 +16155,26 @@ export interface components {
              * @description What happened. See the `machineEvent` webhook.
              * @enum {string}
              */
-            type: "machine.creating" | "machine.provider_failed" | "machine.running" | "machine.paused" | "machine.resumed" | "machine.terminated" | "machine.failed" | "machine.egress_cap_reached" | "machine.storage_expiring" | "machine.storage_expired";
+            type: "machine.creating" | "machine.provider_failed" | "machine.running" | "machine.paused" | "machine.resumed" | "machine.terminated" | "machine.failed" | "machine.egress_cap_reached" | "machine.storage_expiring" | "machine.storage_expired" | "machine.expiring";
             /**
              * Format: date-time
              * @description When the event happened.
              */
             created_at: string;
+            /**
+             * @description True on a `machine.provider_failed` event while fallback providers remain
+             *     during `creating`. False on terminal `machine.failed` events and on a
+             *     `machine.provider_failed` event when no fallback providers remain. Left out
+             *     on other events.
+             */
+            transient?: boolean;
             machine: components["schemas"]["Machine"];
+            /** @description Per-provider attempt outcomes for `machine.failed` and `machine.provider_failed` events, mirroring `machine.attempts`. Omitted on other events. */
+            attempts?: components["schemas"]["Attempt"][];
+            /** @description Why the machine failed on `machine.failed` events, mirroring `machine.failure_reason`. Omitted on other events. */
+            failure_reason?: string;
+            /** @description Human-readable per-provider failure summary on `machine.failed` events, mirroring `machine.failure_summary`. Omitted on other events. */
+            failure_summary?: string;
         };
         ProjectWrite: {
             /** @description A name for people. Required on create. Must not be empty, and at most 128 characters after trimming. It need not be unique. */
@@ -16045,16 +16740,17 @@ export interface components {
              *     | `agent_credential.created` | An agent sign-in was stored in the project in `project_id`. `resource_id` is the agent for `codex`, and agent:name for a named sign-in, such as `claude-code:experts`. Never the sign-in. |
              *     | `agent_credential.replaced` | A project's agent sign-in was replaced. |
              *     | `agent_credential.deleted` | A project's agent sign-in was deleted. |
+             *     | `agent_credential.verified` | A stored agent sign-in was verified with `POST /v1/agent-credentials/{id}/verify`. `details.values` holds `status` and `id`, never the sign-in. |
              *     | `budget.updated` | A budget was set or replaced. |
              *     | `budget.deleted` | A budget was removed. |
-             *     | `invite.created` | An owner invited an address. `details` holds `role`. |
+             *     | `invite.created` | An owner invited an address. `details` holds `role`. Invite events use the same SHA-256 digest as the resource ID. |
              *     | `invite.revoked` | An owner revoked an open invite. |
              *     | `invite.resent` | An owner asked Meadow to email an open invite again. |
              *     | `member.updated` | A person's role changed. `details` holds the new `role` and the `previous_role`. |
              *     | `member.removed` | A person was removed, or left. |
-             *     | `access.approved` | Meadow's operators approved beta access for the account's first owner: the account was created, or its expired owner invite was renewed. `actor.type` is `system`. `details` holds `email`, `invite_id`, `invite_expires_at` and `renewed`. |
+             *     | `access.approved` | Meadow's operators approved beta access for the account's first owner: the account was created, or its expired owner invite was renewed. `actor.type` is `system`. `details` holds `email`, `invite_id` (the invite digest), `invite_expires_at` and `renewed`. |
              *     | `access.revoked` | Meadow's operators revoked a person's beta access: their open invite to this account was revoked, their membership removed, or both. `actor.type` is `system`. `details` holds `email`, `invite_revoked` and `membership_removed`. |
-             *     | `member.joined` | A person accepted an invite. The resource is the invite id, the actor is the person's session, and `details` holds `role`. |
+             *     | `member.joined` | A person accepted an invite. The resource is the invite digest, the actor is the person's session, and `details` holds `role`. |
              *     | `machine.stopped_at_limit` | Meadow deleted a running machine because a key with `limit_action` `stop_machines` (or `pause_machines` falling back to stop) spent its `limit`. |
              *     | `machine.paused_at_limit` | Meadow paused a running machine with a bounded auto-delete deadline (`paused_delete_at`) because a key with `limit_action` `pause_machines` spent its `limit`. |
              *     | `model_call.hold_exceeded` | A model call under a dollar `limit` or a budget with `hard_limit` cost more than Meadow held for it. The whole cost was charged, so the key or budget may now refuse calls. `actor.type` is `system`, the resource is the key, and `details.values` holds `provider`, `model`, `route`, `server_tools`, `tool_hold`, `held_usd`, `cost_usd` and `excess_usd`. With `tool_hold` `estimated` the hold was an estimate the key's owner chose. |
@@ -16079,6 +16775,9 @@ export interface components {
              *     | `machine.sidecar_exec` | A command ran in a sidecar. `details.values` holds the `sidecar` name and the `exit_code`, never the command or its output. |
              *     | `machine.sidecar_terminated` | A sidecar was terminated. `details.values` holds the `sidecar` name and whether it was the `relay`. |
              *     | `machine.agent_sign_in_attached` | A stored coding agent sign-in was attached to a running machine with `POST /v1/machines/{machine_id}/agent-sign-ins`. The resource is the machine, and `details.values` holds `agent`, `sign_in` and `replaced`. Never the sign-in. |
+             *     | `machine.agent_sign_in_detached` | A coding agent sign-in was detached from a running machine with `DELETE /v1/machines/{machine_id}/agent-sign-ins/{agent}`. The resource is the machine, and `details.values` holds `agent` and `sign_in`. Never the sign-in. |
+             *     | `machine.agent_sign_in_switched` | The active `claude-code` sign-in of a private machine changed, or the machine was signed out, with `POST /v1/machines/{machine_id}/agent-sign-in/rotate` or a pool attach. The resource is the machine, and `details.values` holds `agent`, `sign_in` (or `signed_out`), `generation`, `pooled` and `members`. Never the sign-in. |
+             *     | `machine.agent_sign_in_reported` | The owner reported a confirmed rate limit of a private machine's active sign-in. The resource is the machine, and `details.values` holds `agent`, `sign_in`, `generation`, `report_seq`, `review_hold` and `retry_at`. |
              * @example api_key.updated
              */
             type: string;
@@ -16225,7 +16924,7 @@ export interface components {
              *       "bedrock"
              *     ]
              */
-            allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "modalmodelapis" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[];
+            allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "modalmodelapis" | "custom" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[];
             /**
              * @description The machine providers the key may create machines and build images on.
              *     Left out, any. An empty list returns 400. Absent from responses when not
@@ -16239,12 +16938,48 @@ export interface components {
              *     A key minted by a key with `allowed_machine_providers` must name providers
              *     from the minting key's list. A key is also held by the list of every key
              *     above it. A key made for a machine with `model_access` or `machine_access`
-             *     gets the creating key's three lists.
+             *     gets the creating key's lists.
              * @example [
              *       "modal"
              *     ]
              */
             allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod" | "lambda" | "beam")[];
+            /**
+             * @description The GPU types the key may request on GPU machines, normalized to canonical
+             *     upper case names such as `H100` or `A100-80GB`. Left out, any GPU type is
+             *     allowed. An empty list returns 400. CPU-only machines are unaffected.
+             *     Requesting a GPU type outside the list returns 403 `key_gpu_not_allowed`
+             *     before any provider is called.
+             *
+             *     A key minted by a key with `allowed_gpus` must name a subset of the
+             *     minting key's list. A key is also held by the `allowed_gpus` list of every
+             *     key above it.
+             * @example [
+             *       "H100"
+             *     ]
+             */
+            allowed_gpus?: string[];
+            /**
+             * Format: double
+             * @description The most GPU-hours the key and keys minted from it may use in one period
+             *     (`limit_reset` applies when set, or lifetime when null). Null or left out
+             *     means no GPU-hour cap. Stored internally as exact integer GPU-seconds
+             *     (`gpu_count * duration_seconds`).
+             *
+             *     Before a GPU machine is created, extended, resumed or renewed for an
+             *     always-on window, Meadow atomically reserves GPU-seconds against this key
+             *     and every ancestor key. Requests that do not fit return 402
+             *     `key_gpu_limit_exceeded` before any provider is called. CPU-only machines
+             *     consume zero GPU-hours. Failed creates release 100% of held GPU-seconds,
+             *     and ended machines settle actual elapsed GPU-seconds through confirmed
+             *     cleanup.
+             *
+             *     A minted key does not need its own `max_gpu_hours`: it still counts
+             *     against every ancestor key's cap. When set, it cannot be higher than the
+             *     lowest `max_gpu_hours` of the keys above it (403 `key_grant_exceeds_parent`).
+             * @example 1
+             */
+            max_gpu_hours?: number | null;
             /**
              * Format: date-time
              * @description When the key stops working. Must be in the future. Null or left out means it does not expire.
@@ -16646,9 +17381,16 @@ export interface components {
              */
             allowed_models?: string[] | null;
             /** @description The new list of model providers, with the rules of `allowed_models` here. Null removes the list. */
-            allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "modalmodelapis" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[] | null;
+            allowed_providers?: ("anthropic" | "openai" | "google" | "xai" | "openrouter" | "azure" | "bedrock" | "vertex" | "fireworks" | "deepseek" | "modalmodelapis" | "custom" | "wafer" | "fal" | "mistral" | "munito" | "luma" | "runanywhere" | "isoquant" | "openlake" | "meshapi" | "arcee" | "truefoundry" | "experientiallabs" | "dotwave" | "morse" | "tinfoil" | "replicate" | "morph" | "sail" | "openrelay")[] | null;
             /** @description The new list of machine providers, with the rules of `allowed_models` here. Null removes the list. */
             allowed_machine_providers?: ("daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod" | "lambda" | "beam")[] | null;
+            /** @description The new list of allowed GPU types, normalized to canonical names such as `H100` or `A100-80GB`. Null removes the list when no ancestor key sets `allowed_gpus`. An empty list returns 400. A key can only narrow within the lists of the keys above it and the calling key. */
+            allowed_gpus?: string[] | null;
+            /**
+             * Format: double
+             * @description The new GPU-hour cap, written as on `POST /v1/keys`. Null removes it unless the calling key is changing itself while held to a cap. It cannot be higher than the lowest `max_gpu_hours` of the keys above this key (403 `key_grant_exceeds_parent`).
+             */
+            max_gpu_hours?: number | null;
         };
         Key: components["schemas"]["KeyCreate"] & {
             /** @description The key id (`key_...`). Use it to read, update or revoke the key. It is not the secret. */
@@ -16658,6 +17400,10 @@ export interface components {
              *     target it as `account_id`, and the key's `project_id` as `project_id`.
              */
             account_id?: string;
+            /** @description Only on `GET /v1/key` for the machines scope. Whether the current project permits public ports. The public ports feature must also be on. */
+            project_allow_public_ports?: boolean;
+            /** @description Only on `GET /v1/key` for the machines scope. When true, inherit project routing and omit provider overrides. */
+            project_routing_locked?: boolean;
             /**
              * @description Only on `GET /v1/key`: every feature flag and whether it is on for this
              *     key's account and project, keyed by flag key, such as `sandboxes-create`
@@ -16820,6 +17566,22 @@ export interface components {
              */
             machine_limit_available?: number | null;
             /**
+             * Format: double
+             * @description Settled GPU-hours charged to this key in its current period, including
+             *     keys minted from it. Null when neither this key nor an ancestor key has
+             *     `max_gpu_hours`.
+             * @example 0.2
+             */
+            gpu_hours_used?: number | null;
+            /**
+             * Format: double
+             * @description GPU-hours currently held by open GPU machine holds against this key,
+             *     including keys minted from it. Null when neither this key nor an
+             *     ancestor key has `max_gpu_hours`.
+             * @example 1
+             */
+            gpu_hours_held?: number | null;
+            /**
              * @description `max_requests` minus `requests_used`, never below 0. Null when the key has
              *     no `max_requests`. It does not look at the keys above this one, whose own
              *     limits can stop a call first.
@@ -16889,9 +17651,8 @@ export interface components {
             /** @enum {string} */
             object: "me";
             /**
-             * @description The id of the account this request acted in (`acc_...`): the person's account, or
-             *     the one `x-meadow-account` names. Null for a person in no account. Feature flags
-             *     target it as `account_id`.
+             * @description The account selected with `X-Meadow-Account` or the sole enabled membership.
+             *     Null when no account is selected. Feature flags target this account.
              */
             account_id: string | null;
             user: {
@@ -16902,9 +17663,9 @@ export interface components {
                 /** @description True when the session token says the sign-in provider verified the email. Invites match only a verified email. */
                 email_verified: boolean;
             };
-            /** @description The accounts the person belongs to. One at launch. Empty for a person who has not joined an account. */
+            /** @description Enabled memberships in join order. Match account_id to find the active role. */
             memberships: components["schemas"]["Membership"][];
-            /** @description The open invites to the person's email, oldest first. Empty when the person belongs to an account or the email is not verified. */
+            /** @description The open invites to the person's email, oldest first. Empty when the email is unverified. */
             open_invites: components["schemas"]["OpenInvite"][];
             /**
              * @description True when the person is an owner or admin, has not skipped dashboard setup,
@@ -16942,15 +17703,17 @@ export interface components {
             account_id: string;
             /** @description The account display name. */
             account_name: string;
-            /** @description The default project id (`prj_...`). */
+            /** @description The first visible project ID. Empty if none is visible. */
             project_id: string;
-            /** @description The default project name. */
+            /** @description The first visible project name. Empty if none is visible. */
             project_name: string;
             role: components["schemas"]["Role"];
         };
         OpenInvite: {
             /** @description The invite's id. The invite link carries the same value. */
             invite_id: string;
+            /** @description The account this invite joins. */
+            account_id: string;
             /** @description The name of the account the invite joins. */
             account_name: string;
             role: components["schemas"]["Role"];
@@ -16989,7 +17752,7 @@ export interface components {
             invited_by: string | null;
             /**
              * Format: date-time
-             * @description The person's last request, written at most every 5 minutes.
+             * @description Last activity in this account, recorded at most every 5 minutes.
              */
             last_seen_at: string;
         };
@@ -17057,6 +17820,70 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        CustomEndpointAliases: string[];
+        /**
+         * @description For `custom` only. Use one authentication mode per key. A public HTTPS origin with the
+         *     exact path `/v1` is required. Omit user info, queries and fragments. Redirects fail.
+         */
+        CustomEndpointCredentials: {
+            /** Format: uri */
+            base_url: string;
+            models: components["schemas"]["CustomEndpointAliases"];
+            /** @enum {string} */
+            auth: "api_key";
+            api_key: string;
+        } | {
+            /**
+             * Format: uri
+             * @description Only the approved relay origin is allowed.
+             */
+            base_url: string;
+            models: components["schemas"]["CustomEndpointAliases"];
+            /** @enum {string} */
+            auth: "xai_relay_token";
+            kid: string;
+            /** @description A 32-byte key encoded in standard base64 and restricted to one project. */
+            signing_key: string;
+            /**
+             * @description Map aliases from `models` to the operations each may serve. An alias without
+             *     an entry accepts `responses` only. If its name contains `opus` in any case,
+             *     the default is `chat_completions` and `messages` instead.
+             */
+            operations?: {
+                [key: string]: ("chat_completions" | "messages" | "responses")[];
+            };
+        };
+        /**
+         * @description Operator-declared token pricing for one custom model alias (or `"*"` as the
+         *     endpoint default), in US dollars per million tokens. Both `input_per_million`
+         *     and `output_per_million` are required (`"0"` is allowed for prepaid or partner
+         *     endpoints).
+         */
+        CustomModelPrice: {
+            /**
+             * @description US dollars per million input tokens, as a non-negative decimal string (`"0"` allowed, at most 1000000 and 12 decimal places).
+             * @example 0
+             * @example 2.50
+             */
+            input_per_million: string;
+            /**
+             * @description US dollars per million output tokens, as a non-negative decimal string (`"0"` allowed, at most 1000000 and 12 decimal places).
+             * @example 0
+             * @example 10.00
+             */
+            output_per_million: string;
+            /**
+             * @description Optional US dollars per million cache-read tokens. Defaults to `input_per_million` when omitted.
+             * @example 0.25
+             */
+            cache_read_per_million?: string;
+            /**
+             * Format: int64
+             * @description Optional maximum output tokens for uncapped calls under a spend or token limit.
+             * @example 20000
+             */
+            max_output_tokens?: number;
+        };
         ProviderKeyWrite: {
             /**
              * @description The provider credential. Its fields depend on the provider.
@@ -17069,6 +17896,10 @@ export interface components {
              *       `client_cert_pem` and `client_key_pem` for xAI's mTLS host.
              *     - `fireworks`: `{api_key}`, and optionally `region` (`us`) and
              *       `account_id`.
+             *     - `custom`: `{base_url, models, auth, api_key}` for `auth: api_key` or
+             *       `{base_url, models, auth, kid, signing_key}` with optional `operations` for
+             *       `auth: xai_relay_token`. See `CustomEndpointCredentials`. Relay keys work
+             *       for one project at the approved relay origin only.
              *     - `modalmodelapis`: `{api_key}` with the Proxy Token in `wk-<id>.ws-<secret>` form, and optionally `region` (`us` or `eu`).
              *     - `wafer`: `{api_key}`, and optionally `region` (`us`).
              *     - `mistral`: `{api_key}`, and optionally `region` (`us` or `eu`).
@@ -17137,7 +17968,7 @@ export interface components {
              *     - `byoc`: not stored via `PUT /v1/provider-keys/byoc` (returns 400 `parameter_invalid`). Enroll customer-owned machines via `POST /v1/byoc/pairings` or `meadow node join`.
              *     - `aws`: `{role_arn, external_id, region, subnet_id, security_group_id}`, and optionally `ami_id`, `key_name`, `connection_id`, `broker_access_key_id`, `broker_secret_access_key`, `broker_session_token`, a scoped AWS IAM role assumed via STS `AssumeRole` with `ExternalId` and verified via `GetCallerIdentity`.
              *     - `gcp`: `{project_id, subnetwork}` plus `zone` (or `region`) and one auth mode (`wif_audience` + `service_account_email`, or `service_account_json`, or `access_token`), and optionally `sts_token_url`, `subject_token`, `project_number`, `source_image`, `network_tag`, `connection_id`, `allow_public_ip`. Kept separate from `vertex`.
-             *     - `runpod`: `{api_key}`, a RunPod API key scoped to `pods:read` and `pods:write`, verified via `GET /v1/pods`.
+             *     - `runpod`: `{api_key}`, a RunPod API key scoped to `pods:read` and `pods:write`, verified via `GET https://api.runpod.io/v2/pods?limit=1`.
              *     - `lambda`: `{api_key, workspace_id, ssh_key_name}` for Lambda Cloud.
              *     - `beam`: `{token}`, a Beam API token.
              *
@@ -17168,6 +17999,17 @@ export interface components {
              *     return 400.
              */
             project_ids?: string[] | null;
+            /**
+             * @description Optional declared per-alias token pricing for `custom` keys only. Map each
+             *     configured alias (or `"*"` for an endpoint default) to its USD per million
+             *     token rates. Omitting this field or sending `null` leaves pricing unset, so
+             *     calls under a dollar limit or hard budget fail closed with 403
+             *     `key_spend_price_unknown`. On a replace, omitting `model_pricing` clears
+             *     any earlier declared pricing.
+             */
+            model_pricing?: {
+                [key: string]: components["schemas"]["CustomModelPrice"];
+            } | null;
         };
         /**
          * @description A coding agent whose sign-in a project can store. `codex` is the OpenAI Codex CLI. `claude-code` is Anthropic's Claude Code CLI. `antigravity` is Google's Antigravity CLI (`agy`).
@@ -17177,8 +18019,110 @@ export interface components {
         /** @description One coding agent sign-in to inject into a machine at create time. */
         MachineAgentSpec: {
             agent: components["schemas"]["Agent"];
-            /** @description Name of the stored sign-in to use for `agent`. Left out, Meadow picks the caller's least-recently-used sign-in for that agent (or `default` for `codex`). */
+            /** @description Name of the stored sign-in to use for `agent`. Left out, Meadow picks the caller's least-recently-used sign-in for that agent that is not cooling down (or `default` for `codex`). */
             sign_in?: string;
+            pool?: components["schemas"]["AgentSignInPoolSelector"];
+        };
+        /**
+         * @description A pool of the caller's own `claude-code` sign-ins for a `private_owner_only`
+         *     machine. Send exactly one of `names` and `all_owned`. `all_owned` takes every
+         *     sign-in you store in the project now; one stored later needs a new attachment.
+         *     An empty list never means all. Every name must be one you stored: another
+         *     person's name refuses the whole pool with 403 `agent_sign_in_not_yours`. Behind
+         *     the `agent-sign-in-pools` feature flag.
+         */
+        AgentSignInPoolSelector: {
+            names?: string[];
+            /** @enum {boolean} */
+            all_owned?: true;
+        };
+        /** @description Request body for `POST /v1/machines/{machine_id}/agent-sign-in/rotate`. */
+        RotateMachineAgentSignInRequest: {
+            /** @enum {string} */
+            agent: "claude-code";
+            /**
+             * Format: int64
+             * @description The machine's current sign-in `generation`.
+             */
+            expected_generation: number;
+            /**
+             * @description `manual` switches with no penalty. `rate_limited` reports a confirmed limit of the active sign-in, then switches.
+             * @enum {string}
+             */
+            reason: "manual" | "rate_limited";
+            /** @description A member of the pool to switch to. Left out, Meadow picks one. */
+            sign_in?: string;
+            /**
+             * Format: int64
+             * @description With `rate_limited`, the machine's `next_report_seq`.
+             */
+            report_seq?: number;
+            /**
+             * Format: int64
+             * @description With `rate_limited`, when the limit resets. Over 86400 puts the sign-in on a review hold.
+             */
+            retry_after_seconds?: number;
+            /**
+             * @description With `rate_limited`, record the report and switch nothing.
+             * @default false
+             */
+            report_only?: boolean;
+        };
+        /** @description The committed state after a switch or report. Never holds a credential. */
+        MachineAgentSignInRotation: {
+            /** @enum {string} */
+            object: "agent_sign_in_rotation";
+            machine_id: string;
+            /** @enum {string} */
+            agent: "claude-code";
+            /**
+             * @description `switched` when the active sign-in changed, `reported` for a report that switched nothing.
+             * @enum {string}
+             */
+            outcome: "switched" | "reported";
+            /** @description The active sign-in's name. Null when the machine is signed out. */
+            sign_in: string | null;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            next_report_seq: number;
+            /**
+             * Format: date-time
+             * @description For a report, when the reported sign-in is usable again. Null for a review hold.
+             */
+            retry_at?: string | null;
+            /** @description True when the report put the sign-in on a review hold. */
+            review_hold: boolean;
+            /** @description True after a switch. A running `claude` keeps its old sign-in until it starts again. */
+            restart_required: boolean;
+        };
+        /** @description The owner's view of a machine's owner-only sign-in assignment. Shown only to the machine's owner. */
+        MachineAgentSignInPool: {
+            /** @enum {string} */
+            agent: "claude-code";
+            /** @description False for a single sign-in, which can report but not switch. */
+            pooled: boolean;
+            sign_ins: components["schemas"]["MachineAgentSignInPoolMember"][];
+            active: string | null;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            next_report_seq: number;
+            /** @description True while a switch is unfinished. The next switch finishes or undoes it. */
+            pending: boolean;
+        };
+        /** @description One member of a sign-in pool and when it is usable. */
+        MachineAgentSignInPoolMember: {
+            name: string;
+            /** @description False while the sign-in cools down or is on a review hold. */
+            available: boolean;
+            /**
+             * Format: date-time
+             * @description When a cooling sign-in is usable again.
+             */
+            retry_at?: string | null;
+            /** @description True after a reported limit over 24 hours. Store a fresh sign-in to use it again. */
+            review_hold: boolean;
         };
         /** @description One coding agent sign-in attached to a machine, without its secret. */
         MachineAgentSignIn: {
@@ -17521,6 +18465,134 @@ export interface components {
             /** @description True when SIGINT was sent to the conversation process group. */
             signaled: boolean;
         };
+        /** @description Request body for `POST /v1/machines/{machine_id}/inbox`. */
+        SendMachineInboxMessageRequest: {
+            /** @description Arbitrary JSON payload (at most 64 KiB serialized). Written to `/run/meadow/inbox/<id>.json` and never executed as a command. */
+            body: unknown;
+            /** @description Optional sender identifier. Defaults to the caller key or user id. */
+            sender?: string;
+            /** @description Optional per-machine deduplication key (may also be sent in the `Idempotency-Key` header). */
+            idempotency_key?: string;
+            /** @description Message time to live in seconds (60 to 604800, default 86400). */
+            ttl_seconds?: number;
+        };
+        /** @description One message delivered to or queued in a machine's push inbox. */
+        MachineInboxMessage: components["schemas"]["MachineInboxMessageMetadata"] & {
+            /** @description JSON payload delivered to the machine. */
+            body: unknown;
+        };
+        /** @description Message metadata returned when acknowledging an inbox message. */
+        MachineInboxMessageMetadata: {
+            /**
+             * @description Always `machine_inbox_message`.
+             * @enum {string}
+             */
+            object: "machine_inbox_message";
+            /** @description Inbox message id (`msg_...`). */
+            id: string;
+            /** @description Target machine id. */
+            machine_id: string;
+            /** @description Project owning the machine. */
+            project_id: string;
+            /** @description Source bus channel name when fanned out from a bus post, or null. */
+            channel?: string | null;
+            /** @description Sender identifier. */
+            sender: string;
+            /**
+             * @description Delivery and acknowledgment status.
+             * @enum {string}
+             */
+            status: "pending" | "delivered" | "acked" | "expired";
+            /**
+             * Format: date-time
+             * @description When the file was written into `/run/meadow/inbox`, or null.
+             */
+            delivered_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the message was acknowledged, or null.
+             */
+            acked_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the message expires.
+             */
+            expires_at: string;
+            /**
+             * Format: date-time
+             * @description When the message was created.
+             */
+            created_at: string;
+            /** @description True when returned via idempotency deduplication. */
+            replayed?: boolean;
+        };
+        /** @description Request body for `POST /v1/bus/channels`. */
+        CreateBusChannelRequest: {
+            /** @description Project-unique channel slug. */
+            name: string;
+        };
+        /** @description One project-scoped bus channel. */
+        BusChannel: {
+            /**
+             * @description Always `bus_channel`.
+             * @enum {string}
+             */
+            object: "bus_channel";
+            /** @description Channel id (`bch_...`). */
+            id: string;
+            /** @description Project owning the channel. */
+            project_id: string;
+            /** @description Channel slug. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the channel was created.
+             */
+            created_at: string;
+        };
+        /** @description Request body for `POST /v1/bus/channels/{channel}/messages`. */
+        PostBusChannelMessageRequest: {
+            /** @description Message text (at most 64 KiB). Supports `@<machine-name>`, `@<machine-id>`, and `@here` mentions. */
+            body: string;
+            /** @description Optional sender identifier. Defaults to the caller key or user id. */
+            sender?: string;
+            /** @description Message time to live in seconds (60 to 604800, default 86400). */
+            ttl_seconds?: number;
+        };
+        /** @description One message posted to a project-scoped bus channel. */
+        BusMessage: {
+            /**
+             * @description Always `bus_message`.
+             * @enum {string}
+             */
+            object: "bus_message";
+            /** @description Bus message id (`bmsg_...`). */
+            id: string;
+            /** @description Channel slug. */
+            channel: string;
+            /** @description Channel id. */
+            channel_id: string;
+            /** @description Project owning the channel. */
+            project_id: string;
+            /** @description Sender identifier. */
+            sender: string;
+            /** @description Parsed mention tokens (without leading `@`). */
+            mentions: string[];
+            /** @description Message text. */
+            body: string;
+            /** @description Machines that received a file during this post. Empty on retries and channel history reads. */
+            delivered_machine_ids: string[];
+            /**
+             * Format: date-time
+             * @description When the message was posted.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the message expires.
+             */
+            expires_at: string;
+        };
         /** @description Request body for `POST /v1/machines/{machine_id}/agent-logins`. */
         StartMachineAgentLoginRequest: {
             agent: components["schemas"]["Agent"];
@@ -17595,6 +18667,12 @@ export interface components {
              * @default false
              */
             replace?: boolean;
+            pool?: components["schemas"]["AgentSignInPoolSelector"];
+            /**
+             * Format: int64
+             * @description With `replace`, the current `generation` of the machine's owner-only assignment. Required when one exists.
+             */
+            expected_generation?: number;
         };
         /** @description One of a project's egress secrets, without its value. */
         EgressSecret: {
@@ -17760,8 +18838,73 @@ export interface components {
             /** @description The names of the MCP servers the gateway serves. */
             mcp_servers: string[];
         };
+        CopyAgentCredentialsRequest: {
+            /** @description Another accessible project in this account. */
+            source_project_id: string;
+            /** @description Limit the copy to one agent. */
+            agent?: string;
+            /** @description Set true to review the set without writing. */
+            preview: boolean;
+            /** @description Opaque preview revision required on commit. */
+            revision?: string;
+        };
+        AgentCredentialCopy: {
+            /** @description Your eligible sign-ins with free destination slots. */
+            sign_ins: {
+                /** @description Coding agent. */
+                agent: string;
+                /** @description Sign-in name. */
+                name: string;
+            }[];
+            /** @description Occupied names or slots. */
+            skipped: number;
+            /** @description The project cannot fit the whole set. */
+            capacity_exceeded: boolean;
+            /** @description The reviewed revision. */
+            revision: string;
+            /** @description Sign-ins written by this request. */
+            copied: number;
+        };
+        StartProjectAgentLoginRequest: {
+            /** @description Either `codex` or `claude-code`. */
+            agent: string;
+            /** @description Use `default` for Codex. */
+            name: string;
+            /** @description Replace your existing sign-in only after approval. */
+            replace?: boolean;
+        };
+        SubmitProjectAgentLoginCodeRequest: {
+            /** @description Single-use authorization code with its optional state suffix. */
+            code: string;
+        };
+        ProjectAgentLogin: {
+            /** @description Project sign-in attempt ID. */
+            id: string;
+            /** @description Coding agent. */
+            agent: string;
+            /** @description Project sign-in name. */
+            name: string;
+            /** @description One of pending, saving, connected, cancelled, expired or failed. */
+            status: string;
+            /**
+             * Format: date-time
+             * @description Expiry time in UTC.
+             */
+            expires_at: string;
+            /** @description Minimum delay between status requests. */
+            interval_seconds: number;
+            /** @description Provider approval URL shown only when starting. */
+            verification_url?: string;
+            /** @description Short Codex device code shown only when starting. */
+            user_code?: string;
+        };
         /** @description A project's stored sign-in for one agent, without the sign-in itself. */
         AgentCredential: {
+            /**
+             * @description The stored sign-in's fixed id (`ac_...`).
+             * @example ac_0000a1b2
+             */
+            id?: string;
             agent: components["schemas"]["Agent"];
             /**
              * @description The sign-in's name. A `codex` sign-in is always `default`.
@@ -17775,6 +18918,11 @@ export interface components {
              * @example x9Yz
              */
             last4: string;
+            /**
+             * @description The connected provider account email when reported during sign-in. Omitted when unavailable.
+             * @example alice@example.com
+             */
+            account_email?: string;
             /**
              * Format: date-time
              * @description When a machine create last picked this sign-in. Null for `codex`, and for a sign-in no create has picked.
@@ -17808,6 +18956,55 @@ export interface components {
              *     `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Never returned.
              */
             credential: string;
+            /**
+             * @description When true, return 409 `conflict` if a sign-in already exists for this agent
+             *     and name instead of replacing it. Cannot be combined with `expected_updated_at`.
+             */
+            create_only?: boolean;
+            /**
+             * Format: date-time
+             * @description When set, replace the existing sign-in only if its `updated_at` timestamp
+             *     matches this value. Returns 409 `conflict` if the sign-in is missing or
+             *     changed concurrently. Cannot be combined with `create_only`.
+             */
+            expected_updated_at?: string;
+        };
+        /** @description Optional request body for `POST /v1/agent-credentials/{id}/verify`. Unknown fields return 400. */
+        AgentCredentialVerifyRequest: {
+            /** @description Optional model for Claude Code token counting. Other agents ignore this field. */
+            model?: string;
+        };
+        /**
+         * @description Structured health status returned by `POST /v1/agent-credentials/{id}/verify`.
+         * @enum {string}
+         */
+        AgentCredentialVerificationStatus: "valid" | "revoked" | "org_disabled" | "rate_limited" | "unverified";
+        /** @description Structured health check result for one stored coding agent sign-in. Never contains secrets or raw upstream error bodies. */
+        AgentCredentialVerification: {
+            /**
+             * @description The stored sign-in id (`ac_...`).
+             * @example ac_0000a1b2
+             */
+            id: string;
+            agent: components["schemas"]["Agent"];
+            /**
+             * @description The sign-in's name.
+             * @example experts
+             */
+            name: string;
+            status: components["schemas"]["AgentCredentialVerificationStatus"];
+            /**
+             * Format: date-time
+             * @description When a rate limit or cooldown is expected to reset, in UTC, or null when not applicable or unknown.
+             */
+            rate_limited_until: string | null;
+            /**
+             * Format: date-time
+             * @description When Meadow completed the health check, in UTC.
+             */
+            checked_at: string;
+            /** @description Safe, scrubbed human-readable summary of the verification outcome. */
+            detail: string;
         };
         /**
          * @description A stored provider credential, without its secret. A key belongs to one project. A
@@ -17833,7 +19030,7 @@ export interface components {
             disabled?: boolean;
             /** @description The models the key may serve, written as in a Meadow key's `allowed_models`. Null means every model. */
             allowed_models?: string[] | null;
-            /** @description The last four characters of the stored key (for `modal`, of the token id). */
+            /** @description The last four characters of the stored key (for `modal`, of the token id). Always `****` for `custom`. */
             last4?: string;
             /**
              * @description The project the key belongs to. Only that project's calls and machines use it. Null for a key whose project was deleted, which nothing uses.
@@ -17847,7 +19044,7 @@ export interface components {
             project_ids?: string[] | null;
             /**
              * Format: date-time
-             * @description When Meadow last checked the credential against the provider.
+             * @description When Meadow last checked the credential against the provider. Unset for custom relay health checks.
              */
             verified_at?: string | null;
             /**
@@ -17888,6 +19085,14 @@ export interface components {
              *     off, a `PATCH` that sends it returns 403 `feature_disabled`.
              */
             allowed_workload_identities?: components["schemas"]["WorkloadIdentityGrants"];
+            /**
+             * @description Declared per-alias token pricing on a `custom` key, mapping each alias (or
+             *     `"*"` for the endpoint default) to its USD per million token rates. Omitted
+             *     or null when unset.
+             */
+            model_pricing?: {
+                [key: string]: components["schemas"]["CustomModelPrice"];
+            } | null;
         };
         ProviderBucketGrant: {
             /**
@@ -17986,6 +19191,17 @@ export interface components {
             disabled?: boolean;
             /** @description Where to put the key among its provider's keys. A new key goes last when this is left out. */
             position?: number;
+            /**
+             * @description Optional declared per-alias token pricing for `custom` keys only. Map each
+             *     configured alias (or `"*"` for an endpoint default) to its USD per million
+             *     token rates. Omitting this field or sending `null` leaves pricing unset, so
+             *     calls under a dollar limit or hard budget fail closed with 403
+             *     `key_spend_price_unknown`. On a replace, omitting `model_pricing` clears
+             *     any earlier declared pricing.
+             */
+            model_pricing?: {
+                [key: string]: components["schemas"]["CustomModelPrice"];
+            } | null;
         };
         /** @description A change to a named key that needs no credential. A field left out is left as it is. */
         ProviderKeyUpdate: {
@@ -18027,6 +19243,17 @@ export interface components {
              *     sends this field returns 403 `feature_disabled`.
              */
             allowed_workload_identities?: components["schemas"]["WorkloadIdentityGrants"];
+            /**
+             * @description Replaces declared per-alias token pricing for a `custom` key without
+             *     resending credentials. Map each configured alias (or `"*"` for an endpoint
+             *     default) to its USD per million token rates. Send `null` to clear declared
+             *     pricing so calls under a dollar limit or hard budget fail closed with 403
+             *     `key_spend_price_unknown`. Writes an audit entry
+             *     `provider_key.pricing_changed`.
+             */
+            model_pricing?: {
+                [key: string]: components["schemas"]["CustomModelPrice"];
+            } | null;
         };
         ModalEnvironmentsRequest: {
             /** @description The Modal token id, `ak-...`. */
@@ -18544,7 +19771,10 @@ export interface components {
             /** @enum {string} */
             object: "list";
             data: components["schemas"]["BYOCNode"][];
+            /** @description True when another page follows. Then `next_cursor` is set. */
             has_more: boolean;
+            /** @description Pass as `cursor` to get the next page. `null` on the last page. */
+            next_cursor?: string | null;
         };
         BYOCAgentHeartbeatRequest: {
             free_slots: number;
@@ -18868,7 +20098,7 @@ export interface components {
             };
         };
         /**
-         * @description Meadow took more than 300 access requests in total in the last hour
+         * @description Meadow received 10 requests from this verified dashboard visitor or 300 in total in the last hour
          *     (`error.code` `access_request_rate_limited`). Wait for `retry-after` seconds,
          *     then send the request again.
          */
@@ -21957,6 +23187,306 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listMachineInboxMessages: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of messages to return (1 to 200, default 50). */
+                limit?: number;
+                /** @description Include acknowledged non-expired messages when true. */
+                include_acked?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Inbox messages for the machine. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["MachineInboxMessage"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    sendMachineInboxMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Makes a retry safe. A repeat with the same key and the same body returns the
+                 *     result of the first call instead of starting again. The same key with a
+                 *     different body returns 409. On `POST /v1/keys`, `POST /v1/projects` and
+                 *     `POST /v1/images` a value is scoped to the API key that sent it: another key
+                 *     that sends the same value starts its own request. The machine and exec
+                 *     routes scope it to the API key too. On the exec route the header only has an
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
+                 *     long a value is kept.
+                 *
+                 *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
+                 *     or the header sent twice, returns 400. A UUID works well.
+                 * @example 00000000-0000-0000-0000-000000007779
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "sender": "orchestrator",
+                 *       "idempotency_key": "task-42",
+                 *       "body": {
+                 *         "type": "task",
+                 *         "repo": "acme/app"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["SendMachineInboxMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description The inbox message was recorded and delivered when the machine is running. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineInboxMessage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    ackMachineInboxMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /** @description The inbox message id (`msg_...`). */
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The acknowledged inbox message. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineInboxMessageMetadata"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listBusChannels: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of channels to return (1 to 100, default 100). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project bus channels. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["BusChannel"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createBusChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "builds"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateBusChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description The created bus channel. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusChannel"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listBusChannelMessages: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of messages to return (1 to 200, default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project bus channel name. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Messages in the bus channel. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: components["schemas"]["BusMessage"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    postBusChannelMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Makes a retry safe. A repeat with the same key and the same body returns the
+                 *     result of the first call instead of starting again. The same key with a
+                 *     different body returns 409. On `POST /v1/keys`, `POST /v1/projects` and
+                 *     `POST /v1/images` a value is scoped to the API key that sent it: another key
+                 *     that sends the same value starts its own request. The machine and exec
+                 *     routes scope it to the API key too. On the exec route the header only has an
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
+                 *     long a value is kept.
+                 *
+                 *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
+                 *     or the header sent twice, returns 400. A UUID works well.
+                 * @example 00000000-0000-0000-0000-000000007779
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Project bus channel name. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "sender": "coordinator",
+                 *       "body": "@worker-1 please run the migration check"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PostBusChannelMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description The posted bus message and ids of machines that received inbox deliveries. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusMessage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     steerMachineAgent: {
         parameters: {
             query?: never;
@@ -23017,6 +24547,150 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    detachMachineAgentSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+                /**
+                 * @description The coding agent whose sign-in to detach from the machine.
+                 * @example claude-code
+                 */
+                agent: components["schemas"]["Agent"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sign-in removed from the running machine. Returns the updated machine with remaining `agents`. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            /** @description `agent` is invalid. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            /** @description The machine is stopped, the agent is busy, or Meadow cannot verify safe removal. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["MachineRateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    rotateMachineAgentSignIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Makes a retry safe. A repeat with the same key and the same body returns the
+                 *     result of the first call instead of starting again. The same key with a
+                 *     different body returns 409. On `POST /v1/keys`, `POST /v1/projects` and
+                 *     `POST /v1/images` a value is scoped to the API key that sent it: another key
+                 *     that sends the same value starts its own request. The machine and exec
+                 *     routes scope it to the API key too. On the exec route the header only has an
+                 *     effect with `background: true`. On key rotation a retry returns a new secret
+                 *     and keeps the old one as the first call left it, for one hour. See Idempotency in the introduction for how
+                 *     long a value is kept.
+                 *
+                 *     The key is 1 to 255 bytes of printable ASCII. A blank, longer, or non-ASCII key,
+                 *     or the header sent twice, returns 400. A UUID works well.
+                 * @example 00000000-0000-0000-0000-000000007779
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The machine `id` returned by `POST /v1/machines`. It must belong to the key's project. */
+                machine_id: components["parameters"]["MachineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateMachineAgentSignInRequest"];
+            };
+        };
+        responses: {
+            /** @description The committed outcome. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    "idempotent-replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineAgentSignInRotation"];
+                };
+            };
+            /** @description A field is invalid, the machine is not `private_owner_only`, or `Idempotency-Key` is missing. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["MachineNotFound"];
+            /**
+             * @description The machine is not running, `expected_generation` or `report_seq` is stale, the
+             *     active sign-in was replaced since the report was pinned, another switch is in
+             *     progress, the key was used with another body, or no other member is valid
+             *     (`agent_sign_in_unavailable`).
+             */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Every other valid member is cooling down (`agent_sign_in_cooling`), or the machine rate limit. */
+            429: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    "retry-after": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["MachineProviderError"];
+            default: components["responses"]["Error"];
+        };
+    };
     attachMachineSecret: {
         parameters: {
             query?: never;
@@ -23780,7 +25454,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `starsling`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`, `lambda` or `beam`. */
+                /** @description A machine provider, `daytona`, `modal`, `e2b`, `blaxel`, `vercel`, `instabox`, `boat`, `primeintellect`, `munito`, `blacksmith`, `hyperbrowser`, `boxesdev`, `sail`, `openrelay`, `agent37`, `kernel`, `offstage`, `digitalocean`, `boxd`, `byoc`, `aws`, `gcp`, `runpod`, `lambda` or `beam`. `starsling` is CI-only and is not returned here; use `/v1/providers/starsling` control-plane routes. */
                 provider: string;
             };
             cookie?: never;
@@ -27891,6 +29565,240 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    copyAgentCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "source_project_id": "prj_000057e8",
+                 *       "preview": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["CopyAgentCredentialsRequest"];
+            };
+        };
+        responses: {
+            /** @description The result without stored credentials. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCredentialCopy"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startProjectAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "agent": "codex",
+                 *       "name": "default"
+                 *     }
+                 */
+                "application/json": components["schemas"]["StartProjectAgentLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description The result without stored credentials. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example pal_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result without stored credentials. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelProjectAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example pal_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result without stored credentials. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    submitProjectAgentLoginCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The destination project. Must match `x-meadow-project`.
+                 * @example prj_000057e9
+                 */
+                project_id: string;
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example pal_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code": "example-code#example-state"
+                 *     }
+                 */
+                "application/json": components["schemas"]["SubmitProjectAgentLoginCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description The result without stored credentials. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     listAgentCredentials: {
         parameters: {
             query?: never;
@@ -27932,6 +29840,62 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The stored sign-in id (`ac_...`) from `GET /v1/agent-credentials`.
+                 * @example ac_0000a1b2
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentCredentialVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Verification result for the stored sign-in. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCredentialVerification"];
+                };
+            };
+            /** @description Request body is invalid, or a signed-in person sent no `x-meadow-project`. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description No stored sign-in with this id exists in the project. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -27979,6 +29943,16 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
             404: components["responses"]["ProjectNotFound"];
+            /** @description `create_only` was true and a sign-in already exists, or `expected_updated_at` did not match the stored sign-in. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -28091,6 +30065,16 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProjectNotFound"];
+            /** @description `create_only` was true and a sign-in already exists under this name, or `expected_updated_at` did not match the stored sign-in. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
@@ -28379,7 +30363,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /**
              * @description The data retention page is turned off for your account (`feature_disabled`),
-             *     or a signed-in person belongs to no account (`no_account_access`). No scope
+             *     or the session has no active account (`no_account_access`). No scope
              *     or role is needed.
              */
             403: {
@@ -28796,7 +30780,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The provider accepted the credential, or the credential is a Bedrock `api_key`, which is not checked. */
+            /** @description The check passed. Bedrock API keys and custom relay keys are not authenticated by this check. */
             200: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -28965,7 +30949,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The provider accepted the credential, or the credential is a Bedrock `api_key`, which is not checked. */
+            /** @description The check passed. Bedrock API keys and custom relay keys are not authenticated by this check. */
             200: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -30129,7 +32113,12 @@ export interface operations {
     };
     listBYOCNodes: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size, from 1 to 200. Defaults to 100. A value outside that range returns 400. */
+                limit?: number;
+                /** @description The `next_cursor` of the previous page. Leave out for the first page. A value Meadow did not issue returns 400. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -30146,6 +32135,7 @@ export interface operations {
                     "application/json": components["schemas"]["BYOCNodeList"];
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenMachines"];
             429: components["responses"]["RateLimited"];

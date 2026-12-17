@@ -137,6 +137,23 @@ const METHOD_FOR: Record<string, string> = {
  * METHOD_FOR or here, so none is skipped by accident.
  */
 const NOT_WRAPPED: ReadonlySet<string> = new Set([
+  // Machine inbox and bus channels.
+  "ackMachineInboxMessage",
+  "createBusChannel",
+  "listBusChannelMessages",
+  "listBusChannels",
+  "listMachineInboxMessages",
+  "postBusChannelMessage",
+  "sendMachineInboxMessage",
+  // Agent sign-ins and project logins.
+  "cancelProjectAgentLogin",
+  "copyAgentCredentials",
+  "detachMachineAgentSignIn",
+  "getProjectAgentLogin",
+  "rotateMachineAgentSignIn",
+  "startProjectAgentLogin",
+  "submitProjectAgentLoginCode",
+  "verifyAgentCredential",
   // Machine sidecars.
   "downloadMachineSidecarFile",
   "execInMachineSidecar",

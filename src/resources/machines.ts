@@ -335,7 +335,9 @@ export class Machines {
    * Changes one setting on a machine: its outbound `network` rules, lifetime
    * (`timeout_seconds`), idle timeout (`idle_timeout_seconds`, or `null` to
    * turn it off), `labels`, default `env`, size (`resources`), or Daytona
-   * `provider_secrets`. Send one category per call. Safe to repeat.
+   * `provider_secrets`. Send one category per call.
+   * Use `extend_by_seconds` to add time. Each successful call adds time
+   * again. Use `timeout_seconds` for a fixed total you can safely retry.
    *
    * @param machineId - The machine's `id`.
    * @param body - One category to change, such as `{ idle_timeout_seconds: 900 }`,
@@ -346,7 +348,7 @@ export class Machines {
     const { data } = await this.#core.api.PATCH("/v1/machines/{machine_id}", {
       params: { path: { machine_id: pathId(machineId, "machineId") } },
       body,
-      fetch: this.#core.fetchFor({ ...options, safe: true }),
+      fetch: this.#core.fetchFor({ ...options, safe: body.extend_by_seconds === undefined }),
     });
     return new Machine(this, data!);
   }
@@ -1191,6 +1193,7 @@ export const MACHINE_FIELDS = [
   "name",
   "status",
   "failure_reason",
+  "failure_summary",
   "provider",
   "provider_machine_id",
   "attempts",
@@ -1199,6 +1202,7 @@ export const MACHINE_FIELDS = [
   "labels",
   "ports",
   "ssh",
+  "agent_sign_in_pools",
   "network",
   "created_at",
   "started_at",
@@ -1217,9 +1221,12 @@ export const MACHINE_FIELDS = [
   "snapshot_id",
   "machine_secrets",
   "model_access_key_id",
+  "webhook_signed",
   "environment_id",
   "no_env",
   "auto_extend_on_prompt",
+  "auto_extend_while_active",
+  "expiring_warning_seconds",
   "private_owner_only",
   "owner_user_id",
   "provider_secrets",
