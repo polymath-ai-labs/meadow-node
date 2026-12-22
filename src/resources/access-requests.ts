@@ -1,7 +1,7 @@
 import { type Core, type RequestOptions, type WithRequestID, withRequestID } from "../core.js";
 import type { AccessRequestCreate, AccessRequestReceived } from "../types.js";
 
-/** `/v1/access-requests`: the public form to ask for access to the beta. Reach it as `client.accessRequests`. */
+/** `/v1/access-requests`: the public form to ask for access to Meadow. Reach it as `client.accessRequests`. */
 export class AccessRequests {
   readonly #core: Core;
 
@@ -11,7 +11,7 @@ export class AccessRequests {
   }
 
   /**
-   * Asks for access to the private beta. Needs no credential; the client
+   * Asks for access to Meadow. Needs no credential; the client
    * sends none on this call. Sent once on a 5xx or a lost connection: a
    * retry could store the request twice.
    *

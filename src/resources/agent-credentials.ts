@@ -2,7 +2,7 @@ import { type Core, type RequestOptions, type WithRequestID, withRequestID } fro
 import { pathId } from "../ids.js";
 import { onePageList, type PagePromise } from "../pagination.js";
 import { protect } from "../protect.js";
-import type { Agent, AgentCredential, AgentCredentialPut } from "../types.js";
+import type { Agent, AgentCredential, AgentCredentialPatch, AgentCredentialPut } from "../types.js";
 
 /**
  * `/v1/agent-credentials`: the agent sign-ins a project stores, so a
@@ -57,7 +57,7 @@ export class AgentCredentials {
     // The API's body takes `credential` alone; `name` goes in the path.
     const { name, ...put } = body;
     const agentPath = pathId(agent, "agent") as Agent;
-    const fetch = this.#core.fetchFor({ ...options, safe: true });
+    const fetch = this.#core.fetchFor({ ...options, safe: !put.create_only && !put.expected_updated_at });
     if (name === undefined) {
       const { data } = await this.#core.api.PUT("/v1/agent-credentials/{agent}", { params: { path: { agent: agentPath } }, body: put, fetch });
       return withRequestID(protect(data!));
@@ -66,6 +66,28 @@ export class AgentCredentials {
       params: { path: { agent: agentPath, name: pathId(name, "name") } },
       body: put,
       fetch,
+    });
+    return withRequestID(protect(data!));
+  }
+
+  /**
+   * Renames one of your stored user-level coding agent sign-ins in place
+   * without changing its id or re-encrypting its credential. Sent once on a
+   * 5xx, a timeout or a lost connection, because a retry after a rename would
+   * find nothing at the old name.
+   *
+   * @param agent - `codex`, `claude-code` or `antigravity`.
+   * @param name - The sign-in's current name.
+   * @param body - The new `name`, and optionally `expected_updated_at`.
+   * @returns The renamed sign-in, without the credential.
+   * @throws {NotFoundError} When no sign-in with this name belongs to you.
+   * @throws {ConflictError} When the target name is taken or `expected_updated_at` does not match.
+   */
+  async rename(agent: Agent, name: string, body: AgentCredentialPatch, options: RequestOptions = {}): Promise<WithRequestID<AgentCredential>> {
+    const { data } = await this.#core.api.PATCH("/v1/agent-credentials/{agent}/{name}", {
+      params: { path: { agent: pathId(agent, "agent") as Agent, name: pathId(name, "name") } },
+      body,
+      fetch: this.#core.fetchFor({ ...options, safe: false }),
     });
     return withRequestID(protect(data!));
   }

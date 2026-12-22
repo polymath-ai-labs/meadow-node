@@ -80,6 +80,45 @@ export type AgentCredentialPut = Schemas["AgentCredentialPut"] & {
   /** The sign-in's name, 1 to 64 of `a-z`, `0-9`, `_` and `-`. Left out, the call stores the sign-in named `default`. */
   name?: string;
 };
+/** The body of `agentCredentials.rename`: the new `name` and optional `expected_updated_at`. */
+export type AgentCredentialPatch = Schemas["AgentCredentialPatch"];
+/** Authentication mode for one coding agent harness in an agent profile. */
+export type AgentAuthMode = Schemas["AgentAuthMode"];
+/** Configuration for one coding agent harness inside an agent profile. */
+export type AgentHarnessConfig = Schemas["AgentHarnessConfig"];
+/** A personal multi-harness coding agent profile. */
+export type AgentProfile = Schemas["AgentProfile"];
+/** The body of `agentProfiles.create`. */
+export type AgentProfileCreate = Schemas["AgentProfileCreate"];
+/** The body of `agentProfiles.update`. */
+export type AgentProfilePatch = Schemas["AgentProfilePatch"];
+/** A model provider that supports personal API keys in `userAPIKeys`. */
+export type PersonalAPIKeyProvider = Schemas["PersonalAPIKeyProvider"];
+/** A stored personal model provider API key, without the secret. */
+export type UserAPIKey = Schemas["UserAPIKey"];
+/** The body of `userAPIKeys.set`: the credentials, optional guards, and optional key `name`. */
+export type UserAPIKeyPut = Schemas["UserAPIKeyPut"] & {
+  /** The key's name, 1 to 64 of `a-z`, `0-9`, `_` and `-`. Left out, the call acts on the key named `default`. */
+  name?: string;
+};
+/** A user-level coding agent sign-in attempt, without stored credentials. */
+export type UserAgentLogin = Schemas["ProjectAgentLogin"];
+/** The body of `agentLogins.start`. */
+export type UserAgentLoginStart = Schemas["StartProjectAgentLoginRequest"];
+/** The body of `agentLogins.submitCode`. */
+export type UserAgentLoginCodeSubmit = Schemas["SubmitProjectAgentLoginCodeRequest"];
+/** One project-scoped bus channel. */
+export type BusChannel = Schemas["BusChannel"];
+/** The body of `busChannels.create`. */
+export type BusChannelCreate = Schemas["CreateBusChannelRequest"];
+/** The query parameters of `busChannels.list`. */
+export type BusChannelListParams = Query<"listBusChannels">;
+/** One message posted to a project-scoped bus channel. */
+export type BusMessage = Schemas["BusMessage"];
+/** The body of `busChannels.postMessage`. */
+export type BusChannelMessageCreate = Schemas["PostBusChannelMessageRequest"];
+/** The query parameters of `busChannels.listMessages`. */
+export type BusChannelMessageListParams = Query<"listBusChannelMessages">;
 /** A Modal environment a Modal token can see, from `providerKeys.listModalEnvironments`. */
 export type ModalEnvironment = Schemas["ModalEnvironment"];
 /** The body of `providerKeys.listModalEnvironments`: a Modal token. */

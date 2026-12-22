@@ -126,7 +126,7 @@ export class Machines {
    *
    * @param params - The machine to create (image or `snapshot_id`,
    *   resources, `gpu`, `capabilities`, `isolation`, `os`, `provider`
-   *   routing, `agent`, `agents`, `volumes`, `egress_secrets`,
+   *   routing, `agent`, `agents`, `profile`, `volumes`, `egress_secrets`,
    *   `machine_secrets`, timeout, network rules, labels), plus
    *   `wait` and `wait_timeout_seconds`. Use `createBatch` for `count`.
    *   `volumes` mounts up to 8 volumes, each `{ id, path, read_only }`. The
@@ -274,7 +274,7 @@ export class Machines {
   /**
    * Lists machines, newest first. Each item is a `Machine` with its methods.
    *
-   * @param params - Filters such as `status`, plus `limit` and `cursor`.
+   * @param params - Filters such as `status`, `active_only` and `label`, plus `limit` and `cursor`.
    * @returns Await it for one page, or iterate it with `for await` for every machine.
    *
    * @example
