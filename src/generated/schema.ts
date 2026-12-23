@@ -14,8 +14,10 @@ export interface paths {
         /**
          * List machines
          * @description Returns the machines of the key's project, newest first, including ones that
-         *     have ended. Filter by `status` and by labels. This call does not reset any
-         *     machine's idle timer, so it is the right call for a dashboard or a poller.
+         *     have ended. Pass `active_only=true` to return only non-terminal machines
+         *     (`queued`, `creating`, `running`, `paused`, `terminating`). Filter by `status`
+         *     and by labels. This call does not reset any machine's idle timer, so it is the
+         *     right call for a dashboard or a poller.
          *
          *     Scope: `machines`.
          */
@@ -44,8 +46,11 @@ export interface paths {
          *     that is `running` or `failed`. Read `status` in the body.
          *
          *     **Provider choice and fallback.** Meadow tries providers in the order given by
-         *     `provider.order`, else the project's `routing.machines.order`, else `daytona`
-         *     then `modal`. It skips providers the account has no key for. If a provider cannot
+         *     `provider.order`, else the project's `routing.machines.order`, else the
+         *     automatic route (`daytona` then `modal`, followed by remaining enabled,
+         *     verified managed machine providers in slug order unless `all_enabled: false`
+         *     limits the pool to `daytona` and `modal`). It skips providers the account has
+         *     no key for. If a provider cannot
          *     meet the request, refuses, has no capacity, or misses
          *     `provider.create_timeout_seconds`, Meadow tries the next one. Each try is
          *     recorded in `attempts`. If every provider fails, the machine ends as `failed` with
@@ -2506,8 +2511,10 @@ export interface paths {
         /**
          * Send a message to a machine's push inbox
          * @description Stores a JSON message for a machine and, when the machine is running, writes
-         *     `/run/meadow/inbox/<message_id>.json` atomically with mode `0600`. Meadow
-         *     never executes inbox message content as a command.
+         *     `<message_id>.json` atomically with mode `0600`. Meadow uses `MEADOW_INBOX_DIR`
+         *     when set. Otherwise it tries `/run/meadow/inbox` and falls back to
+         *     `${XDG_RUNTIME_DIR:-/tmp}/meadow-inbox-$(id -u)` when needed.
+         *     Meadow never executes inbox message content as a command.
          *
          *     Payload size is capped at 64 KiB serialized. Retrying with the same
          *     `idempotency_key` (body field or `Idempotency-Key` header) and the same
@@ -2585,6 +2592,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bus/channels/{channel}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project bus channel name. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project bus channel and its messages
+         * @description Frees a channel slot in the caller's project. Copies already sent to
+         *     machine inboxes remain there. A missing channel returns `404` `bus_channel_not_found`.
+         *
+         *     Scope: `machines` (or signed-in project member). A key without this scope
+         *     returns `403` `scope_missing`. Keys issued to a machine and keys with
+         *     `machine_scope: own` return `403` `forbidden`.
+         *     A disabled preview returns `403` `feature_disabled`. Zero data retention
+         *     returns `403` `zdr_disallowed`.
+         */
+        delete: operations["deleteBusChannel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bus/channels/{channel}/messages": {
         parameters: {
             query?: never;
@@ -2598,7 +2635,7 @@ export interface paths {
         /**
          * Read recent messages from a project bus channel
          * @description Returns non-expired messages posted to the named channel in the caller's
-         *     project, newest first.
+         *     project, newest first. A missing channel returns `404` `bus_channel_not_found`.
          *
          *     When zero data retention (ZDR) is enabled on the project or key, this
          *     route answers `403` `zdr_disallowed`.
@@ -2613,7 +2650,8 @@ export interface paths {
          * @description Posts a message to a project-scoped bus channel. Parses `@<machine-name>`,
          *     `@<machine-id>`, and `@here` mentions from `body` and fans out inbox
          *     messages to matching running machines in the same project. Machines
-         *     with zero data retention are skipped.
+         *     with zero data retention are skipped. A missing channel returns
+         *     `404` `bus_channel_not_found`.
          *
          *     Retry with the same `Idempotency-Key` and body in this channel to
          *     retrieve the original post without repeating delivery. Reusing a key
@@ -3660,7 +3698,7 @@ export interface paths {
          *     turns and replacement for that agent. Meadow records the attachment change
          *     and the `machine.agent_sign_in_detached` audit entry together.
          *
-         *     Restart running agents. Removal keeps the project sign-in and cannot
+         *     Restart running agents. Removal keeps your stored sign-in and cannot
          *     invalidate copies or revoke access at the provider. Snapshots, forks
          *     and persistent Mac copies stay blocked.
          *
@@ -7010,12 +7048,103 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Preview or copy your own sign-ins to this project
-         * @description Set preview to true first. Send the revision with preview false to copy that set. Occupied slots stay unchanged. A change to the set returns 409. Copies do not sync.
+         * Legacy no-op copy of agent sign-ins between projects
+         * @description User-level coding agent sign-ins are now automatically available across every
+         *     project you belong to in the account, so copying between projects is no longer
+         *     needed. This route remains for backwards compatibility and returns a 200 result
+         *     with `copied: 0` and an empty `sign_ins` list.
          *
-         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         *     Requires a signed-in account member, admin or owner, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
          */
         post: operations["copyAgentCredentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-logins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a user-level coding agent sign-in without a running machine
+         * @description Start one short-lived personal sign-in for your user profile in this account.
+         *     Once connected, the sign-in works across every project you belong to in this
+         *     account without copying. Open the link in a new tab and never share a sign-in
+         *     code. The provider must have enabled this integration.
+         *
+         *     Requires a signed-in account member, admin or owner and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        post: operations["startUserAgentLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-logins/{login_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example ual_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Check your user-level coding agent sign-in
+         * @description Wait at least `interval_seconds` from the last reply before checking again. Meadow polls for Codex approval and increases the delay after temporary failures.
+         *     A Claude sign-in with status `saving` is processing the code. Keep checking without submitting it again. Only `connected` confirms a save. Start a new sign-in after `failed` or `expired`.
+         *
+         *     Requires a signed-in account member, admin or owner and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        get: operations["getUserAgentLogin"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel your user-level coding agent sign-in
+         * @description Clear a pending attempt. A previous sign-in stays in place.
+         *
+         *     Requires a signed-in account member, admin or owner and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        delete: operations["cancelUserAgentLogin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-logins/{login_id}/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example ual_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a user-level Claude Code sign-in
+         * @description Submit the code once in the request body. Include the state suffix when supplied. If the reply is lost, check the sign-in status before taking another action.
+         *
+         *     Requires a signed-in account member, admin or owner and the `agent-sign-ins` flag. API keys cannot call this route.
+         */
+        post: operations["submitUserAgentLoginCode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7038,10 +7167,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start a project sign-in without a running machine
-         * @description Start one short-lived sign-in. Open the link in a new tab. Never share a sign-in code. The provider must have enabled this integration.
+         * Start a user-level coding agent sign-in (legacy project path)
+         * @description Delegates to the user-level direct sign-in flow (`POST /v1/agent-logins`). Start one short-lived sign-in. Open the link in a new tab. Never share a sign-in code. The provider must have enabled this integration.
          *
-         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         *     Requires a signed-in account member, admin or owner, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
          */
         post: operations["startProjectAgentLogin"];
         delete?: never;
@@ -7073,7 +7202,7 @@ export interface paths {
          * @description Wait at least `interval_seconds` from the last reply before checking again. Meadow polls for Codex approval and increases the delay after temporary failures.
          *     A Claude sign-in with status `saving` is processing the code. Keep checking without submitting it again. Only `connected` confirms a save. Start a new sign-in after `failed` or `expired`.
          *
-         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         *     Requires a signed-in account member, admin or owner, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
          */
         get: operations["getProjectAgentLogin"];
         put?: never;
@@ -7082,7 +7211,7 @@ export interface paths {
          * Cancel your project sign-in
          * @description Clear a pending attempt. A previous sign-in stays in place.
          *
-         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         *     Requires a signed-in account member, admin or owner, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
          */
         delete: operations["cancelProjectAgentLogin"];
         options?: never;
@@ -7114,7 +7243,7 @@ export interface paths {
          * Complete a Claude Code sign-in
          * @description Submit the code once in the request body. Include the state suffix when supplied. If the reply is lost, check the sign-in status before taking another action.
          *
-         *     Requires a signed-in owner or admin, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
+         *     Requires a signed-in account member, admin or owner, `x-meadow-project` and the `agent-sign-ins` flag. API keys cannot call this route.
          */
         post: operations["submitProjectAgentLoginCode"];
         delete?: never;
@@ -7131,13 +7260,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the project's stored agent sign-ins
-         * @description Returns one entry per stored sign-in in the project in context, sorted by agent
-         *     and then name. The sign-in itself is never returned: `last4` shows the last
-         *     four characters of the Codex or Antigravity refresh token or of the Claude
-         *     Code token, so you can tell which login is stored.
+         * List your stored coding agent sign-ins
+         * @description Returns only the caller's own user-level coding agent sign-ins in this account,
+         *     sorted by agent and then name. No `x-meadow-project` header is required. Even an
+         *     account admin or owner cannot list another person's personal sign-ins. The
+         *     sign-in itself is never returned: `last4` shows the last four characters of the
+         *     Codex or Antigravity refresh token or of the Claude Code token, so you can tell
+         *     which login is stored.
          *
-         *     Scope: `admin`.
+         *     Scope: `admin` (for API keys), or any signed-in account member.
          */
         get: operations["listAgentCredentials"];
         put?: never;
@@ -7164,22 +7295,21 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Verify a stored coding agent sign-in against its provider
-         * @description Runs a non-destructive health check for one stored coding agent sign-in in
-         *     the project in context. If Meadow already tracks an active cooldown or review
-         *     hold for that sign-in, Meadow returns `rate_limited` immediately without
-         *     calling the provider. Otherwise Meadow probes the upstream provider with a
-         *     short timeout and classifies the response as `valid`, `revoked`,
-         *     `org_disabled`, `rate_limited`, or `unverified`.
+         * Verify one of your stored coding agent sign-ins against its provider
+         * @description Runs a non-destructive health check for one of your stored user-level coding
+         *     agent sign-ins. No `x-meadow-project` header is required. If Meadow already
+         *     tracks an active cooldown or review hold for that sign-in, Meadow returns
+         *     `rate_limited` immediately without calling the provider. Otherwise Meadow probes
+         *     the upstream provider with a short timeout and classifies the response as
+         *     `valid`, `revoked`, `org_disabled`, `rate_limited`, or `unverified`.
          *
-         *     Only the person who stored the sign-in (or an API key they created with the
-         *     `admin` scope) may verify it. Raw tokens and upstream error bodies are never
-         *     returned or logged. Records an `agent_credential.verified` audit log entry
-         *     with the credential ID and status. Only Claude Code uses `model`.
-         *     Expired sessions, missing model permissions and incomplete responses
-         *     return `unverified`.
+         *     Only the owning person (or a human-created API key they created with the `admin`
+         *     scope, never a machine-minted key) may verify it. Another person's credential id
+         *     returns 404. Raw tokens and upstream error bodies are never returned or logged.
+         *     Records an `agent_credential.verified` audit log entry with the credential ID
+         *     and status. Only Claude Code uses `model`.
          *
-         *     Scope: `admin`.
+         *     Scope: `admin` (for API keys), or a signed-in account member, admin or owner.
          */
         post: operations["verifyAgentCredential"];
         delete?: never;
@@ -7203,11 +7333,13 @@ export interface paths {
         };
         get?: never;
         /**
-         * Store or replace the project's sign-in for an agent
-         * @description Stores the sign-in, encrypted, in place of any earlier one. Meadow never
-         *     returns it. Machines that already started keep the copy they were given.
-         *     For `claude-code` and `antigravity` this acts on the sign-in named `default`;
-         *     use `PUT /v1/agent-credentials/{agent}/{name}` to store under another name.
+         * Store or replace your default user-level sign-in for an agent
+         * @description Stores your personal sign-in under the name `default`, encrypted, in place of
+         *     any earlier one with that name. No `x-meadow-project` header is required. Once
+         *     stored, you can use it across every project you belong to in this account.
+         *     Meadow never returns the secret. Machines that already started keep the copy
+         *     they were given. Use `PUT /v1/agent-credentials/{agent}/{name}` to store under
+         *     another name.
          *
          *     For `claude-code`, run `claude setup-token` on your own machine, sign in
          *     with the Claude account the machines should use, and send the token it
@@ -7226,7 +7358,7 @@ export interface paths {
          *     `$HOME/.agy-meadow/.gemini/antigravity-cli/antigravity-oauth-token` as
          *     `credential`. Meadow checks that the file is JSON with a `token.refresh_token`
          *     and does not call Google to check it. Each person can store at most one
-         *     `antigravity` sign-in per project.
+         *     `antigravity` sign-in per account.
          *
          *     For `codex`, sign in on your own machine with a fresh Codex home, so the login
          *     Meadow holds is separate from the one on your laptop:
@@ -7242,23 +7374,24 @@ export interface paths {
          *     again. Meadow checks that the file is JSON with a ChatGPT refresh token. It does
          *     not call OpenAI to check it.
          *
-         *     Scope: `admin`.
+         *     Scope: `admin` (for API keys), or a signed-in account member, admin or owner.
          */
         put: operations["putAgentCredential"];
         post?: never;
         /**
-         * Delete the project's sign-in for an agent
-         * @description Deletes the stored sign-in. For `claude-code` and `antigravity` this acts on
-         *     the sign-in named `default`; use `DELETE /v1/agent-credentials/{agent}/{name}`
-         *     for other names. New machines with this `agent` are refused once the project
-         *     stores none. A machine still starting fails its attempt with a detail
-         *     that says the sign-in is gone. Machines that already started keep their copy
-         *     until they end. To end that login everywhere, sign out of it at the provider
-         *     too.
+         * Delete your default user-level sign-in for an agent
+         * @description Deletes your stored sign-in named `default`. No `x-meadow-project` header is
+         *     required. Use `DELETE /v1/agent-credentials/{agent}/{name}` for other names.
+         *     Only the owning person (or a human-created API key they created with the `admin`
+         *     scope) can delete it. Even an account admin or owner cannot delete another
+         *     person's sign-in. New machines with this `agent` are refused once you store none.
+         *     A machine still starting fails its attempt with a detail that says the sign-in
+         *     is gone. Machines that already started keep their copy until they end. To end
+         *     that login everywhere, sign out of it at the provider too.
          *
-         *     Returns 404 when the project stores no sign-in for the agent.
+         *     Returns 404 when you store no sign-in named `default` for the agent.
          *
-         *     Scope: `admin`.
+         *     Scope: `admin` (for API keys), or a signed-in account member, admin or owner.
          */
         delete: operations["deleteAgentCredential"];
         options?: never;
@@ -7277,8 +7410,7 @@ export interface paths {
                  */
                 agent: components["schemas"]["Agent"];
                 /**
-                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`. A `codex` sign-in is
-                 *     always named `default`.
+                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`.
                  * @example experts
                  */
                 name: string;
@@ -7287,46 +7419,240 @@ export interface paths {
         };
         get?: never;
         /**
-         * Store or replace one named sign-in for an agent
-         * @description Stores the sign-in under `name`, encrypted, in place of any earlier one with
-         *     that name. Meadow never returns it. A project stores up to 20 `claude-code`
-         *     sign-ins and up to 20 `antigravity` sign-ins (at most 1 `antigravity` sign-in
-         *     per person per project); one more returns 400 `agent_sign_in_limit_reached`.
-         *     A `claude-code` or `antigravity` sign-in belongs to the person who stores it:
-         *     the signed-in person, or the person who created the calling key. A key no
-         *     person created, such as one minted by another key, gets 403
-         *     `agent_sign_in_not_yours`, and so does a store over a name another person's
-         *     sign-in holds. A `codex` sign-in takes only the name `default`, and this route
-         *     then does the same as `PUT /v1/agent-credentials/codex`.
+         * Store or replace one named user-level sign-in for an agent
+         * @description Stores your personal sign-in under `name`, encrypted, in place of any earlier
+         *     one with that name. No `x-meadow-project` header is required. Once stored, you
+         *     can use it across every project you belong to in this account. Meadow never
+         *     returns it. Each person can store up to 20 `claude-code` sign-ins, up to 20
+         *     `codex` sign-ins, and at most 1 `antigravity` sign-in per account; one more
+         *     returns 400 `agent_sign_in_limit_reached`. A sign-in belongs strictly to the
+         *     person who stores it: the signed-in person, or the person who created the
+         *     calling key. A key no person created, such as one minted by another key, gets
+         *     403 `agent_sign_in_not_yours`.
          *
-         *     For `claude-code`, run `claude setup-token` on your own machine, sign in with
-         *     the Claude account this sign-in is for, and send the token it prints as
-         *     `credential`. For `antigravity`, sign in with
-         *     `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy` in a fresh home and send the
-         *     resulting `antigravity-oauth-token` JSON file as `credential`. Meadow checks
-         *     shape only and does not call the provider to verify it.
-         *
-         *     Scope: `admin`.
+         *     Scope: `admin` (for API keys), or a signed-in account member, admin or owner.
          */
         put: operations["putNamedAgentCredential"];
         post?: never;
         /**
-         * Delete one named sign-in for an agent
-         * @description Deletes the stored sign-in with this name. The `admin` scope or role is
-         *     required, so the person who stored it or any admin can delete it. A machine
-         *     still starting with it
-         *     fails its attempt with a detail that says the sign-in is gone. Machines that
-         *     already started keep their copy until they end. To end that login everywhere,
-         *     sign out of it at the provider too.
+         * Delete one of your named user-level sign-ins for an agent
+         * @description Deletes your stored sign-in with this name. No `x-meadow-project` header is
+         *     required. Only the owning person (or a human-created API key they created with
+         *     the `admin` scope) can delete it. Even an account admin or owner cannot delete
+         *     another person's sign-in. A machine still starting with it fails its attempt
+         *     with a detail that says the sign-in is gone. Machines that already started keep
+         *     their copy until they end. To end that login everywhere, sign out of it at the
+         *     provider too.
          *
-         *     Returns 404 when the project stores no sign-in with this name for the agent.
+         *     Returns 404 when you store no sign-in with this name for the agent.
          *
-         *     Scope: `admin`.
+         *     Scope: `admin` (for API keys), or a signed-in account member, admin or owner.
          */
         delete: operations["deleteNamedAgentCredential"];
         options?: never;
         head?: never;
+        /**
+         * Rename one of your stored coding agent sign-ins
+         * @description Renames one of your stored user-level coding agent sign-ins in place without
+         *     changing its immutable id or re-encrypting its secret. No `x-meadow-project`
+         *     header is required. Returns 404 when no sign-in with this name belongs to you
+         *     (even if another person in the account uses that name). Returns 409 when the
+         *     target name is already in use by another of your sign-ins for this agent, or
+         *     when `expected_updated_at` does not match. Emits an `agent_credential.renamed`
+         *     audit entry.
+         *
+         *     Scope: `admin` (for API keys), or a signed-in account member, admin or owner.
+         */
+        patch: operations["renameAgentCredential"];
+        trace?: never;
+    };
+    "/v1/user-api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your personal model provider API keys
+         * @description Lists only your own stored personal model provider API keys in this account,
+         *     without secrets. No `x-meadow-project` header is required. Personal keys follow
+         *     you across every project you can access in this account and are never visible
+         *     to teammates or account admins.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        get: operations["listUserAPIKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/user-api-keys/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The model provider this personal API key authenticates with.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["PersonalAPIKeyProvider"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store or replace your default personal API key for a provider
+         * @description Stores your encrypted personal API key under name `default` for `provider`,
+         *     in place of any earlier key with that name. No `x-meadow-project` header is
+         *     required. Meadow never returns the secret. Each person can store up to 50
+         *     personal API keys per account.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        put: operations["putUserAPIKey"];
+        post?: never;
+        /**
+         * Delete your default personal API key for a provider
+         * @description Delete the saved key named `default` for `provider` from Meadow. If the key
+         *     leaked, revoke it with the provider too. Deletion succeeds immediately even if
+         *     an agent profile references it. Creating or routing a machine with a profile
+         *     referencing a deleted personal key fails closed with 400 `parameter_invalid`.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        delete: operations["deleteUserAPIKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/user-api-keys/{provider}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The model provider this personal API key authenticates with.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["PersonalAPIKeyProvider"];
+                /**
+                 * @description The personal API key name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example work
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store or replace one named personal API key for a provider
+         * @description Stores your encrypted personal API key under `name` for `provider`, in place
+         *     of any earlier key with that name. No `x-meadow-project` header is required.
+         *     Meadow never returns the secret. Each person can store up to 50 personal API
+         *     keys per account.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        put: operations["putNamedUserAPIKey"];
+        post?: never;
+        /**
+         * Delete one named personal API key for a provider
+         * @description Delete the saved key with this name for `provider` from Meadow. If the key
+         *     leaked, revoke it with the provider too. Deletion succeeds immediately even if
+         *     an agent profile references it.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        delete: operations["deleteNamedUserAPIKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your personal agent harness profiles
+         * @description Lists only your own personal agent harness profiles in this account, default
+         *     profile first and then alphabetical by name. No `x-meadow-project` header is
+         *     required. Profiles are strictly private to their owner.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        get: operations["listAgentProfiles"];
+        put?: never;
+        /**
+         * Create a personal agent harness profile
+         * @description Creates a named multi-harness agent profile owned strictly by you across all
+         *     projects you can access in this account. No `x-meadow-project` header is
+         *     required. Setting `is_default: true` atomically clears any previous default
+         *     profile in the same transaction. Every `personal_api_key` harness must reference
+         *     an existing key in your personal `user-api-keys` store. Each person can store
+         *     up to 50 profiles per account.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        post: operations["createAgentProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-profiles/{profile}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent profile name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example work
+                 */
+                profile: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one of your personal agent harness profiles
+         * @description Returns one of your personal agent harness profiles by name. Returns 404 when
+         *     no profile with this name belongs to you. No `x-meadow-project` header is required.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        get: operations["getAgentProfile"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete one of your personal agent harness profiles
+         * @description Deletes one of your personal agent harness profiles by name. Returns 404 when
+         *     no profile with this name belongs to you. No `x-meadow-project` header is required.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        delete: operations["deleteAgentProfile"];
+        options?: never;
+        head?: never;
+        /**
+         * Update one of your personal agent harness profiles
+         * @description Updates `name`, `is_default`, or `harnesses` on one of your personal agent
+         *     harness profiles. Supports optimistic concurrency via `expected_updated_at`.
+         *     Setting `is_default: true` atomically clears any previous default profile in
+         *     the same transaction. No `x-meadow-project` header is required.
+         *
+         *     Scope: `admin` (for human-created API keys), or a signed-in account member, admin or owner.
+         */
+        patch: operations["updateAgentProfile"];
         trace?: never;
     };
     "/v1/budget": {
@@ -7419,7 +7745,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ask for access to the private beta
+         * Request account access
          * @description It needs no key and no session, and it is the only public write.
          *     The Meadow website calls it from its server when someone fills in the access
          *     form. It stores the request for Meadow's operators, who approve it with
@@ -11521,20 +11847,27 @@ export interface components {
             /**
              * @description Providers to try, in this order. When neither `order`, `only`, nor
              *     `all_enabled: true` is set, Meadow uses the project's order; otherwise
-             *     plain Linux CPU creates use `daytona` then `modal`, GPU creates also
-             *     consider configured managed GPU providers (`instabox`, `munito`,
-             *     `primeintellect`)
-             *     while excluding opt-in cloud VM and GPU providers (`aws`, `beam`, `boxd`,
-             *     `digitalocean`, `gcp`, `lambda`, `runpod`), and `os: "macos"` prefers
-             *     per-second macOS providers (`hyperbrowser` and `offstage`) ahead of 24-hour
-             *     lease providers (`daytona`, `instabox`), which require
+             *     plain Linux CPU creates start with `daytona` then `modal` and append
+             *     remaining enabled, verified managed Linux machine providers in slug order
+             *     (unless `all_enabled: false` restricts the pool to `daytona` and `modal`),
+             *     GPU creates also consider configured managed GPU providers (`instabox`,
+             *     `munito`, `primeintellect`), and `os: "macos"` prefers per-second macOS
+             *     providers (`hyperbrowser` and `offstage`) ahead of 24-hour lease providers
+             *     (`daytona`, `instabox`), which require
              *     `reservation.accept_minimum_charge: true` or
-             *     `allow_reserved_lease: true`. Setting `sort` alone does not opt into
-             *     explicit-only providers; use `only`, `order`, project
-             *     `routing.machines`, or `all_enabled: true`. When `order` is set,
-             *     providers not named are never tried, with or without `allow_fallbacks`.
-             *     A named provider with no usable key is skipped. When no named provider
-             *     has one, the create returns 422 `no_provider_key`.
+             *     `allow_reserved_lease: true`. Opt-in cloud VM, browser, and hybrid
+             *     providers (`aws`, `beam`, `digitalocean`, `gcp`, `kernel`, `lambda`,
+             *     `openrelay`) never join unpinned routes; opt in through `only`, `order`,
+             *     project `routing.machines`, or `all_enabled: true` (setting `sort` alone
+             *     does not opt in). Placement-suspended providers (`boxd`, `runpod`) are
+             *     excluded from every route with reason `unsupported` and requirement
+             *     `provider`; naming them or passing `all_enabled: true` cannot reopen
+             *     placement. BYOC (`byoc`) never joins unpinned routes and requires explicit
+             *     selection (`only` or `order`), `isolation: "host"`, and owner-only person
+             *     or personal-key credentials. When `order` is set, providers not named are
+             *     never tried, with or without `allow_fallbacks`. A named provider with no
+             *     usable key is skipped. When no named provider has one, the create returns
+             *     422 `no_provider_key`.
              */
             order?: components["schemas"]["MachineProviderRef"][];
             /**
@@ -11543,22 +11876,23 @@ export interface components {
              */
             only?: components["schemas"]["MachineProviderRef"][];
             /**
-             * @description When true and neither `order` nor `only` restricts the route, Meadow
-             *     considers every enabled, checked machine provider key in the project
-             *     (including opt-in cloud VM and GPU providers `aws`, `beam`, `boxd`,
-             *     `digitalocean`, `gcp`, `lambda`, and `runpod`) that meets the request's
-             *     capabilities, OS, isolation, GPU, region and resource requirements.
-             *     A provider that takes no new machines (`boxd` and `runpod` for now) is
-             *     left out with reason `unsupported` and requirement `provider`. A route
-             *     left with no provider returns 400 `no_eligible_provider`.
-             *     When no `order` or `sort` is set, candidates sort by `price`. Leaving
-             *     this out or setting it to `false` keeps the automatic route (`daytona`
-             *     then `modal` for Linux CPU, plus configured managed GPU providers for
-             *     GPU creates and per-second macOS providers first for `os: "macos"`),
-             *     even when `sort` is set. An explicit `only` set is never widened by
-             *     newly saved keys, and a locked project rejects a request override with
-             *     403.
-             * @default false
+             * @description Controls automatic pool expansion when neither `order` nor `only` restricts
+             *     the route. When `true`, Meadow considers every enabled, checked machine
+             *     provider key in the project (including opt-in cloud VM, browser, and hybrid
+             *     providers `aws`, `beam`, `digitalocean`, `gcp`, `kernel`, `lambda`, and
+             *     `openrelay`) that meets the request's capabilities, OS, isolation, GPU,
+             *     region and resource requirements, and sorts candidates by `price` when no
+             *     `order` or `sort` is set. Placement-suspended providers (`boxd` and
+             *     `runpod`) stay excluded with reason `unsupported` and requirement
+             *     `provider`, and `byoc` still requires explicit selection, owner-only
+             *     credentials, and `isolation: "host"`. A route left with no provider
+             *     returns 400 `no_eligible_provider`. When omitted, unpinned routes start
+             *     with `daytona` then `modal` and append enabled, verified managed machine
+             *     providers (excluding opt-in providers, suspended providers, and `byoc`).
+             *     Setting `all_enabled` to `false` restricts the automatic pool strictly to
+             *     `daytona` then `modal`. An explicit `only` set is never widened by newly
+             *     saved keys, and a locked
+             *     project rejects a request override with 403.
              */
             all_enabled?: boolean;
             /**
@@ -12406,7 +12740,7 @@ export interface components {
          *       "error": null,
          *       "machine_ended": false,
          *       "created_at": "2026-01-01T00:50:00Z",
-         *       "expires_at": "2026-01-01T01:19:00Z"
+         *       "expires_at": "2026-01-01T01:20:00Z"
          *     }
          */
         Snapshot: {
@@ -12735,9 +13069,9 @@ export interface components {
             max_cpu?: number;
             /** @description Maximum memory in MiB supported on this configuration, when enforced by the provider adapter. Omitted when unknown or plan-dependent. */
             max_memory_mb?: number;
-            /** @description Maximum disk in MiB on the largest shape for this configuration. Smaller shapes may have lower limits. Omitted when unknown or plan-dependent. */
+            /** @description Maximum disk in MiB on the largest shape for this configuration (per GPU on configurations that scale disk with GPU count, such as Daytona GPU machines). Enforced during routing: requests above this limit exclude the configuration with requirement `resources.disk_mb`. Omitted when unknown or plan-dependent. */
             max_disk_mb?: number;
-            /** @description True when the caller can publish a declared port on this configuration using `POST /v1/machines/{machine_id}/ports/{port}`. False when public ports are disabled for the caller. */
+            /** @description True when this configuration supports publishing a declared port, public ports are enabled for the caller, and the project has `allow_public_ports` set to true. */
             supports_public_ports?: boolean;
             /**
              * @description Set when each create on this configuration buys a whole machine for this many
@@ -13725,7 +14059,7 @@ export interface components {
             resources?: components["schemas"]["Resources"];
             /**
              * @description Environment variables for every command in the machine. Keys must not be empty. Values are never returned by the API.
-             *     Unless `model_access` is sent, Meadow does not set `MEADOW_BASE_URL` or `MEADOW_API_KEY` in a machine. When `model_access` is sent, setting any of its injected variables in `env` returns 400.
+             *     Unless `model_access` or a `profile` with a `project_relay` harness is sent, Meadow does not set `MEADOW_BASE_URL` or `MEADOW_API_KEY` in a machine. Setting any variable injected by `model_access` or `profile` in `env` returns 400.
              */
             env?: {
                 [key: string]: string;
@@ -13830,8 +14164,9 @@ export interface components {
              *     provider-specific wait options such as `provider.options.daytona.queue_timeout_minutes`,
              *     and is rejected on BYOC requests (including `owned_first` cloud overflow).
              *     While queued, the machine holds zero spend and zero active machine slots.
-             *     Behind the feature flag `sandbox-capacity-queue`, off by default: while it is off,
-             *     sending a positive value returns 403 `feature_disabled`.
+             *     Guarded by the `sandbox-capacity-queue` feature flag (on by default as an
+             *     operator kill switch). When turned off for an account, sending a positive value
+             *     returns 403 `feature_disabled`.
              */
             queue_timeout_seconds?: number;
             /**
@@ -13850,25 +14185,54 @@ export interface components {
              */
             ssh?: boolean;
             /**
-             * @description Start the machine with this coding agent signed in, using a sign-in the
-             *     project stores (`PUT /v1/agent-credentials/{agent}`). The machine's
-             *     `agent_sign_in` says which one. For `codex`, Meadow writes the stored
-             *     `auth.json` to `$HOME/.codex/auth.json` of the machine's default user, mode
-             *     0600. For `claude-code`, Meadow sets `CLAUDE_CODE_OAUTH_TOKEN` in the `env`
-             *     of `$HOME/.claude/settings.json` (mode 0600), keeping any other settings the
-             *     image has there, so `claude -p` in any `exec` runs on that Claude account.
-             *     For `antigravity`, Meadow writes the stored `antigravity-oauth-token` JSON
-             *     file to `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600)
-             *     and sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` in the machine environment so
+             * @description Start the machine configured from one of your personal agent harness profiles
+             *     (`POST /v1/agent-profiles`). Applies each configured harness's authentication
+             *     mode (`subscription`, `project_relay`, or `personal_api_key`), config files,
+             *     and optional `default_model` before the machine becomes `running`.
+             *
+             *     When any harness uses `project_relay`, Meadow implicitly injects `MEADOW_API_KEY`
+             *     and `MEADOW_BASE_URL` plus only that harness's relay aliases (`ANTHROPIC_API_KEY`
+             *     and `ANTHROPIC_BASE_URL` for `claude-code`, `OPENAI_API_KEY` and `OPENAI_BASE_URL`
+             *     for `codex`, `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL` for `antigravity`;
+             *     `opencode` writes `~/.config/opencode/opencode.json`). Combining `profile` with
+             *     `model_access` suppresses implicit default SDK aliases and configures each
+             *     `project_relay` harness directly. `project_relay` requires the
+             *     `machine-model-access` feature flag and the `models` scope on the calling API key.
+             *
+             *     When any harness uses `personal_api_key`, Meadow automatically enforces
+             *     `private_owner_only: true`, rejects explicit `private_owner_only: false` with 400
+             *     `parameter_invalid`, and rejects `queue_timeout_seconds` with 400 `parameter_invalid`.
+             *
+             *     Mutually exclusive with `agent`, `agent_sign_in`, and `agents`. Refused with 400
+             *     when `no_env` is true, when a `safe_for_third_parties` environment forces `no_env`,
+             *     when `sidecars` are set, or on dashboard browser runs
+             *     (`POST /v1/dashboard/machines/run` and `POST /v1/dashboard/machines/route`).
+             *     `POST /v1/machines` and `POST /v1/machines/route` require a human-created Meadow
+             *     API key (never a machine-minted key). Dashboard sessions manage profiles and
+             *     personal keys via `/v1/agent-profiles*` and `/v1/user-api-keys*`.
+             */
+            profile?: string;
+            /**
+             * @description Start the machine with this coding agent signed in, using one of your
+             *     stored sign-ins in this account (`PUT /v1/agent-credentials/{agent}`).
+             *     The machine's `agent_sign_in` says which one. For `codex`, Meadow writes
+             *     the stored `auth.json` to `$HOME/.codex/auth.json` of the machine's default
+             *     user, mode 0600. For `claude-code`, Meadow sets `CLAUDE_CODE_OAUTH_TOKEN`
+             *     in the `env` of `$HOME/.claude/settings.json` (mode 0600), keeping any
+             *     other settings the image has there, so `claude -p` in any `exec` runs on
+             *     that Claude account. For `antigravity`, Meadow writes the stored
+             *     `antigravity-oauth-token` JSON file to
+             *     `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600) and
+             *     sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` in the machine environment so
              *     `agy -p` loads that file directly without a system keyring.
-             *     All three happen before the machine becomes `running`. A `claude-code` or
-             *     `antigravity` sign-in belongs to the person who stored it: only that person,
-             *     or a key they created, can start a machine with it, and the pick without
+             *     All three happen before the machine becomes `running`. Every coding agent
+             *     sign-in belongs to the person who stored it: only that person, or a key
+             *     they created, can start a machine with it, and the pick without
              *     `agent_sign_in` takes only that person's sign-ins. Another key, or a key
-             *     no person created, gets 403 `agent_sign_in_not_yours`. Commands run as another
-             *     `user` do not see the sign-in. Meadow does not install the agent: use an
-             *     image that has it, or install it with `exec`. Returns 400
-             *     `parameter_invalid` when the project stores no sign-in for the agent. With
+             *     no person created, gets 403 `agent_sign_in_not_yours`. Commands run as
+             *     another `user` do not see the sign-in. Meadow does not install the agent:
+             *     use an image that has it, or install it with `exec`. Returns 400
+             *     `parameter_invalid` when you store no sign-in for the agent. With
              *     `codex`, also when `env` sets `CODEX_API_KEY` or `CODEX_HOME`. With
              *     `claude-code`, also when `env` or `model_access.env_aliases` sets
              *     `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
@@ -13884,11 +14248,12 @@ export interface components {
              */
             agent?: "codex" | "claude-code" | "antigravity";
             /**
-             * @description With `agent`, the name of the stored sign-in to use. Left out, Meadow picks
-             *     the caller's own sign-in for the agent that no create has used for
-             *     longest, so creates spread across that person's sign-ins. A `codex` sign-in is always named
-             *     `default`. Returns 400 `parameter_invalid` when the project has no sign-in
-             *     with this name, when `agent` is left out, or when `agents` is also sent.
+             * @description With `agent`, the name of your stored sign-in to use (`codex`, `claude-code`,
+             *     or `antigravity`). Left out, Meadow picks your own sign-in for the agent that
+             *     no create has used for longest, except when you have more than one migrated
+             *     `antigravity` sign-in, which requires an explicit name. Returns 400
+             *     `parameter_invalid` when you store no sign-in with this name, when `agent` is
+             *     left out, or when `agents` is also sent.
              */
             agent_sign_in?: string;
             /**
@@ -13954,6 +14319,9 @@ export interface components {
              * @description Restrict this machine exclusively to the owning person and their own non-machine
              *     API keys. Other project members, unrelated API keys, machine keys, snapshots,
              *     and forks are blocked permanently. Requires a caller backed by a person.
+             *     Profiles containing any `personal_api_key` harness enforce `private_owner_only: true`
+             *     automatically and reject explicit `private_owner_only: false` with 400
+             *     `parameter_invalid`.
              * @default false
              */
             private_owner_only?: boolean;
@@ -14331,12 +14699,14 @@ export interface components {
              *
              *     `docker` with no `image`, `image_id`, or `snapshot_id` uses a Docker-ready
              *     default image with `dockerd` running before `status` reaches `running`.
-             *     Daytona starts `docker:28.3.3-dind` and boots `dockerd` automatically. Blaxel
-             *     starts `blaxel/docker-in-sandbox:latest`. Boat and InstaBox Firecracker run
-             *     `dockerd` in their default images. Other providers are skipped on no-image
-             *     `docker` creates unless you pass `image`, `image_id`, or `snapshot_id`.
-             *     Combining `docker` and `desktop` with no image keeps only providers whose
-             *     default image has both, such as InstaBox Firecracker.
+             *     Daytona, Modal (`vm` runtime), and Prime Intellect start `docker:28.3.3-dind`
+             *     and boot `dockerd` automatically. Blaxel starts
+             *     `blaxel/docker-in-sandbox:latest`. Munito, Boat, and InstaBox Firecracker
+             *     run `dockerd` in their default images. Other providers (including E2B and
+             *     Vercel) are skipped on no-image `docker` creates unless you pass `image`,
+             *     `image_id`, or `snapshot_id`. Combining `docker` and `desktop` with no image
+             *     keeps only providers whose single default image has both, such as InstaBox
+             *     Firecracker and Munito (`munito.ai/template:desktop`).
              *
              *     `ssh` also turns SSH on, as `ssh: true` does. `ports` only filters: list the
              *     ports in `ports` as before. `volumes` filters providers now, and the routes that use it are not
@@ -14493,8 +14863,11 @@ export interface components {
          *     non-conflicting SDK alias, omits default SDK aliases that conflict with the
          *     requested agents (`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` for `claude-code`;
          *     `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL` for `antigravity`), and writes each
-         *     agent's mode 0600 sign-in file separately. Pass `{}` to inherit the calling key's
-         *     bounds without extra limits. The caller needs both `machines` and `models` scopes.
+         *     agent's mode 0600 sign-in file separately. When combined with `profile`, Meadow
+         *     injects `MEADOW_API_KEY` and `MEADOW_BASE_URL`, suppresses implicit default SDK
+         *     aliases, and configures each `project_relay` harness directly. Pass `{}` to inherit
+         *     the calling key's bounds without extra limits. The caller needs both `machines` and
+         *     `models` scopes.
          *     Raw provider keys never enter the machine, the minted key is revoked when the
          *     machine ends, and snapshots, forks and persistent copies of the machine are refused.
          *
@@ -14981,20 +15354,31 @@ export interface components {
              */
             count: number;
         };
+        /**
+         * @example {
+         *       "provider": "daytona",
+         *       "reason": "unsupported",
+         *       "requirement": "resources.disk_mb",
+         *       "detail": "no daytona non-GPU configuration allows disk_mb above 10240"
+         *     }
+         */
         MachineRouteExclusion: {
             /** @enum {string} */
             provider: "daytona" | "modal" | "e2b" | "blaxel" | "vercel" | "instabox" | "boat" | "primeintellect" | "munito" | "blacksmith" | "hyperbrowser" | "boxesdev" | "sail" | "openrelay" | "agent37" | "kernel" | "offstage" | "starsling" | "digitalocean" | "boxd" | "byoc" | "aws" | "gcp" | "runpod" | "lambda" | "beam";
             /**
-             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `allow_reserved_lease: true` or `reservation.accept_minimum_charge: true`, or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `gpu` when no configuration offers a requested GPU alongside the rest of the request; `timeout_seconds` when no configuration allows the requested `timeout_seconds` alongside the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key; `private_network_on_other_provider` when `private_network_id` names a network on another provider or key, or the provider has no private networks; `region` when the configuration does not list `region`, cannot place this create there, or a `provider.options` entry names another region; `exceeds_max_usd_per_hour` when the candidate hourly list price exceeds `provider.max_usd_per_hour`; `price_unknown` when the candidate hourly price is unknown under `provider.max_usd_per_hour`; `max_per_provider` when the provider already has `provider.max_per_provider` active machines in this project.
+             * @description `no_provider_key` or `unsupported`, as in `attempts[].reason`; `missing_capability` when no configuration of the provider has every name in `capabilities`; `snapshot_on_other_provider` when `snapshot_id` names a snapshot on another provider or key; `ignored` when `provider.ignore` names it; `os` when no configuration runs `os`; `reservation` when the only configuration that runs `os` buys a machine for a fixed period and the create did not send `allow_reserved_lease: true` or `reservation.accept_minimum_charge: true`, or asked for `count` above 1; `isolation` when no configuration at or above `isolation` also meets the rest of the request; `gpu` when no configuration offers a requested GPU alongside the rest of the request, or when every configuration that otherwise matches a CPU-only request requires a GPU; `timeout_seconds` when no configuration allows the requested `timeout_seconds` alongside the rest of the request; `volume_on_other_provider` when a volume in `volumes` is bound to another provider or key; `private_network_on_other_provider` when `private_network_id` names a network on another provider or key, or the provider has no private networks; `region` when the configuration does not list `region`, cannot place this create there, or a `provider.options` entry names another region; `exceeds_max_usd_per_hour` when the candidate hourly list price exceeds `provider.max_usd_per_hour`; `price_unknown` when the candidate hourly price is unknown under `provider.max_usd_per_hour`; `max_per_provider` when the provider already has `provider.max_per_provider` active machines in this project.
              * @example no_provider_key
              */
             reason: string;
             /**
-             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `private_network_id`, `provider.ignore`, `provider.max_usd_per_hour`, `provider.max_per_provider`, `os`, `isolation`, `gpu`, `timeout_seconds`, `region`, `reservation.accept_minimum_charge` or `count`. Null with `no_provider_key` and `unsupported`.
-             * @example docker
+             * @description What left the provider out. With `missing_capability`: the first capability the provider lacks. With the other filter reasons: the request field, `snapshot_id`, `volumes`, `private_network_id`, `provider.ignore`, `provider.max_usd_per_hour`, `provider.max_per_provider`, `os`, `isolation`, `gpu`, `timeout_seconds`, `region`, `reservation.accept_minimum_charge` or `count`. Optional with `unsupported`: set to the offending field when a structured limit or placement rule excluded the provider (for example `resources.disk_mb`, `resources.cpu`, `resources.memory_mb`, or `provider`), and null otherwise. Null with `no_provider_key`.
+             * @example resources.disk_mb
              */
             requirement?: string | null;
-            /** @description What the provider cannot meet, for `unsupported`. */
+            /**
+             * @description What the provider cannot meet, for `unsupported`.
+             * @example no daytona non-GPU configuration allows disk_mb above 10240
+             */
             detail?: string | null;
         };
         /** @description One provider that Meadow moved to the end of a machine create's route, and why. */
@@ -16737,10 +17121,17 @@ export interface components {
              *     | `starsling_disk.deleted` | A key with the `admin` scope, or an owner or admin, deleted a StarSling Disk (`DELETE /v1/providers/starsling/disks`). `resource_id` is the disk name, and `details.values` holds `org`, `repository`, `repository_id` and `platforms`. |
              *     | `provider_template.tags_assigned` | A key with the `admin` scope, or an owner or admin, assigned tags to a provider template build. `resource_id` is the `name:tag` or `name:build_id` Meadow sent to the provider, and `details.values` holds `provider`, `build_id` and `tags`. |
              *     | `provider_template.tags_deleted` | A key with the `admin` scope, or an owner or admin, removed tags from a provider template. `resource_id` is the template name Meadow sent to the provider, and `details.values` holds `provider` and `tags`. |
-             *     | `agent_credential.created` | An agent sign-in was stored in the project in `project_id`. `resource_id` is the agent for `codex`, and agent:name for a named sign-in, such as `claude-code:experts`. Never the sign-in. |
-             *     | `agent_credential.replaced` | A project's agent sign-in was replaced. |
-             *     | `agent_credential.deleted` | A project's agent sign-in was deleted. |
+             *     | `agent_credential.created` | A user-level coding agent sign-in was stored. `resource_id` is `agent:name`, such as `claude-code:experts`. Never the sign-in. |
+             *     | `agent_credential.replaced` | A user-level coding agent sign-in was replaced. |
+             *     | `agent_credential.renamed` | A user-level coding agent sign-in was renamed with `PATCH /v1/agent-credentials/{agent}/{name}`. `details.values` holds `id`, `previous_name` and `name`, never the sign-in. |
+             *     | `agent_credential.deleted` | A user-level coding agent sign-in was deleted. |
              *     | `agent_credential.verified` | A stored agent sign-in was verified with `POST /v1/agent-credentials/{id}/verify`. `details.values` holds `status` and `id`, never the sign-in. |
+             *     | `user_api_key.created` | A personal model provider API key was stored with `PUT /v1/user-api-keys/{provider}` or `PUT /v1/user-api-keys/{provider}/{name}`. `resource_id` is `provider:name`, never the secret. |
+             *     | `user_api_key.replaced` | A personal model provider API key was replaced. Never the secret. |
+             *     | `user_api_key.deleted` | A personal model provider API key was deleted (directly or on member removal or viewer demotion). |
+             *     | `agent_profile.created` | A personal agent harness profile was created with `POST /v1/agent-profiles`. `resource_id` is the profile name. |
+             *     | `agent_profile.updated` | A personal agent harness profile was updated with `PATCH /v1/agent-profiles/{profile}`. |
+             *     | `agent_profile.deleted` | A personal agent harness profile was deleted (directly or on member removal or viewer demotion). |
              *     | `budget.updated` | A budget was set or replaced. |
              *     | `budget.deleted` | A budget was removed. |
              *     | `invite.created` | An owner invited an address. `details` holds `role`. Invite events use the same SHA-256 digest as the resource ID. |
@@ -16748,8 +17139,8 @@ export interface components {
              *     | `invite.resent` | An owner asked Meadow to email an open invite again. |
              *     | `member.updated` | A person's role changed. `details` holds the new `role` and the `previous_role`. |
              *     | `member.removed` | A person was removed, or left. |
-             *     | `access.approved` | Meadow's operators approved beta access for the account's first owner: the account was created, or its expired owner invite was renewed. `actor.type` is `system`. `details` holds `email`, `invite_id` (the invite digest), `invite_expires_at` and `renewed`. |
-             *     | `access.revoked` | Meadow's operators revoked a person's beta access: their open invite to this account was revoked, their membership removed, or both. `actor.type` is `system`. `details` holds `email`, `invite_revoked` and `membership_removed`. |
+             *     | `access.approved` | Meadow's operators approved account access for the account's first owner: the account was created, or its expired owner invite was renewed. `actor.type` is `system`. `details` holds `email`, `invite_id` (the invite digest), `invite_expires_at` and `renewed`. |
+             *     | `access.revoked` | Meadow's operators revoked a person's access: their open invite to this account was revoked, their membership removed, or both. `actor.type` is `system`. `details` holds `email`, `invite_revoked` and `membership_removed`. |
              *     | `member.joined` | A person accepted an invite. The resource is the invite digest, the actor is the person's session, and `details` holds `role`. |
              *     | `machine.stopped_at_limit` | Meadow deleted a running machine because a key with `limit_action` `stop_machines` (or `pause_machines` falling back to stop) spent its `limit`. |
              *     | `machine.paused_at_limit` | Meadow paused a running machine with a bounded auto-delete deadline (`paused_delete_at`) because a key with `limit_action` `pause_machines` spent its `limit`. |
@@ -18012,24 +18403,26 @@ export interface components {
             } | null;
         };
         /**
-         * @description A coding agent whose sign-in a project can store. `codex` is the OpenAI Codex CLI. `claude-code` is Anthropic's Claude Code CLI. `antigravity` is Google's Antigravity CLI (`agy`).
+         * @description A coding agent whose sign-in you can store in your account. `codex` is the OpenAI Codex CLI. `claude-code` is Anthropic's Claude Code CLI. `antigravity` is Google's Antigravity CLI (`agy`).
          * @enum {string}
          */
         Agent: "codex" | "claude-code" | "antigravity";
         /** @description One coding agent sign-in to inject into a machine at create time. */
         MachineAgentSpec: {
             agent: components["schemas"]["Agent"];
-            /** @description Name of the stored sign-in to use for `agent`. Left out, Meadow picks the caller's least-recently-used sign-in for that agent that is not cooling down (or `default` for `codex`). */
+            /** @description Name of your stored sign-in to use for `agent`. Left out, Meadow picks your least-recently-used sign-in for that agent that is not cooling down (for `antigravity`, an explicit name is required if you have more than one migrated sign-in). */
             sign_in?: string;
             pool?: components["schemas"]["AgentSignInPoolSelector"];
         };
         /**
          * @description A pool of the caller's own `claude-code` sign-ins for a `private_owner_only`
          *     machine. Send exactly one of `names` and `all_owned`. `all_owned` takes every
-         *     sign-in you store in the project now; one stored later needs a new attachment.
-         *     An empty list never means all. Every name must be one you stored: another
-         *     person's name refuses the whole pool with 403 `agent_sign_in_not_yours`. Behind
-         *     the `agent-sign-in-pools` feature flag.
+         *     `claude-code` sign-in you store in your account now (up to 20); one stored
+         *     later needs a new attachment. An empty list never means all. Because
+         *     sign-ins are strictly personal, any unknown name or name belonging to another
+         *     person returns 400 `parameter_invalid`, and `all_owned` with more than 20
+         *     migrated sign-ins returns 400 `parameter_invalid`. Behind the
+         *     `agent-sign-in-pools` feature flag.
          */
         AgentSignInPoolSelector: {
             names?: string[];
@@ -18467,7 +18860,7 @@ export interface components {
         };
         /** @description Request body for `POST /v1/machines/{machine_id}/inbox`. */
         SendMachineInboxMessageRequest: {
-            /** @description Arbitrary JSON payload (at most 64 KiB serialized). Written to `/run/meadow/inbox/<id>.json` and never executed as a command. */
+            /** @description Arbitrary JSON payload (at most 64 KiB serialized). Written to the machine inbox and never executed as a command. */
             body: unknown;
             /** @description Optional sender identifier. Defaults to the caller key or user id. */
             sender?: string;
@@ -18505,7 +18898,7 @@ export interface components {
             status: "pending" | "delivered" | "acked" | "expired";
             /**
              * Format: date-time
-             * @description When the file was written into `/run/meadow/inbox`, or null.
+             * @description When the file was written to the machine inbox, or null.
              */
             delivered_at?: string | null;
             /**
@@ -18660,7 +19053,7 @@ export interface components {
         /** @description Request body for `POST /v1/machines/{machine_id}/agent-sign-ins`. */
         AttachMachineAgentSignInRequest: {
             agent: components["schemas"]["Agent"];
-            /** @description Name of the stored sign-in to attach. Left out, Meadow picks the caller's least-recently-used sign-in for that agent (or `default` for `codex`). */
+            /** @description Name of your stored sign-in to attach. Left out, Meadow picks your least recently used sign-in for that agent (for `antigravity`, an explicit name is required if you have more than one migrated sign-in). */
             sign_in?: string;
             /**
              * @description When true, replace an already-attached sign-in for `agent` on this machine instead of returning 409 conflict.
@@ -18868,7 +19261,7 @@ export interface components {
         StartProjectAgentLoginRequest: {
             /** @description Either `codex` or `claude-code`. */
             agent: string;
-            /** @description Use `default` for Codex. */
+            /** @description Sign-in name (1 to 64 of a-z, 0-9, `_` and `-`). */
             name: string;
             /** @description Replace your existing sign-in only after approval. */
             replace?: boolean;
@@ -18878,11 +19271,11 @@ export interface components {
             code: string;
         };
         ProjectAgentLogin: {
-            /** @description Project sign-in attempt ID. */
+            /** @description Coding agent sign-in attempt ID. */
             id: string;
             /** @description Coding agent. */
             agent: string;
-            /** @description Project sign-in name. */
+            /** @description Coding agent sign-in name. */
             name: string;
             /** @description One of pending, saving, connected, cancelled, expired or failed. */
             status: string;
@@ -18898,7 +19291,7 @@ export interface components {
             /** @description Short Codex device code shown only when starting. */
             user_code?: string;
         };
-        /** @description A project's stored sign-in for one agent, without the sign-in itself. */
+        /** @description One of your stored user-level coding agent sign-ins, without the sign-in itself. */
         AgentCredential: {
             /**
              * @description The stored sign-in's fixed id (`ac_...`).
@@ -18907,12 +19300,12 @@ export interface components {
             id?: string;
             agent: components["schemas"]["Agent"];
             /**
-             * @description The sign-in's name. A `codex` sign-in is always `default`.
+             * @description The sign-in's name (1 to 64 of a-z, 0-9, `_` and `-`).
              * @example experts
              */
             name: string;
-            /** @description The project the sign-in belongs to. */
-            project_id: string;
+            /** @description Null for user-level sign-ins (which work across every project the owner belongs to). */
+            project_id?: string | null;
             /**
              * @description The last four characters of the Codex or Antigravity refresh token or of the Claude Code token, so you can tell which login is stored.
              * @example x9Yz
@@ -18925,26 +19318,39 @@ export interface components {
             account_email?: string;
             /**
              * Format: date-time
-             * @description When a machine create last picked this sign-in. Null for `codex`, and for a sign-in no create has picked.
+             * @description When a machine create last picked this sign-in, or null when no create has picked it.
              */
             last_used_at: string | null;
             /**
-             * @description The person a `claude-code` or `antigravity` sign-in belongs to: the signed-in
-             *     person who stored it, or the person who created the key that stored it. Only
-             *     that person, or a key they created, can start a machine with it. Null for
-             *     `codex`, which any key of the project with the `machines` scope can use.
+             * @description The person this sign-in belongs to: the signed-in person who stored it,
+             *     or the person who created the key that stored it. Only that person, or a
+             *     human-created key they created, can view, use, rename, verify, or delete it.
              */
             created_by_user_id: string | null;
             /**
              * Format: date-time
-             * @description When a sign-in with this agent and name was first stored in the project.
+             * @description When this sign-in was first stored.
              */
             created_at: string;
             /**
              * Format: date-time
-             * @description When the sign-in was last stored or replaced.
+             * @description When this sign-in was last stored, replaced, or renamed.
              */
             updated_at: string;
+        };
+        /** @description Rename a stored user-level coding agent sign-in in place. Unknown fields return 400. */
+        AgentCredentialPatch: {
+            /**
+             * @description The new sign-in name (1 to 64 of a-z, 0-9, `_` and `-`).
+             * @example work-claude
+             */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When set, rename the sign-in only if its `updated_at` timestamp matches
+             *     this value. Returns 409 `conflict` if the sign-in changed concurrently.
+             */
+            expected_updated_at?: string;
         };
         /** @description Unknown fields return 400. */
         AgentCredentialPut: {
@@ -19005,6 +19411,136 @@ export interface components {
             checked_at: string;
             /** @description Safe, scrubbed human-readable summary of the verification outcome. */
             detail: string;
+        };
+        /**
+         * @description Model provider slug supported for personal user API keys.
+         * @enum {string}
+         */
+        PersonalAPIKeyProvider: "anthropic" | "azure" | "bedrock" | "deepseek" | "google" | "openai" | "openrouter" | "vertex" | "xai";
+        /** @description Metadata for one of your stored personal model provider API keys, without the secret. */
+        UserAPIKey: {
+            /**
+             * @description Immutable personal API key id (`uak_...`).
+             * @example uak_0000a1b2
+             */
+            id: string;
+            provider: components["schemas"]["PersonalAPIKeyProvider"];
+            /**
+             * @description Personal API key name (1 to 64 of a-z, 0-9, `_` and `-`).
+             * @example default
+             */
+            name: string;
+            /**
+             * @description Last four characters of the API key or access key id, or empty for Vertex service accounts.
+             * @example a1b2
+             */
+            last4: string;
+            /** @description The person who owns this personal API key. */
+            created_by_user_id: string;
+            /**
+             * Format: date-time
+             * @description When this key was first stored.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When this key was last stored or replaced.
+             */
+            updated_at: string;
+        };
+        /** @description Store or replace a personal model provider API key. Unknown fields return 400. */
+        UserAPIKeyPut: {
+            /**
+             * @description Plain API key string for single-key providers (`anthropic`, `openai`, `google`,
+             *     `openrouter`, `xai`, `deepseek`) or a structured JSON credentials object
+             *     matching Meadow's provider credential schema (required for `vertex`, `bedrock`,
+             *     and `azure`). Never returned.
+             */
+            credentials: string | {
+                [key: string]: unknown;
+            };
+            /** @description When true, return 409 `conflict` if a key already exists under this provider and name. Cannot be combined with `expected_updated_at`. */
+            create_only?: boolean;
+            /**
+             * Format: date-time
+             * @description When set, replace only if `updated_at` matches this timestamp. Returns 409 `conflict` otherwise. Cannot be combined with `create_only`.
+             */
+            expected_updated_at?: string;
+        };
+        /**
+         * @description Authentication mode for a coding agent harness inside a machine.
+         * @enum {string}
+         */
+        AgentAuthMode: "subscription" | "project_relay" | "personal_api_key";
+        /** @description Configuration for one coding agent harness inside an agent profile. Unknown fields return 400. */
+        AgentHarnessConfig: {
+            auth_mode: components["schemas"]["AgentAuthMode"];
+            /** @description Optional sign-in name from `user_agent_sign_ins`. Only valid when `auth_mode` is `subscription`. Empty strings return 400 `parameter_invalid`. */
+            sign_in?: string;
+            pool?: components["schemas"]["AgentSignInPoolSelector"];
+            personal_key_provider?: components["schemas"]["PersonalAPIKeyProvider"];
+            /** @description Optional personal API key name (defaults to `default` when omitted). Only valid when `auth_mode` is `personal_api_key`. Empty strings return 400 `parameter_invalid`. */
+            personal_key_name?: string;
+            /** @description Optional default model configured on machine start. `codex` writes `~/.codex/config.toml` and `opencode` writes `~/.config/opencode/opencode.json` (file-only, no process env var); `claude-code` sets `ANTHROPIC_MODEL` and `~/.claude/settings.json`; `antigravity` sets `AGY_MODEL` and `~/.gemini/antigravity-cli/settings.json`. */
+            default_model?: string;
+        };
+        /** @description One of your personal multi-harness agent profiles. */
+        AgentProfile: {
+            /**
+             * @description Immutable agent profile id (`apf_...`).
+             * @example apf_0000a1b2
+             */
+            id: string;
+            /**
+             * @description Profile name (1 to 64 of a-z, 0-9, `_` and `-`).
+             * @example work
+             */
+            name: string;
+            /** @description True for your starred default profile (at most one per account). */
+            is_default: boolean;
+            /** @description Map of harness slug (`claude-code`, `codex`, `antigravity`, `opencode`) to its configuration. */
+            harnesses: {
+                [key: string]: components["schemas"]["AgentHarnessConfig"];
+            };
+            /** @description The person who owns this profile. */
+            created_by_user_id: string;
+            /**
+             * Format: date-time
+             * @description When this profile was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When this profile was last updated.
+             */
+            updated_at: string;
+        };
+        /** @description Create a personal agent harness profile. Unknown fields return 400. */
+        AgentProfileCreate: {
+            /** @description Profile name (1 to 64 of a-z, 0-9, `_` and `-`). */
+            name: string;
+            /** @description When true, marks this profile as your starred default and clears any previous default atomically. */
+            is_default?: boolean;
+            /** @description Map of harness slug (`claude-code`, `codex`, `antigravity`, `opencode`) to its configuration. */
+            harnesses: {
+                [key: string]: components["schemas"]["AgentHarnessConfig"];
+            };
+        };
+        /** @description Update a personal agent harness profile. Unknown fields return 400. */
+        AgentProfilePatch: {
+            /** @description New profile name (1 to 64 of a-z, 0-9, `_` and `-`). */
+            name?: string;
+            /** @description Set or clear whether this profile is your starred default. */
+            is_default?: boolean;
+            /** @description Replacement map of harness slug to configuration. */
+            harnesses?: {
+                [key: string]: components["schemas"]["AgentHarnessConfig"];
+            };
+            /**
+             * Format: date-time
+             * @description When set, update only if `updated_at` matches this timestamp. Returns 409 `conflict` otherwise.
+             */
+            expected_updated_at?: string;
         };
         /**
          * @description A stored provider credential, without its secret. A key belongs to one project. A
@@ -20429,10 +20965,12 @@ export interface components {
         RequestId: string;
         /**
          * @description Seconds to wait before trying again. Every 429 carries it, and so does a 503
-         *     `provider_overloaded`. The value is the provider's when the provider sent one, the time left in the window for failed
-         *     authentications, and 1 otherwise. A 502 with the code `machine_unreachable`
+         *     `provider_overloaded`. The value is the provider's when the provider sent one,
+         *     the time left in the window for failed authentications, and a jittered wait
+         *     of 2 to 5 seconds otherwise (scaling up to 15 seconds under heavy load for
+         *     account and long-call admission). A 502 with the code `machine_unreachable`
          *     carries it too, with the value 2.
-         * @example 1
+         * @example 2
          */
         RetryAfter: number;
     };
@@ -20448,6 +20986,13 @@ export interface operations {
                  * @example running
                  */
                 status?: components["schemas"]["MachineStatus"];
+                /**
+                 * @description Set to `true` to return only active (non-terminal) machines: `queued`,
+                 *     `creating`, `running`, `paused`, or `terminating` (excluding `terminated`
+                 *     and `failed`).
+                 * @example true
+                 */
+                active_only?: boolean;
                 /**
                  * @description Return only machines that carry this label, written `key=value`. Repeat the
                  *     parameter to require several labels. An entry without `=` returns 400.
@@ -23391,6 +23936,35 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteBusChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project bus channel name. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The channel and its messages were deleted. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenMachines"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
     listBusChannelMessages: {
         parameters: {
             query?: {
@@ -24524,7 +25098,7 @@ export interface operations {
                 };
             };
             /**
-             * @description `agent` is invalid, `sign_in` is invalid or not stored in the project, or the
+             * @description `agent` is invalid, `sign_in` is invalid or not stored in your account, or the
              *     machine's create `env` sets a variable that conflicts with the agent sign-in.
              */
             400: {
@@ -29613,6 +30187,171 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    startUserAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "agent": "codex",
+                 *       "name": "default"
+                 *     }
+                 */
+                "application/json": components["schemas"]["StartProjectAgentLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description The result without stored credentials. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getUserAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example ual_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result without stored credentials. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelUserAgentLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example ual_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result without stored credentials. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    submitUserAgentLoginCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The opaque attempt ID returned by the start operation.
+                 * @example ual_000057e9
+                 */
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code": "example-code#example-state"
+                 *     }
+                 */
+                "application/json": components["schemas"]["SubmitProjectAgentLoginCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description The result without stored credentials. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description Prevents caching of sign-in data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAgentLogin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPerson"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     startProjectAgentLogin: {
         parameters: {
             query?: never;
@@ -29808,7 +30547,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The stored sign-ins, without secrets. */
+            /** @description The caller's stored sign-ins, without secrets. */
             200: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -29823,12 +30562,12 @@ export interface operations {
                         object: "list";
                         /** @description Always false. This list is not paged. */
                         has_more: boolean;
-                        /** @description One entry per stored sign-in. */
+                        /** @description One entry per stored sign-in belonging to the caller. */
                         data: components["schemas"]["AgentCredential"][];
                     };
                 };
             };
-            /** @description A signed-in person sent no `x-meadow-project`. */
+            /** @description Invalid request. */
             400: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -29874,7 +30613,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentCredentialVerification"];
                 };
             };
-            /** @description Request body is invalid, or a signed-in person sent no `x-meadow-project`. */
+            /** @description Request body is invalid. */
             400: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -29886,7 +30625,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
-            /** @description No stored sign-in with this id exists in the project. */
+            /** @description No stored sign-in with this id belongs to the caller. */
             404: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -29930,7 +30669,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentCredential"];
                 };
             };
-            /** @description The agent is unknown, `credential` is missing or is not a sign-in for that agent, the project or person reached the sign-in cap for that agent (`agent_sign_in_limit_reached`), or a signed-in person sent no `x-meadow-project`. */
+            /** @description The agent is unknown, `credential` is missing or is not a sign-in for that agent, or you reached the sign-in cap for that agent (`agent_sign_in_limit_reached`). */
             400: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -29942,7 +30681,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
-            404: components["responses"]["ProjectNotFound"];
             /** @description `create_only` was true and a sign-in already exists, or `expected_updated_at` did not match the stored sign-in. */
             409: {
                 headers: {
@@ -29981,7 +30719,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The agent is unknown, or a signed-in person sent no `x-meadow-project`. */
+            /** @description The agent is unknown. */
             400: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -29993,7 +30731,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
-            /** @description The project stores no sign-in for this agent. */
+            /** @description You store no default sign-in for this agent. */
             404: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -30019,8 +30757,7 @@ export interface operations {
                  */
                 agent: components["schemas"]["Agent"];
                 /**
-                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`. A `codex` sign-in is
-                 *     always named `default`.
+                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`.
                  * @example experts
                  */
                 name: string;
@@ -30043,7 +30780,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentCredential"];
                 };
             };
-            /** @description The agent or name is not valid, `credential` is missing or is not a sign-in for that agent, the project already has 20 sign-ins for the agent, or a signed-in person sent no `x-meadow-project`. */
+            /** @description The agent or name is not valid, `credential` is missing or is not a sign-in for that agent, or you reached the sign-in cap for the agent. */
             400: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -30054,7 +30791,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description The key lacks the `admin` scope or the person the `admin` role (`ForbiddenAdmin`), the key has no person behind it, or the name holds another person's sign-in (`agent_sign_in_not_yours`). */
+            /** @description The key lacks the `admin` scope, the person is a viewer, the key was minted inside a machine, or the key has no person behind it (`agent_sign_in_not_yours`). */
             403: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -30064,7 +30801,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            404: components["responses"]["ProjectNotFound"];
             /** @description `create_only` was true and a sign-in already exists under this name, or `expected_updated_at` did not match the stored sign-in. */
             409: {
                 headers: {
@@ -30091,8 +30827,7 @@ export interface operations {
                  */
                 agent: components["schemas"]["Agent"];
                 /**
-                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`. A `codex` sign-in is
-                 *     always named `default`.
+                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`.
                  * @example experts
                  */
                 name: string;
@@ -30109,7 +30844,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The agent or name is not valid, or a signed-in person sent no `x-meadow-project`. */
+            /** @description The agent or name is not valid. */
             400: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
@@ -30121,8 +30856,633 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenAdmin"];
-            /** @description The project stores no sign-in with this name for the agent. */
+            /** @description You store no sign-in with this name for the agent. */
             404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    renameAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent the sign-in is for.
+                 * @example claude-code
+                 */
+                agent: components["schemas"]["Agent"];
+                /**
+                 * @description The sign-in's name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example experts
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "work-claude"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AgentCredentialPatch"];
+            };
+        };
+        responses: {
+            /** @description Renamed. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCredential"];
+                };
+            };
+            /** @description The agent, old name, new name, or `expected_updated_at` is not valid. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description You store no sign-in with this name for the agent. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The new name is already taken by another of your sign-ins for this agent, or `expected_updated_at` did not match. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listUserAPIKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your stored personal API keys, without secrets. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        /** @enum {boolean} */
+                        has_more: false;
+                        data: components["schemas"]["UserAPIKey"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putUserAPIKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The model provider this personal API key authenticates with.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["PersonalAPIKeyProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "credentials": "YOUR_PROVIDER_API_KEY"
+                 *     }
+                 */
+                "application/json": components["schemas"]["UserAPIKeyPut"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAPIKey"];
+                };
+            };
+            /** @description The provider or credentials are invalid, or you reached the 50-key limit. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description `create_only` was true and a key already exists, or `expected_updated_at` did not match. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteUserAPIKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The model provider this personal API key authenticates with.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["PersonalAPIKeyProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The provider is not valid. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description You store no default personal API key for this provider. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putNamedUserAPIKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The model provider this personal API key authenticates with.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["PersonalAPIKeyProvider"];
+                /**
+                 * @description The personal API key name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example work
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "credentials": "YOUR_PROVIDER_API_KEY",
+                 *       "create_only": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["UserAPIKeyPut"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAPIKey"];
+                };
+            };
+            /** @description The provider, name, or credentials are invalid, or you reached the 50-key limit. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description `create_only` was true and a key already exists, or `expected_updated_at` did not match. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteNamedUserAPIKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The model provider this personal API key authenticates with.
+                 * @example anthropic
+                 */
+                provider: components["schemas"]["PersonalAPIKeyProvider"];
+                /**
+                 * @description The personal API key name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example work
+                 */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The provider or name is not valid. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description You store no personal API key with this name for this provider. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your personal agent harness profiles. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        /** @enum {boolean} */
+                        has_more: false;
+                        data: components["schemas"]["AgentProfile"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createAgentProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "work",
+                 *       "is_default": true,
+                 *       "harnesses": {
+                 *         "claude-code": {
+                 *           "auth_mode": "subscription",
+                 *           "sign_in": "work",
+                 *           "default_model": "claude-sonnet-4-6"
+                 *         },
+                 *         "antigravity": {
+                 *           "auth_mode": "project_relay",
+                 *           "default_model": "gemini-2.5-pro"
+                 *         },
+                 *         "opencode": {
+                 *           "auth_mode": "personal_api_key",
+                 *           "personal_key_provider": "anthropic",
+                 *           "personal_key_name": "default",
+                 *           "default_model": "anthropic/claude-opus-4-6"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AgentProfileCreate"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfile"];
+                };
+            };
+            /** @description The profile name, harness configuration, or referenced personal API key is invalid, or you reached the 50-profile limit. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description You already have a profile with this name. */
+            409: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAgentProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent profile name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example work
+                 */
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfile"];
+                };
+            };
+            /** @description The profile name is invalid. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description You have no agent profile with this name. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAgentProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent profile name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example work
+                 */
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The profile name is invalid. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description You have no agent profile with this name. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAgentProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The agent profile name: 1 to 64 of a-z, 0-9, `_` and `-`.
+                 * @example work
+                 */
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "is_default": true,
+                 *       "harnesses": {
+                 *         "codex": {
+                 *           "auth_mode": "project_relay",
+                 *           "default_model": "gpt-5.3-codex"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AgentProfilePatch"];
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfile"];
+                };
+            };
+            /** @description The profile name, harness configuration, or referenced personal API key is invalid. */
+            400: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenAdmin"];
+            /** @description You have no agent profile with this name. */
+            404: {
+                headers: {
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The target `name` is already taken, or `expected_updated_at` did not match. */
+            409: {
                 headers: {
                     "x-request-id": components["headers"]["RequestId"];
                     [name: string]: unknown;

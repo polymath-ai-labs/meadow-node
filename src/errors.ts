@@ -645,7 +645,10 @@ export type IdParam =
   | "snapshotId"
   | "volumeId"
   | "networkId"
-  | "agent";
+  | "channel"
+  | "agent"
+  | "profile"
+  | "loginId";
 
 /** An id failed the path check. The message names the parameter and never the value. */
 export function invalidIdError(param: IdParam): MeadowError {

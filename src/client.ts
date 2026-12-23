@@ -2,8 +2,11 @@ import { type ClientOptions, Core } from "./core.js";
 import { displayOrigin, installView } from "./display.js";
 import { AccessRequests } from "./resources/access-requests.js";
 import { AgentCredentials } from "./resources/agent-credentials.js";
+import { AgentLogins } from "./resources/agent-logins.js";
+import { AgentProfiles } from "./resources/agent-profiles.js";
 import { AuditLogs } from "./resources/audit-logs.js";
 import { Budgets } from "./resources/budgets.js";
+import { BusChannels } from "./resources/bus-channels.js";
 import { Images } from "./resources/images.js";
 import { Invites } from "./resources/invites.js";
 import { Keys } from "./resources/keys.js";
@@ -17,6 +20,7 @@ import { MachineSecrets } from "./resources/machine-secrets.js";
 import { Machines } from "./resources/machines.js";
 import { Networks } from "./resources/networks.js";
 import { Snapshots } from "./resources/snapshots.js";
+import { UserAPIKeys } from "./resources/user-api-keys.js";
 import { Volumes } from "./resources/volumes.js";
 import { Usage } from "./resources/usage.js";
 
@@ -71,8 +75,16 @@ export class Meadow {
   readonly keys: Keys;
   /** The provider credentials Meadow stores for each project. */
   readonly providerKeys: ProviderKeys;
-  /** The Codex and Claude Code sign-ins a project stores for machines created with `agent`. */
+  /** Project-scoped bus channels for sending messages across machines. */
+  readonly busChannels: BusChannels;
+  /** The Codex, Claude Code and Antigravity sign-ins stored for machines created with `agent`, `agents` or `profile`. */
   readonly agentCredentials: AgentCredentials;
+  /** Personal multi-harness coding agent profiles owned by the caller. */
+  readonly agentProfiles: AgentProfiles;
+  /** Personal model provider API keys owned by the caller. */
+  readonly userAPIKeys: UserAPIKeys;
+  /** User-level coding agent sign-in flows without a running machine. Needs a session token. */
+  readonly agentLogins: AgentLogins;
   /** Usage totals, per-call records, list prices and retention. */
   readonly usage: Usage;
   /** The spending limits of the account and of each project. */
@@ -109,7 +121,11 @@ export class Meadow {
     this.projects = new Projects(this.#core);
     this.keys = new Keys(this.#core);
     this.providerKeys = new ProviderKeys(this.#core);
+    this.busChannels = new BusChannels(this.#core);
     this.agentCredentials = new AgentCredentials(this.#core);
+    this.agentProfiles = new AgentProfiles(this.#core);
+    this.userAPIKeys = new UserAPIKeys(this.#core);
+    this.agentLogins = new AgentLogins(this.#core);
     this.usage = new Usage(this.#core);
     this.budgets = new Budgets(this.#core);
     this.auditLogs = new AuditLogs(this.#core);

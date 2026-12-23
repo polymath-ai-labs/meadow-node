@@ -4,6 +4,23 @@ All notable changes to this package are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-22
+
+Generated from the Meadow API spec at commit `c3b23efa` (OpenAPI `1.0.0`).
+
+### Added
+
+- `client.busChannels` wraps project bus channels: `create`, `list`, `delete` (`DELETE /v1/bus/channels/{channel}`), `postMessage` and `listMessages`.
+- `client.agentProfiles` wraps personal multi-harness agent profiles: `list`, `create`, `get`, `update` and `delete`. `machines.create` now accepts `profile`.
+- `client.userAPIKeys` wraps personal model provider API keys: `list`, `set` and `delete`.
+- `client.agentCredentials.rename(agent, name, body)` renames a stored user-level agent sign-in in place (`PATCH /v1/agent-credentials/{agent}/{name}`). `agentCredentials.put` now sends once on a 5xx when `create_only` or `expected_updated_at` is set.
+- `client.agentLogins` wraps user-level coding agent sign-in flows: `start`, `get`, `cancel` and `submitCode` (session token).
+- `machines.list({ active_only: true })` filters for active non-terminal machines, and `keys.list({ project_id })` filters keys by project.
+
+### Changed
+
+- Updated OpenAPI specification to Meadow GA `1.0.0` and removed leftover private beta wording from `accessRequests` documentation.
+
 ## [0.4.6] - 2026-12-17
 
 Generated from the Meadow API spec at commit `0b15cadd`.

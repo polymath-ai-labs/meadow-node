@@ -47,7 +47,7 @@ export class Keys {
   /**
    * Lists keys. No key in the list carries its secret.
    *
-   * @param params - Filters, plus `limit` and `cursor`.
+   * @param params - Filters such as `project_id`, `source`, `include_revoked` and `include_expired`, plus `limit` and `cursor`.
    * @returns Await it for one page, or iterate it with `for await` for every key.
    */
   list(params: KeyListParams = {}, options: RequestOptions = {}): PagePromise<Key> {

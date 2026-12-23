@@ -9,7 +9,7 @@ Documentation: https://docs.usemeadow.ai. Cookbooks: https://docs.usemeadow.ai/c
 ## Install
 
 ```bash
-npm install meadow-node@0.4.5
+npm install meadow-node@0.4.7
 ```
 
 Needs Node.js 22 or newer. See [Supported versions](#supported-versions). To try changes on `main` before they are released, install from GitHub; npm builds the package on install, which takes a minute:
@@ -70,7 +70,7 @@ The client sends one credential as `Authorization: Bearer`, and never prints it.
 
 The client takes one of the two, not both, and throws `MeadowError` when it has neither.
 
-The `members`, `invites` (except `getLink`) and `me` calls act for a signed-in person, so they need a session token. An API key gets 403 `scope_missing` there.
+The `members`, `invites` (except `getLink`), `me` and `agentLogins` calls act for a signed-in person, so they need a session token. An API key gets 403 `scope_missing` there.
 
 ```ts
 import Meadow from "meadow-node";
@@ -365,7 +365,7 @@ for (;;) {
 }
 ```
 
-Lists the API returns in one page (`networks.list`, `egressSecrets.list`, `machineSecrets.list`, `projects.list`, `providerKeys.list`, `providerKeys.listModalEnvironments`, `agentCredentials.list`, `members.list`, `invites.list`, `projects.listMembers`) work the same way.
+Lists the API returns in one page (`networks.list`, `busChannels.list`, `busChannels.listMessages`, `egressSecrets.list`, `machineSecrets.list`, `projects.list`, `providerKeys.list`, `providerKeys.listModalEnvironments`, `agentCredentials.list`, `agentProfiles.list`, `userAPIKeys.list`, `members.list`, `invites.list`, `projects.listMembers`) work the same way.
 
 ## Errors
 
@@ -466,10 +466,11 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
 
 | Group | Methods |
 | --- | --- |
-| `client.machines` | `create`, `createBatch`, `previewRoute`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `recover`, `fork`, `snapshot`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `runCode`, `uploadFile`, `downloadFile`, `downloadFileStream`, `listFiles`, `statFile`, `deleteFile`, `moveFile`, `makeDirectory`, `getPortAccess`, `publishPort`, `unpublishPort`, `createSSHAccess`, `revokeSSHAccess`, `attachAgentSignIn`, `logs`, `metrics`, `reloadVolumes`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `desktopActions`, `waitRunning` |
+| `client.machines` | `create`, `createBatch`, `previewRoute`, `list`, `get`, `status`, `update`, `delete`, `pause`, `resume`, `recover`, `fork`, `snapshot`, `exec`, `execBackground`, `execStream`, `getExec`, `killExec`, `writeStdin`, `runCode`, `uploadFile`, `downloadFile`, `downloadFileStream`, `listFiles`, `statFile`, `deleteFile`, `moveFile`, `makeDirectory`, `getPortAccess`, `publishPort`, `unpublishPort`, `createSSHAccess`, `revokeSSHAccess`, `attachAgentSignIn`, `logs`, `metrics`, `reloadVolumes`, `getDesktopScreen`, `getDesktopStream`, `sendDesktopInput`, `desktopActions`, `waitRunning` |
 | `client.snapshots` | `list`, `get`, `delete`, `waitReady` |
 | `client.volumes` | `create`, `list`, `get`, `delete` |
 | `client.networks` | `create`, `list`, `get`, `delete` |
+| `client.busChannels` | `create`, `list`, `delete`, `postMessage`, `listMessages` |
 | `client.egressSecrets` | `list`, `set`, `delete` |
 | `client.machineSecrets` | `list`, `set`, `delete`, `attach` |
 | `client.providers` | `list`, `get` |
@@ -477,7 +478,10 @@ Calls that return nothing (`delete` on a key, `uploadFile`, `sendDesktopInput`),
 | `client.projects` | `create`, `list`, `get`, `update`, `delete`, `listMembers`, `addMember`, `removeMember` |
 | `client.keys` | `create`, `list`, `get`, `getCurrent`, `update`, `rotate`, `revoke`. `limit` caps all spend; `model_limit` and `machine_limit` cap each kind inside it |
 | `client.providerKeys` | `list`, `set`, `verify`, `delete` for a provider's first key; `setKey`, `updateKey`, `verifyKey`, `deleteKey` for one key by name; `reorder`; `listModalEnvironments` |
-| `client.agentCredentials` | `list`, `put`, `delete` |
+| `client.agentCredentials` | `list`, `put`, `rename`, `delete` |
+| `client.agentProfiles` | `list`, `create`, `get`, `update`, `delete` |
+| `client.userAPIKeys` | `list`, `set`, `delete` |
+| `client.agentLogins` | `start`, `get`, `cancel`, `submitCode` (session token) |
 | `client.usage` | `get`, `listRequests`, `getGeneration`, `getPricing`, `getRetention` |
 | `client.budgets` | `get`, `set`, `delete` for the account budget; `getProject`, `setProject`, `deleteProject` for a project's |
 | `client.auditLogs` | `list` |
